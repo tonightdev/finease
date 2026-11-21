@@ -26,6 +26,18 @@ export function useSwipe({
   const touchEndY = useRef(0);
 
   const onTouchStart = useCallback((e: React.TouchEvent) => {
+    // Ignore horizontal swipe if gesture originated inside a horizontally scrollable container or marked element
+    const target = e.target as HTMLElement | null;
+    if (
+      target?.closest(
+        "[data-no-swipe], .overflow-x-auto, [data-tab-scroll], [data-prevent-swipe]",
+      )
+    ) {
+      touchStartX.current = 0;
+      touchEndX.current = 0;
+      return;
+    }
+
     const touch = e.targetTouches[0];
     if (!touch) return;
     touchStartX.current = touch.clientX;
@@ -35,6 +47,7 @@ export function useSwipe({
   }, []);
 
   const onTouchMove = useCallback((e: React.TouchEvent) => {
+    if (touchStartX.current === 0) return;
     const touch = e.targetTouches[0];
     if (!touch) return;
     touchEndX.current = touch.clientX;
@@ -42,6 +55,7 @@ export function useSwipe({
   }, []);
 
   const onTouchEnd = useCallback(() => {
+    if (touchStartX.current === 0) return;
     const deltaX = touchStartX.current - touchEndX.current;
     const deltaY = touchStartY.current - touchEndY.current;
 

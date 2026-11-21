@@ -12,6 +12,7 @@ import {
   KeyRound,
   UserPlus,
   Database,
+  Smartphone,
 } from "lucide-react";
 import { PageContainer } from "@/components/ui/PageContainer";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -29,6 +30,7 @@ import {
   VaultTab,
   IdentitiesTab,
   DataArchiveTab,
+  MobileIntegrationTab,
 } from "@/components/settings";
 import { useSwipe } from "@/lib/useSwipe";
 
@@ -80,6 +82,12 @@ const SETTINGS_TABS: SettingsTabItem[] = [
     label: "Data & Export",
     icon: Database,
     subtitle: "Export and backup your financial data",
+  },
+  {
+    id: "mobile",
+    label: "Widgets & Shortcuts",
+    icon: Smartphone,
+    subtitle: "Configure iOS Shortcuts, Siri, and Home Screen widgets",
   },
 ];
 
@@ -203,6 +211,7 @@ function SettingsPageContent() {
               {activeTab === "security" && <SecurityTab />}
               {activeTab === "identities" && <IdentitiesTab />}
               {!isAdmin && activeTab === "data" && <DataArchiveTab />}
+              {activeTab === "mobile" && <MobileIntegrationTab />}
             </motion.div>
           </AnimatePresence>
         </div>

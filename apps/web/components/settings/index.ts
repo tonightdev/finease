@@ -12,3 +12,4 @@ export * from "./VaultTab";
 export * from "./VaultItemCard";
 export * from "./IdentitiesTab";
 export * from "./DataArchiveTab";
+export * from "./MobileIntegrationTab";

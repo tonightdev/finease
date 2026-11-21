@@ -27,6 +27,7 @@ import {
   CheckCircle2,
   RefreshCw,
   Wallet,
+  Layers,
 } from "lucide-react";
 
 import { PlanningStatusFilter } from "@/components/planning/PlanningStatusFilter";
@@ -81,7 +82,6 @@ type TabType = "Simulations" | "Goals" | "Expiries" | "Yearly";
 // Sub-components
 import { YearlyExpenseCard } from "@/components/planning/YearlyExpenseCard";
 import { AddYearlyExpenseModal } from "@/components/planning/AddYearlyExpenseModal";
-import { YearlyBurdenCard } from "@/components/planning/YearlyBurdenCard";
 
 function PlansDirectoryPageContent() {
   const dispatch = useDispatch<AppDispatch>();
@@ -867,47 +867,84 @@ function PlansDirectoryPageContent() {
               >
                 <div className="px-3 pb-3 sm:p-3 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-2xl rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-4 sm:space-y-3">
                   {yearlyBurdenByAccount.length > 0 && (
-                    <div className="flex sm:grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 pb-2.5 mb-2.5 border-b border-slate-100 dark:border-white/5 overflow-x-auto no-scrollbar">
-                      {yearlyBurdenByAccount.length > 1 && (
-                        <div className="min-w-[190px] sm:min-w-0 shrink-0 sm:shrink">
-                          <YearlyBurdenCard
-                            key="all-accounts"
-                            name="All Accounts"
-                            monthlyAmount={totalYearlyBurden}
-                            count={yearlyExpenses.length}
-                            isAll={true}
-                            isSelected={effectiveAccountFilter === "all"}
+                    <div
+                      data-no-swipe
+                      className="p-1 sm:p-1.5 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-white/5 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar"
+                    >
+                      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 overflow-x-auto no-scrollbar py-0.5">
+                        {yearlyBurdenByAccount.length > 1 && (
+                          <button
+                            type="button"
                             onClick={() => setYearlyAccountFilter("all")}
-                          />
-                        </div>
-                      )}
-                      {yearlyBurdenByAccount.map((group, idx) => (
-                        <div
-                          key={
-                            group.accountId
-                              ? `burden-${group.accountId}`
-                              : `burden-${idx}`
-                          }
-                          className="min-w-[190px] sm:min-w-0 shrink-0 sm:shrink"
-                        >
-                          <YearlyBurdenCard
-                            name={group.name}
-                            balance={group.balance}
-                            monthlyAmount={group.amount}
-                            count={group.expenses.length}
-                            isSelected={
-                              effectiveAccountFilter === group.accountId
-                            }
-                            onClick={() => {
-                              setYearlyAccountFilter((prev) =>
-                                prev === group.accountId
-                                  ? "all"
-                                  : group.accountId,
-                              );
-                            }}
-                          />
-                        </div>
-                      ))}
+                            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-[10px] sm:text-xs font-black uppercase tracking-wider transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
+                              effectiveAccountFilter === "all"
+                                ? "bg-primary text-white shadow-xs shadow-primary/20"
+                                : "bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                            }`}
+                          >
+                            <Layers className="size-3 shrink-0" />
+                            <span>All Accounts</span>
+                            <span
+                              className={`text-[8px] px-1.5 py-0.2 rounded-full font-bold ${
+                                effectiveAccountFilter === "all"
+                                  ? "bg-white/20 text-white"
+                                  : "bg-slate-100 dark:bg-white/10 text-slate-500"
+                              }`}
+                            >
+                              {yearlyExpenses.length}
+                            </span>
+                          </button>
+                        )}
+
+                        {yearlyBurdenByAccount.map((group, idx) => {
+                          const isSelected =
+                            effectiveAccountFilter === group.accountId;
+                          return (
+                            <button
+                              key={
+                                group.accountId
+                                  ? `filter-${group.accountId}`
+                                  : `filter-${idx}`
+                              }
+                              type="button"
+                              onClick={() => {
+                                setYearlyAccountFilter((prev) =>
+                                  prev === group.accountId
+                                    ? "all"
+                                    : group.accountId,
+                                );
+                              }}
+                              className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-[10px] sm:text-xs font-black uppercase tracking-wider transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
+                                isSelected
+                                  ? "bg-primary text-white shadow-xs shadow-primary/20"
+                                  : "bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                              }`}
+                            >
+                              <Wallet className="size-3 shrink-0" />
+                              <span>{group.name}</span>
+                              <span
+                                className={`text-[8px] px-1.5 py-0.2 rounded-full font-bold ${
+                                  isSelected
+                                    ? "bg-white/20 text-white"
+                                    : "bg-slate-100 dark:bg-white/10 text-slate-500"
+                                }`}
+                              >
+                                {group.expenses.length}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Total Monthly Allocation Pill */}
+                      <div className="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-xl bg-primary/10 text-primary border border-primary/15 shrink-0 text-right">
+                        <span className="text-[8px] font-bold uppercase tracking-widest text-slate-400">
+                          Total Reserve:
+                        </span>
+                        <span className="text-xs font-black text-primary">
+                          ₹{totalYearlyBurden.toLocaleString("en-IN")}/mo
+                        </span>
+                      </div>
                     </div>
                   )}
 
@@ -987,8 +1024,8 @@ function PlansDirectoryPageContent() {
                             </div>
                           </div>
 
-                          {/* Account Commitments Grid */}
-                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+                          {/* Account Commitments Grid - 2 cards in a row on mobile */}
+                          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
                             <AnimatePresence mode="popLayout" initial={false}>
                               {group.expenses.map(
                                 (exp: YearlyExpense, expIdx) => (

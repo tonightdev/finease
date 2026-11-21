@@ -10,7 +10,8 @@ export type SettingsTabId =
   | "preferences"
   | "security"
   | "identities"
-  | "data";
+  | "data"
+  | "mobile";
 
 export interface SettingsTabItem {
   id: SettingsTabId;
