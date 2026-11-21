@@ -111,7 +111,7 @@ export function ExpiryCountdown({ expiries, onEdit }: ExpiryCountdownProps) {
   }, [expiries, archivedExpiries, viewArchive]);
 
   return (
-    <div className="space-y-4">
+    <div data-no-swipe className="space-y-4">
       <PlanningStatusFilter
         activeStatus={viewArchive ? "archived" : "active"}
         onChange={(val) => setViewArchive(val === "archived")}
@@ -130,7 +130,7 @@ export function ExpiryCountdown({ expiries, onEdit }: ExpiryCountdownProps) {
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
           <AnimatePresence mode="popLayout">
             {sortedExpiries.map((expiry) => (
               <CountdownCard
@@ -340,7 +340,7 @@ function CountdownCard({
           onEdit(expiry);
         }
       }}
-      className={`group relative p-3 rounded-2xl border transition-all duration-300 h-full flex flex-col justify-between shadow-xs hover:shadow-md ${
+      className={`group relative p-2.5 sm:p-3 rounded-xl sm:rounded-2xl border transition-all duration-300 h-full flex flex-col justify-between shadow-xs hover:shadow-md ${
         !isArchived ? "cursor-pointer" : "opacity-75 grayscale-[0.3]"
       } ${
         isCritical
@@ -349,11 +349,11 @@ function CountdownCard({
       }`}
     >
       {/* Top Details */}
-      <div className="space-y-1 pb-2">
-        <div className="flex items-start justify-between gap-1.5">
+      <div className="space-y-1 pb-1.5">
+        <div className="flex items-start justify-between gap-1">
           <div className="min-w-0 flex-1">
             <h4
-              className={`text-xs font-black tracking-tight uppercase leading-snug break-words ${
+              className={`text-[11px] sm:text-xs font-black tracking-tight uppercase leading-tight line-clamp-2 break-words ${
                 isCritical
                   ? "text-rose-600 dark:text-rose-400"
                   : "text-slate-900 dark:text-white"
@@ -362,18 +362,18 @@ function CountdownCard({
             >
               {expiry.name}
             </h4>
-            <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+            <div className="flex items-center gap-1 mt-1 flex-wrap">
               <div className="flex items-center gap-1">
                 <Icon
-                  className={`size-3 shrink-0 ${isCritical ? "text-rose-500" : "text-primary"}`}
+                  className={`size-2.5 sm:size-3 shrink-0 ${isCritical ? "text-rose-500" : "text-primary"}`}
                 />
-                <p className="text-[8px] font-bold text-slate-400 uppercase tracking-widest leading-none">
+                <p className="text-[7px] sm:text-[8px] font-bold text-slate-400 uppercase tracking-widest leading-none">
                   {isArchived
                     ? "Archived"
                     : `Due ${new Date(expiry.expiryDate).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}`}
                 </p>
               </div>
-              <span className="text-[7px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/5 text-slate-500 dark:text-slate-400">
+              <span className="text-[6px] sm:text-[7px] font-black uppercase tracking-wider px-1 py-0.2 rounded bg-slate-100 dark:bg-white/5 text-slate-500 dark:text-slate-400">
                 {expiry.type}
               </span>
             </div>
@@ -382,7 +382,7 @@ function CountdownCard({
           {!isArchived && (
             <div className="flex flex-col items-end gap-1 shrink-0">
               <span
-                className={`text-[8px] font-black font-mono tracking-tighter px-1.5 py-0.5 rounded-md border ${
+                className={`text-[7px] sm:text-[8px] font-black font-mono tracking-tighter px-1.5 py-0.5 rounded-md border ${
                   isExpired
                     ? "bg-rose-500 text-white border-rose-500 shadow-xs"
                     : isCritical
@@ -399,10 +399,10 @@ function CountdownCard({
                   e.stopPropagation();
                   onComplete();
                 }}
-                className="size-7 flex items-center justify-center bg-emerald-500/10 hover:bg-emerald-500 text-emerald-500 hover:text-white border border-emerald-500/20 rounded-lg transition-all active:scale-90 cursor-pointer"
+                className="size-6 sm:size-7 flex items-center justify-center bg-emerald-500/10 hover:bg-emerald-500 text-emerald-500 hover:text-white border border-emerald-500/20 rounded-lg transition-all active:scale-90 cursor-pointer"
                 title="Complete & Log Renewal"
               >
-                <CheckCircle2 className="size-3.5" />
+                <CheckCircle2 className="size-3 sm:size-3.5" />
               </button>
             </div>
           )}
@@ -410,13 +410,13 @@ function CountdownCard({
       </div>
 
       {/* Bottom Row: Allocation & Actions */}
-      <div className="mt-auto pt-2 border-t border-slate-100 dark:border-white/5 flex items-center justify-between gap-1.5">
+      <div className="mt-auto pt-1.5 border-t border-slate-100 dark:border-white/5 flex items-center justify-between gap-1">
         <div className="flex flex-col min-w-0">
           <span className="text-[6px] font-bold text-slate-400 uppercase tracking-[0.1em] opacity-70">
             Renewal Cost
           </span>
           <span
-            className={`text-xs font-black tracking-tight ${
+            className={`text-[10px] sm:text-xs font-black tracking-tight ${
               isCritical ? "text-rose-500" : "text-slate-900 dark:text-white"
             }`}
           >
@@ -434,10 +434,10 @@ function CountdownCard({
                 e.stopPropagation();
                 onEdit(expiry);
               }}
-              className="size-7 flex items-center justify-center bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 rounded-lg border border-slate-100 dark:border-white/5 transition-all active:scale-90 cursor-pointer"
+              className="size-6 sm:size-7 flex items-center justify-center bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 rounded-lg border border-slate-100 dark:border-white/5 transition-all active:scale-90 cursor-pointer"
               title="Edit Expiry"
             >
-              <Pencil className="size-3" />
+              <Pencil className="size-2.5 sm:size-3" />
             </button>
           )}
           <button
@@ -446,7 +446,7 @@ function CountdownCard({
               e.stopPropagation();
               onDelete();
             }}
-            className={`size-7 flex items-center justify-center border transition-all active:scale-90 rounded-lg cursor-pointer ${
+            className={`size-6 sm:size-7 flex items-center justify-center border transition-all active:scale-90 rounded-lg cursor-pointer ${
               isArchived
                 ? "bg-rose-500/10 text-rose-500 border-rose-500/20 hover:bg-rose-500 hover:text-white"
                 : "bg-rose-50 dark:bg-rose-500/10 text-rose-500 border-rose-500/10 hover:bg-rose-500 hover:text-white"
@@ -454,9 +454,9 @@ function CountdownCard({
             title={isArchived ? "Purge" : "Archive"}
           >
             {isArchived ? (
-              <Zap className="size-3" />
+              <Zap className="size-2.5 sm:size-3" />
             ) : (
-              <Trash2 className="size-3" />
+              <Trash2 className="size-2.5 sm:size-3" />
             )}
           </button>
         </div>

@@ -17,7 +17,10 @@ export function PlanningStatusFilter<T extends string>({
   options,
 }: PlanningStatusFilterProps<T>) {
   return (
-    <div className="flex items-center gap-1 bg-slate-100 dark:bg-white/5 p-1 rounded-xl border border-slate-200 dark:border-white/10 w-full sm:w-fit mb-2">
+    <div
+      data-no-swipe
+      className="flex items-center gap-1 bg-slate-100 dark:bg-white/5 p-1 rounded-xl border border-slate-200 dark:border-white/10 w-full sm:w-fit mb-2"
+    >
       {options.map((option) => (
         <button
           key={option.value}

@@ -415,7 +415,11 @@ function PlansDirectoryPageContent() {
           className="space-y-2"
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mt-3">
-            <div className="flex items-center gap-1 bg-slate-100 dark:bg-white/5 p-1 rounded-xl h-11 w-full sm:w-auto overflow-x-auto no-scrollbar">
+            <div
+              data-no-swipe
+              data-tab-scroll
+              className="flex items-center gap-1 bg-slate-100 dark:bg-white/5 p-1 rounded-xl h-11 w-full sm:w-auto overflow-x-auto no-scrollbar"
+            >
               {(
                 ["Goals", "Yearly", "Expiries", "Simulations"] as TabType[]
               ).map((tab) => (
@@ -509,7 +513,10 @@ function PlansDirectoryPageContent() {
                 exit={{ opacity: 0, y: -10 }}
                 className="space-y-6 sm:space-y-3"
               >
-                <div className="px-3 pb-3 sm:p-3 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-2xl rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-4 sm:space-y-3">
+                <div
+                  data-no-swipe
+                  className="px-3 pb-3 sm:p-3 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-2xl rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-4 sm:space-y-3"
+                >
                   <div className="space-y-4">
                     <PlanningStatusFilter
                       activeStatus={simFilter}
@@ -521,19 +528,19 @@ function PlansDirectoryPageContent() {
                     />
 
                     {plansLoading || !plansFetched ? (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+                      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
                         {Array.from({ length: 4 }).map((_, i) => (
                           <div
                             key={`plan-skeleton-${i}`}
-                            className="bg-white dark:bg-slate-900/50 border border-slate-100 dark:border-white/5 p-4 rounded-xl space-y-4 h-full min-h-[140px]"
+                            className="bg-white dark:bg-slate-900/50 border border-slate-100 dark:border-white/5 p-3 sm:p-4 rounded-xl space-y-3 h-full min-h-[130px]"
                           >
                             <div className="flex justify-between items-start">
                               <Skeleton className="size-6 rounded-lg" />
                               <Skeleton className="h-4 w-12 rounded" />
                             </div>
-                            <div className="space-y-2">
-                              <Skeleton className="h-4 w-full" />
-                              <Skeleton className="h-3 w-2/3" />
+                            <div className="space-y-1.5">
+                              <Skeleton className="h-3.5 w-full" />
+                              <Skeleton className="h-2.5 w-2/3" />
                             </div>
                             <div className="pt-2 border-t border-slate-50 dark:border-white/5 flex justify-between items-end">
                               <div className="space-y-1">
@@ -541,8 +548,8 @@ function PlansDirectoryPageContent() {
                                 <Skeleton className="h-3 w-16" />
                               </div>
                               <div className="flex gap-1">
-                                <Skeleton className="size-6 rounded-lg" />
-                                <Skeleton className="size-6 rounded-lg" />
+                                <Skeleton className="size-5 rounded-lg" />
+                                <Skeleton className="size-5 rounded-lg" />
                               </div>
                             </div>
                           </div>
@@ -568,7 +575,7 @@ function PlansDirectoryPageContent() {
                         )}
                       </div>
                     ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+                      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
                         <AnimatePresence mode="popLayout">
                           {filteredPlans.map((plan: Simulation, planIdx) => (
                             <motion.div
@@ -581,7 +588,7 @@ function PlansDirectoryPageContent() {
                                 setIsNavigating(true);
                                 router.push(`/plans/${plan.id}`);
                               }}
-                              className={`group relative p-3 sm:p-4 rounded-xl sm:rounded-2xl border transition-all h-full flex flex-col justify-between cursor-pointer ${
+                              className={`group relative p-2.5 sm:p-3.5 rounded-xl sm:rounded-2xl border transition-all h-full flex flex-col justify-between cursor-pointer ${
                                 plan.status === "completed"
                                   ? "opacity-75 grayscale-[0.2]"
                                   : ""
@@ -595,17 +602,17 @@ function PlansDirectoryPageContent() {
                                 className={`absolute top-0 left-0 w-full h-[2.5px] transition-all duration-300 ${plan.status === "completed" ? "bg-slate-300 dark:bg-slate-700" : "bg-gradient-to-r from-primary via-indigo-500 to-emerald-500"}`}
                               />
 
-                              <div className="space-y-3 relative z-10">
-                                <div className="flex items-start justify-between gap-2.5">
-                                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                                    <div className="size-8 sm:size-9 rounded-xl border bg-gradient-to-br from-indigo-50 to-indigo-100/30 dark:from-indigo-900/40 dark:to-indigo-500/10 text-primary border-indigo-100 dark:border-indigo-500/20 flex items-center justify-center shrink-0 shadow-xs">
-                                      <TrendingUp className="w-4 h-4" />
+                              <div className="space-y-2.5 relative z-10">
+                                <div className="flex items-start justify-between gap-1.5">
+                                  <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
+                                    <div className="size-7 sm:size-8 rounded-lg sm:rounded-xl border bg-gradient-to-br from-indigo-50 to-indigo-100/30 dark:from-indigo-900/40 dark:to-indigo-500/10 text-primary border-indigo-100 dark:border-indigo-500/20 flex items-center justify-center shrink-0 shadow-xs">
+                                      <TrendingUp className="w-3.5 h-3.5" />
                                     </div>
                                     <div className="min-w-0 flex-1">
-                                      <h4 className="text-xs sm:text-sm font-black tracking-tight text-slate-900 dark:text-white uppercase transition-colors group-hover:text-primary leading-snug break-words">
+                                      <h4 className="text-[11px] sm:text-xs font-black tracking-tight text-slate-900 dark:text-white uppercase transition-colors group-hover:text-primary leading-tight line-clamp-1 break-words">
                                         {plan.name}
                                       </h4>
-                                      <p className="text-[8px] font-bold text-slate-400 uppercase tracking-widest mt-0.5 leading-none">
+                                      <p className="text-[7px] sm:text-[8px] font-bold text-slate-400 uppercase tracking-widest mt-0.5 leading-none">
                                         {new Date(
                                           plan.createdAt,
                                         ).toLocaleDateString("en-IN", {
@@ -617,13 +624,13 @@ function PlansDirectoryPageContent() {
                                     </div>
                                   </div>
 
-                                  <div className="flex items-center gap-1 bg-white/60 dark:bg-slate-800/60 backdrop-blur-sm p-0.5 rounded-lg border border-slate-100 dark:border-white/10 shrink-0">
+                                  <div className="flex items-center gap-0.5 bg-white/60 dark:bg-slate-800/60 backdrop-blur-sm p-0.5 rounded-lg border border-slate-100 dark:border-white/10 shrink-0">
                                     <button
                                       onClick={(e) => {
                                         e.stopPropagation();
                                         handleTogglePlanStatus(plan);
                                       }}
-                                      className="p-1 px-1.5 text-slate-400 hover:text-emerald-500 transition-all rounded hover:bg-emerald-500/10"
+                                      className="p-1 text-slate-400 hover:text-emerald-500 transition-all rounded hover:bg-emerald-500/10"
                                       title={
                                         plan.status === "completed"
                                           ? "Reopen Strategy"
@@ -631,9 +638,9 @@ function PlansDirectoryPageContent() {
                                       }
                                     >
                                       {plan.status === "completed" ? (
-                                        <RefreshCw className="size-3.5" />
+                                        <RefreshCw className="size-3" />
                                       ) : (
-                                        <CheckCircle2 className="size-3.5" />
+                                        <CheckCircle2 className="size-3" />
                                       )}
                                     </button>
                                     <button
@@ -641,7 +648,7 @@ function PlansDirectoryPageContent() {
                                         e.stopPropagation();
                                         setPlanToDelete(plan.id);
                                       }}
-                                      className={`p-1 px-1.5 transition-all rounded ${plan.status === "completed" ? "text-rose-500 hover:bg-rose-500/10" : "text-slate-400 hover:text-rose-500 hover:bg-rose-500/10"}`}
+                                      className={`p-1 transition-all rounded ${plan.status === "completed" ? "text-rose-500 hover:bg-rose-500/10" : "text-slate-400 hover:text-rose-500 hover:bg-rose-500/10"}`}
                                       title={
                                         plan.status === "completed"
                                           ? "Purge Strategy"
@@ -649,21 +656,21 @@ function PlansDirectoryPageContent() {
                                       }
                                     >
                                       {plan.status === "completed" ? (
-                                        <Zap className="size-3.5" />
+                                        <Zap className="size-3" />
                                       ) : (
-                                        <Trash2 className="size-3.5" />
+                                        <Trash2 className="size-3" />
                                       )}
                                     </button>
                                   </div>
                                 </div>
 
-                                <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100 dark:border-white/5">
+                                <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-100 dark:border-white/5">
                                   {/* Stat Pill: Liquidity */}
-                                  <div className="flex flex-col p-2 rounded-xl bg-emerald-50/40 dark:bg-emerald-500/5 border border-emerald-100/60 dark:border-emerald-500/10 group-hover:border-emerald-300 dark:group-hover:border-emerald-500/30 transition-colors">
-                                    <span className="text-[7px] font-black text-emerald-600 dark:text-emerald-400 uppercase tracking-widest leading-none mb-1">
+                                  <div className="flex flex-col p-1.5 rounded-lg bg-emerald-50/40 dark:bg-emerald-500/5 border border-emerald-100/60 dark:border-emerald-500/10 group-hover:border-emerald-300 dark:group-hover:border-emerald-500/30 transition-colors">
+                                    <span className="text-[6px] sm:text-[7px] font-black text-emerald-600 dark:text-emerald-400 uppercase tracking-widest leading-none mb-0.5">
                                       Liquidity
                                     </span>
-                                    <span className="text-xs font-black text-slate-900 dark:text-white tabular-nums">
+                                    <span className="text-[10px] sm:text-xs font-black text-slate-900 dark:text-white tabular-nums">
                                       ₹
                                       {(plan.accounts || [])
                                         .reduce(
@@ -676,11 +683,11 @@ function PlansDirectoryPageContent() {
                                   </div>
 
                                   {/* Stat Pill: Burn Rate */}
-                                  <div className="flex flex-col p-2 rounded-xl bg-rose-50/40 dark:bg-rose-500/5 border border-rose-100/60 dark:border-rose-500/10 group-hover:border-rose-300 dark:group-hover:border-rose-500/30 transition-colors">
-                                    <span className="text-[7px] font-black text-rose-600 dark:text-rose-400 uppercase tracking-widest leading-none mb-1">
+                                  <div className="flex flex-col p-1.5 rounded-lg bg-rose-50/40 dark:bg-rose-500/5 border border-rose-100/60 dark:border-rose-500/10 group-hover:border-rose-300 dark:group-hover:border-rose-500/30 transition-colors">
+                                    <span className="text-[6px] sm:text-[7px] font-black text-rose-600 dark:text-rose-400 uppercase tracking-widest leading-none mb-0.5">
                                       Burn Rate
                                     </span>
-                                    <span className="text-xs font-black text-rose-600 dark:text-rose-400 tabular-nums">
+                                    <span className="text-[10px] sm:text-xs font-black text-rose-600 dark:text-rose-400 tabular-nums">
                                       ₹
                                       {(plan.expenses || [])
                                         .reduce(
@@ -711,7 +718,10 @@ function PlansDirectoryPageContent() {
                 exit={{ opacity: 0, y: -10 }}
                 className="space-y-6 sm:space-y-3"
               >
-                <div className="px-3 pb-3 sm:p-3 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-2xl rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-4 sm:space-y-3">
+                <div
+                  data-no-swipe
+                  className="px-3 pb-3 sm:p-3 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-2xl rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-4 sm:space-y-3"
+                >
                   <div className="space-y-4">
                     <PlanningStatusFilter
                       activeStatus={goalFilter}
@@ -723,30 +733,30 @@ function PlansDirectoryPageContent() {
                     />
 
                     {goalsLoading || !goalsFetched ? (
-                      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
                         {Array.from({ length: 4 }).map((_, i) => (
                           <div
                             key={`goal-skeleton-${i}`}
-                            className="bg-white dark:bg-slate-900/50 border border-slate-100 dark:border-white/5 p-4 rounded-xl space-y-4"
+                            className="bg-white dark:bg-slate-900/50 border border-slate-100 dark:border-white/5 p-3 sm:p-4 rounded-xl space-y-3"
                           >
-                            <div className="flex justify-between items-start mb-3">
-                              <div className="space-y-2 flex-1">
-                                <Skeleton className="h-3 w-24" />
-                                <Skeleton className="h-2 w-16" />
+                            <div className="flex justify-between items-start mb-2">
+                              <div className="space-y-1.5 flex-1">
+                                <Skeleton className="h-3 w-20" />
+                                <Skeleton className="h-2 w-14" />
                               </div>
-                              <Skeleton className="h-5 w-10 rounded-lg" />
+                              <Skeleton className="h-4 w-9 rounded-lg" />
                             </div>
-                            <div className="space-y-2">
+                            <div className="space-y-1.5">
                               <div className="flex justify-between">
-                                <Skeleton className="h-2 w-12" />
-                                <Skeleton className="h-2 w-12" />
+                                <Skeleton className="h-2 w-10" />
+                                <Skeleton className="h-2 w-10" />
                               </div>
                               <Skeleton className="h-1 w-full rounded-full" />
                             </div>
-                            <div className="flex gap-2 pt-2">
-                              <Skeleton className="h-8 flex-1 rounded-lg" />
-                              <Skeleton className="size-8 rounded-lg" />
-                              <Skeleton className="size-8 rounded-lg" />
+                            <div className="flex gap-1.5 pt-2">
+                              <Skeleton className="h-7 flex-1 rounded-lg" />
+                              <Skeleton className="size-7 rounded-lg" />
+                              <Skeleton className="size-7 rounded-lg" />
                             </div>
                           </div>
                         ))}
@@ -780,7 +790,7 @@ function PlansDirectoryPageContent() {
                         actionIcon={<Plus className="w-3.5 h-3.5" />}
                       />
                     ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
                         {filteredGoals.map((goal: FinancialGoal) => (
                           <GoalCard
                             key={goal.id}
@@ -814,9 +824,12 @@ function PlansDirectoryPageContent() {
                 exit={{ opacity: 0, y: -10 }}
                 className="space-y-6 sm:space-y-3"
               >
-                <div className="px-3 pb-3 sm:p-3 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-2xl rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-4 sm:space-y-3">
+                <div
+                  data-no-swipe
+                  className="px-3 pb-3 sm:p-3 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-2xl rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-4 sm:space-y-3"
+                >
                   {expiriesLoading || !expiriesFetched ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
                       {Array.from({ length: 4 }).map((_, i) => (
                         <div
                           key={`expiry-skeleton-${i}`}

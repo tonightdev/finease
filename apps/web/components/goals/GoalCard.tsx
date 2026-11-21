@@ -61,25 +61,28 @@ export function GoalCard({
 
   return (
     <div
-      className={`bg-white dark:bg-slate-900 border border-slate-100 dark:border-white/5 p-3.5 sm:p-4 rounded-2xl flex flex-col justify-between group shadow-sm hover:shadow-md transition-all h-full ${
+      className={`bg-white dark:bg-slate-900 border border-slate-100 dark:border-white/5 p-2.5 sm:p-3.5 rounded-xl sm:rounded-2xl flex flex-col justify-between group shadow-xs hover:shadow-md transition-all h-full ${
         className || ""
       }`}
     >
       <div>
         {/* Header: Name, Target Date, Status Badge & Percent */}
-        <div className="flex items-start justify-between gap-2 mb-2">
+        <div className="flex items-start justify-between gap-1.5 mb-1.5">
           <div className="min-w-0 flex-1">
-            <h3 className="text-slate-900 dark:text-white font-black text-xs sm:text-sm tracking-tight leading-snug break-words uppercase">
+            <h3 className="text-slate-900 dark:text-white font-black text-xs sm:text-sm tracking-tight leading-tight break-words uppercase line-clamp-2">
               {goal.name}
             </h3>
-            <p className="text-slate-400 text-[8px] font-bold uppercase tracking-widest mt-1">
+            <p className="text-slate-400 text-[7px] sm:text-[8px] font-bold uppercase tracking-widest mt-0.5">
               Target: {formatDate(goal.targetDate)}
             </p>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-col items-end gap-1 shrink-0">
+            <div className="text-[8px] sm:text-[9px] font-black text-primary bg-primary/5 px-1.5 py-0.5 rounded-md border border-primary/10 tracking-wider">
+              {percent}%
+            </div>
             <span
-              className={`text-[8px] font-black uppercase px-2 py-0.5 rounded-full border ${
+              className={`text-[6px] sm:text-[7px] font-black uppercase px-1.5 py-0.5 rounded-md border ${
                 isCompleted
                   ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
                   : paceStatus === "ahead"
@@ -90,30 +93,27 @@ export function GoalCard({
               }`}
             >
               {isCompleted
-                ? "✓ Done"
+                ? "Done"
                 : paceStatus === "ahead"
-                  ? "⚡ Ahead"
+                  ? "Ahead"
                   : paceStatus === "ontrack"
-                    ? "🎯 On Track"
-                    : "⏳ Lagging"}
+                    ? "On Track"
+                    : "Lagging"}
             </span>
-            <div className="text-[9px] font-black text-primary bg-primary/5 px-2 py-0.5 rounded-full border border-primary/10 tracking-wider">
-              {percent}%
-            </div>
           </div>
         </div>
 
         {/* Progress Values & Bar */}
-        <div className="space-y-1.5 my-3">
-          <div className="flex justify-between items-baseline gap-1 text-[11px] sm:text-xs">
+        <div className="space-y-1 my-2">
+          <div className="flex justify-between items-baseline gap-1 text-[10px] sm:text-xs">
             <span
               data-balance="true"
               className="font-black text-slate-900 dark:text-white cloaked-balance"
             >
               ₹{goal.currentAmount.toLocaleString("en-IN")}
             </span>
-            <span className="text-[9px] font-bold text-slate-400">
-              Target: ₹{goal.targetAmount.toLocaleString("en-IN")}
+            <span className="text-[8px] sm:text-[9px] font-bold text-slate-400">
+              ₹{goal.targetAmount.toLocaleString("en-IN")}
             </span>
           </div>
 
@@ -132,17 +132,17 @@ export function GoalCard({
             />
           </div>
 
-          <div className="flex items-center justify-between text-[8px] font-black uppercase tracking-wider text-slate-400 mt-1.5">
-            <span>
+          <div className="flex items-center justify-between text-[7px] sm:text-[8px] font-black uppercase tracking-wider text-slate-400 mt-1">
+            <span className="truncate">
               {isCompleted
-                ? "Goal Accomplished"
+                ? "Accomplished"
                 : `Gap: ₹${Math.max(
                     0,
                     goal.targetAmount - goal.currentAmount,
                   ).toLocaleString("en-IN")}`}
             </span>
             {!isCompleted && reqMonthly > 0 && (
-              <span className="text-orange-500 font-black">
+              <span className="text-orange-500 font-black shrink-0 ml-1">
                 ₹
                 {reqMonthly.toLocaleString("en-IN", {
                   maximumFractionDigits: 0,
@@ -155,34 +155,34 @@ export function GoalCard({
       </div>
 
       {/* Action Buttons: Always Visible */}
-      <div className="flex items-center gap-2 pt-3 border-t border-slate-100 dark:border-white/5 mt-auto">
+      <div className="flex items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-white/5 mt-auto">
         {!isCompleted && (
           <button
             type="button"
             onClick={() => onTopUp(goal)}
-            className="flex-1 px-2.5 py-1.5 rounded-xl bg-primary/10 text-primary text-[9px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors hover:bg-primary/20 active:scale-95 cursor-pointer"
+            className="flex-1 px-2 py-1 rounded-lg bg-primary/10 text-primary text-[8px] font-black uppercase tracking-wider flex items-center justify-center gap-1 transition-colors hover:bg-primary/20 active:scale-95 cursor-pointer"
           >
-            <Wallet className="size-3" />
+            <Wallet className="size-2.5 sm:size-3" />
             <span>Top Up</span>
           </button>
         )}
 
-        <div className="flex items-center gap-1.5 ml-auto">
+        <div className="flex items-center gap-1 ml-auto">
           <button
             type="button"
             onClick={() => onEdit(goal)}
-            className="p-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-primary transition-colors active:scale-95 cursor-pointer"
+            className="p-1 sm:p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-primary transition-colors active:scale-90 cursor-pointer"
             title="Edit Goal"
           >
-            <Pencil className="size-3" />
+            <Pencil className="size-2.5 sm:size-3" />
           </button>
           <button
             type="button"
             onClick={() => onDelete(goal)}
-            className="p-1.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-500/20 transition-colors active:scale-95 cursor-pointer"
+            className="p-1 sm:p-1.5 rounded-lg bg-rose-50 dark:bg-rose-500/10 text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-500/20 transition-colors active:scale-90 cursor-pointer"
             title="Delete Goal"
           >
-            <Trash2 className="size-3" />
+            <Trash2 className="size-2.5 sm:size-3" />
           </button>
         </div>
       </div>
