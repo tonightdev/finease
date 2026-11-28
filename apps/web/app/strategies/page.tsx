@@ -83,6 +83,8 @@ export default function StrategiesPage() {
   const [projectionMonths, setProjectionMonths] = useState(12);
   const [selectedDeductFilter, setSelectedDeductFilter] =
     useState<string>("all");
+  const [selectedCategoryFilter, setSelectedCategoryFilter] =
+    useState<string>("all");
   const [isNetFlowModalOpen, setIsNetFlowModalOpen] = useState(false);
 
   // Helper for dynamic entry amount scaling based on basis
@@ -154,13 +156,70 @@ export default function StrategiesPage() {
       );
   }, [entries, accounts]);
 
-  // Filtered matrix entries based on selected deduct account
+  // Category counts across current entries for Traction Matrix filters
+  const categoryCounts = useMemo(() => {
+    const counts = {
+      all: entries.length,
+      needs: 0,
+      wants: 0,
+      savings: 0,
+      transfer: 0,
+      income: 0,
+    };
+    entries.forEach((e) => {
+      if (e.type === "transfer") {
+        counts.transfer += 1;
+      } else if (e.type === "income" || e.parentType === "income") {
+        counts.income += 1;
+      } else {
+        const pt = (e.parentType || "needs").toLowerCase();
+        if (pt === "needs") counts.needs += 1;
+        else if (pt === "wants") counts.wants += 1;
+        else if (pt === "savings" || pt === "saving") counts.savings += 1;
+        else counts.needs += 1;
+      }
+    });
+    return counts;
+  }, [entries]);
+
+  // Filtered matrix entries based on selected deduct account and category classification
   const filteredMatrixEntries = useMemo(() => {
-    if (selectedDeductFilter === "all") return sortedEntries;
-    return sortedEntries.filter(
-      (entry) => entry.accountId === selectedDeductFilter,
-    );
-  }, [sortedEntries, selectedDeductFilter]);
+    return sortedEntries.filter((entry) => {
+      // 1. Account filter
+      if (
+        selectedDeductFilter !== "all" &&
+        entry.accountId !== selectedDeductFilter
+      ) {
+        return false;
+      }
+
+      // 2. Category / Classification filter (need, want, saving, transfer, income)
+      if (selectedCategoryFilter !== "all") {
+        if (selectedCategoryFilter === "transfer") {
+          if (entry.type !== "transfer") return false;
+        } else if (selectedCategoryFilter === "income") {
+          if (entry.type !== "income" && entry.parentType !== "income")
+            return false;
+        } else {
+          if (entry.type === "transfer" || entry.type === "income")
+            return false;
+          const pt = (entry.parentType || "needs").toLowerCase();
+          if (selectedCategoryFilter === "needs" && pt !== "needs")
+            return false;
+          if (selectedCategoryFilter === "wants" && pt !== "wants")
+            return false;
+          if (
+            selectedCategoryFilter === "savings" &&
+            pt !== "savings" &&
+            pt !== "saving"
+          )
+            return false;
+        }
+      }
+
+      return true;
+    });
+  }, [sortedEntries, selectedDeductFilter, selectedCategoryFilter]);
 
   // New entry form state
   const [newEntry, setNewEntry] = useState<{
@@ -1088,28 +1147,114 @@ export default function StrategiesPage() {
 
             {entries.length > 0 && (
               <div className="pt-3 border-t border-slate-100 dark:border-white/5 space-y-2.5">
-                <div className="flex flex-col gap-1.5 px-0.5">
+                <div className="flex flex-col gap-2 px-0.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 flex items-center gap-1.5">
                       <span>Traction Matrix</span>
                       <span className="px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[8px] font-mono font-bold text-slate-500">
                         {filteredMatrixEntries.length}
-                        {selectedDeductFilter !== "all"
+                        {selectedDeductFilter !== "all" ||
+                        selectedCategoryFilter !== "all"
                           ? `/${entries.length}`
                           : ""}
                       </span>
                     </span>
-                    {selectedDeductFilter !== "all" && (
+                    {(selectedDeductFilter !== "all" ||
+                      selectedCategoryFilter !== "all") && (
                       <button
                         onClick={() => {
                           haptics.tick();
                           setSelectedDeductFilter("all");
+                          setSelectedCategoryFilter("all");
                         }}
                         className="text-[9px] font-bold text-primary hover:underline transition-all cursor-pointer"
                       >
-                        Reset Filter
+                        Reset Filters
                       </button>
                     )}
+                  </div>
+
+                  {/* Category Classification Pills (Need, Want, Saving, Transfer) */}
+                  <div
+                    data-no-swipe
+                    className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5 -mx-0.5 px-0.5"
+                  >
+                    {[
+                      {
+                        value: "all",
+                        label: "All",
+                        count: categoryCounts.all,
+                        activeClass:
+                          "bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-sm",
+                      },
+                      {
+                        value: "needs",
+                        label: "Needs",
+                        count: categoryCounts.needs,
+                        activeClass:
+                          "bg-amber-500 text-white shadow-sm shadow-amber-500/20",
+                      },
+                      {
+                        value: "wants",
+                        label: "Wants",
+                        count: categoryCounts.wants,
+                        activeClass:
+                          "bg-rose-500 text-white shadow-sm shadow-rose-500/20",
+                      },
+                      {
+                        value: "savings",
+                        label: "Savings",
+                        count: categoryCounts.savings,
+                        activeClass:
+                          "bg-indigo-500 text-white shadow-sm shadow-indigo-500/20",
+                      },
+                      {
+                        value: "transfer",
+                        label: "Transfers",
+                        count: categoryCounts.transfer,
+                        activeClass:
+                          "bg-sky-500 text-white shadow-sm shadow-sky-500/20",
+                      },
+                      ...(categoryCounts.income > 0
+                        ? [
+                            {
+                              value: "income",
+                              label: "Income",
+                              count: categoryCounts.income,
+                              activeClass:
+                                "bg-emerald-500 text-white shadow-sm shadow-emerald-500/20",
+                            },
+                          ]
+                        : []),
+                    ].map((cat) => {
+                      const isSelected = selectedCategoryFilter === cat.value;
+                      return (
+                        <button
+                          key={cat.value}
+                          type="button"
+                          onClick={() => {
+                            haptics.tick();
+                            setSelectedCategoryFilter(cat.value);
+                          }}
+                          className={`px-2 sm:px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider shrink-0 transition-all flex items-center gap-1 cursor-pointer ${
+                            isSelected
+                              ? cat.activeClass
+                              : "bg-slate-100 dark:bg-white/5 text-slate-500 hover:text-slate-900 dark:hover:text-white border border-slate-200/60 dark:border-white/5"
+                          }`}
+                        >
+                          <span>{cat.label}</span>
+                          <span
+                            className={`text-[8px] font-mono px-1 py-0.2 rounded-md ${
+                              isSelected
+                                ? "bg-white/20 text-white"
+                                : "bg-slate-200/80 dark:bg-white/10 text-slate-500 dark:text-slate-400"
+                            }`}
+                          >
+                            {cat.count}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
 
                   {deductAccountOptions.length > 0 && (
@@ -1155,7 +1300,7 @@ export default function StrategiesPage() {
                   {filteredMatrixEntries.length === 0 ? (
                     <div className="py-8 px-3 text-center rounded-xl bg-slate-50/50 dark:bg-slate-800/20 border border-dashed border-slate-200 dark:border-white/10">
                       <p className="text-[10px] font-bold text-slate-400">
-                        No entries deduct from this account.
+                        No entries match the selected filters.
                       </p>
                       <Button
                         variant="ghost"
@@ -1163,10 +1308,11 @@ export default function StrategiesPage() {
                         onClick={() => {
                           haptics.tick();
                           setSelectedDeductFilter("all");
+                          setSelectedCategoryFilter("all");
                         }}
-                        className="mt-2 h-7 text-[9px] font-bold text-primary"
+                        className="mt-2 h-7 text-[9px] font-bold text-primary cursor-pointer"
                       >
-                        Show All Accounts
+                        Reset All Filters
                       </Button>
                     </div>
                   ) : (

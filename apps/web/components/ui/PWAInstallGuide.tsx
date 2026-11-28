@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import { usePathname } from "next/navigation";
 import { Share, PlusSquare, Share2, Download, X, Sparkles } from "lucide-react";
 import { Card } from "./Card";
 import { Button } from "./Button";
@@ -16,7 +17,22 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
+const STORAGE_KEY = "finease_pwa_install_dismissed";
+
+const checkIsDismissed = (): boolean => {
+  if (typeof window === "undefined") return false;
+  try {
+    return (
+      localStorage.getItem(STORAGE_KEY) === "true" ||
+      Boolean(localStorage.getItem("pwa-guide-dismissal"))
+    );
+  } catch {
+    return false;
+  }
+};
+
 export function PWAInstallGuide() {
+  const pathname = usePathname();
   const [show, setShow] = useState(false);
   const [deferredPrompt, setDeferredPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
@@ -24,18 +40,21 @@ export function PWAInstallGuide() {
     null,
   );
 
+  // Hide immediately whenever route changes if dismissed
   useEffect(() => {
-    // Check if user dismissed or closed it
-    if (typeof window !== "undefined") {
-      const isDismissed =
-        localStorage.getItem("finease_pwa_install_dismissed") === "true" ||
-        Boolean(localStorage.getItem("pwa-guide-dismissal"));
-      if (isDismissed) {
-        return; // Permanently closed by user - do not show again
-      }
+    if (checkIsDismissed()) {
+      setShow(false);
+    }
+  }, [pathname]);
+
+  useEffect(() => {
+    // If user previously closed or dismissed the guide, do not show
+    if (checkIsDismissed()) {
+      setShow(false);
+      return;
     }
 
-    // Check if already installed
+    // Check if already installed in standalone mode
     const nav = window.navigator as NavigatorStandalone;
     const isPWA =
       window.matchMedia("(display-mode: standalone)").matches ||
@@ -44,7 +63,11 @@ export function PWAInstallGuide() {
 
     if (isPWA) {
       setShow(false);
-      localStorage.setItem("finease_pwa_install_dismissed", "true");
+      try {
+        localStorage.setItem(STORAGE_KEY, "true");
+      } catch {
+        // Ignore storage errors
+      }
       return;
     }
 
@@ -52,6 +75,11 @@ export function PWAInstallGuide() {
     const handleBeforeInstall = (e: Event) => {
       e.preventDefault();
       setDeferredPrompt(e as BeforeInstallPromptEvent);
+      // Double check dismissal before showing
+      if (checkIsDismissed()) {
+        setShow(false);
+        return;
+      }
       setPlatform("android");
       setShow(true);
     };
@@ -60,6 +88,8 @@ export function PWAInstallGuide() {
 
     // Detect platform for manual instructions if prompt not fired yet
     const timer = setTimeout(() => {
+      if (checkIsDismissed()) return;
+
       const ua = window.navigator.userAgent.toLowerCase();
       if (/iphone|ipad|ipod/.test(ua)) {
         setPlatform("ios");
@@ -80,7 +110,11 @@ export function PWAInstallGuide() {
     haptics.tick();
     setShow(false);
     if (typeof window !== "undefined") {
-      localStorage.setItem("finease_pwa_install_dismissed", "true");
+      try {
+        localStorage.setItem(STORAGE_KEY, "true");
+      } catch {
+        // Ignore storage quota error
+      }
     }
   }, []);
 
@@ -92,7 +126,11 @@ export function PWAInstallGuide() {
         const choice = await deferredPrompt.userChoice;
         setShow(false);
         if (typeof window !== "undefined") {
-          localStorage.setItem("finease_pwa_install_dismissed", "true");
+          try {
+            localStorage.setItem(STORAGE_KEY, "true");
+          } catch {
+            // Ignore
+          }
         }
         if (choice.outcome === "accepted") {
           haptics.success();
