@@ -94,9 +94,9 @@ export function NetWorthBreakdownModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      maxWidth="max-w-md sm:max-w-lg"
+      maxWidth="max-w-md sm:max-w-2xl"
       className="p-0 overflow-hidden"
-      bodyClassName="p-3 sm:p-4 space-y-3"
+      bodyClassName="p-3 sm:p-5 space-y-3.5"
       title={
         <div className="flex items-center gap-2.5">
           <div className="size-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-400 text-white flex items-center justify-center shadow-md shadow-emerald-500/20 shrink-0">
@@ -126,44 +126,37 @@ export function NetWorthBreakdownModal({
             </span>
           </div>
 
-          {/* 3 Equation Value Cards */}
-          <div className="flex items-center justify-between gap-1 sm:gap-1.5 text-center">
-            {/* Assets */}
-            <div className="flex-1 min-w-0 bg-white/[0.04] p-1.5 sm:p-2 rounded-xl border border-white/5 space-y-0.5">
-              <span className="text-[8px] font-bold text-slate-300 uppercase block truncate">
-                Assets ({assetAccounts.length})
-              </span>
-              <span className="text-xs sm:text-sm font-black text-emerald-400 font-mono truncate block">
-                +{formatCurrency(assets)}
-              </span>
-            </div>
-
-            <span className="text-sm font-black text-slate-500 shrink-0">
-              −
-            </span>
-
-            {/* Liabilities */}
-            <div className="flex-1 min-w-0 bg-white/[0.04] p-1.5 sm:p-2 rounded-xl border border-white/5 space-y-0.5">
-              <span className="text-[8px] font-bold text-slate-300 uppercase block truncate">
-                Liabilities ({liabilityAccounts.length})
-              </span>
-              <span className="text-xs sm:text-sm font-black text-rose-400 font-mono truncate block">
-                -{formatCurrency(liabilities)}
-              </span>
-            </div>
-
-            <span className="text-sm font-black text-slate-500 shrink-0">
-              =
-            </span>
-
+          {/* Net Worth Hero + Assets / Liabilities Equation */}
+          <div className="space-y-2">
             {/* Net Worth Hero Result */}
-            <div className="flex-1 min-w-0 bg-gradient-to-br from-emerald-500/20 to-teal-500/10 p-1.5 sm:p-2 rounded-xl border border-emerald-500/40 space-y-0.5 shadow-inner">
-              <span className="text-[8px] font-bold text-emerald-200 uppercase block truncate">
-                Net Worth
+            <div className="bg-gradient-to-br from-emerald-500/20 to-teal-500/10 p-2.5 sm:p-3 rounded-xl border border-emerald-500/40 shadow-inner flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+              <span className="text-[9px] sm:text-[10px] font-black text-emerald-200 uppercase tracking-wider">
+                Net Worth (Assets − Liabilities)
               </span>
-              <span className="text-xs sm:text-sm font-black text-white font-mono truncate block">
+              <span className="text-lg sm:text-xl font-black text-white font-mono tabular-nums break-words">
                 {formatCurrency(netWorth)}
               </span>
+            </div>
+
+            {/* Assets & Liabilities Side-by-Side (Stacked on narrow mobile, 2-col on sm+) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="bg-white/[0.04] px-3 py-2 rounded-xl border border-white/5 flex items-center justify-between gap-2">
+                <span className="text-[9px] font-bold text-slate-300 uppercase shrink-0">
+                  Assets ({assetAccounts.length})
+                </span>
+                <span className="text-xs sm:text-sm font-black text-emerald-400 font-mono tabular-nums text-right break-words">
+                  +{formatCurrency(assets)}
+                </span>
+              </div>
+
+              <div className="bg-white/[0.04] px-3 py-2 rounded-xl border border-white/5 flex items-center justify-between gap-2">
+                <span className="text-[9px] font-bold text-slate-300 uppercase shrink-0">
+                  Liabilities ({liabilityAccounts.length})
+                </span>
+                <span className="text-xs sm:text-sm font-black text-rose-400 font-mono tabular-nums text-right break-words">
+                  -{formatCurrency(liabilities)}
+                </span>
+              </div>
             </div>
           </div>
 
@@ -195,39 +188,41 @@ export function NetWorthBreakdownModal({
         </div>
 
         {/* Dense Split View: Assets vs Liabilities Side-by-Side on Desktop, Stacked on Mobile */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
           {/* ASSETS CONTAINER */}
-          <div className="rounded-2xl bg-slate-50/90 dark:bg-white/[0.02] border border-slate-200/70 dark:border-white/5 p-2 sm:p-2.5 space-y-1.5">
-            <div className="flex items-center justify-between text-[9px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400 px-0.5 pb-0.5 border-b border-slate-200/50 dark:border-white/5">
-              <span>Assets ({assetAccounts.length})</span>
-              <span className="font-mono">+{formatCurrency(assets)}</span>
+          <div className="rounded-2xl bg-slate-50/90 dark:bg-white/[0.02] border border-slate-200/70 dark:border-white/5 p-2.5 sm:p-3 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-[9px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400 px-0.5 pb-1 border-b border-slate-200/50 dark:border-white/5">
+              <span className="shrink-0">Assets ({assetAccounts.length})</span>
+              <span className="font-mono tabular-nums text-right">
+                +{formatCurrency(assets)}
+              </span>
             </div>
 
-            <div className="space-y-1 max-h-[150px] sm:max-h-[190px] overflow-y-auto pr-0.5 no-scrollbar">
+            <div className="space-y-1.5 max-h-[180px] sm:max-h-[220px] overflow-y-auto pr-0.5 no-scrollbar">
               {assetAccounts.map((acc) => {
                 const share = assets > 0 ? (acc.balance / assets) * 100 : 0;
                 return (
                   <div
                     key={acc.id}
-                    className="flex items-center justify-between py-1.5 px-2 rounded-xl bg-white dark:bg-slate-900/60 border border-slate-100 dark:border-white/5 hover:border-emerald-500/30 transition-all text-[10px]"
+                    className="flex items-center justify-between gap-2 py-1.5 px-2 rounded-xl bg-white dark:bg-slate-900/60 border border-slate-100 dark:border-white/5 hover:border-emerald-500/30 transition-all text-[10px]"
                   >
-                    <div className="min-w-0 pr-1.5 flex items-center gap-1.5">
+                    <div className="min-w-0 flex-1 flex items-center gap-1.5">
                       <div className="size-5 rounded-md bg-slate-100 dark:bg-white/5 flex items-center justify-center shrink-0">
                         {getAccountIcon(acc.type)}
                       </div>
-                      <div className="min-w-0">
-                        <span className="font-bold text-slate-800 dark:text-slate-200 truncate block max-w-[90px] sm:max-w-[105px]">
+                      <div className="min-w-0 flex-1">
+                        <span className="font-bold text-slate-800 dark:text-slate-200 truncate block">
                           {acc.name}
                         </span>
                         {acc.institutionName && (
                           <span className="text-[7px] font-bold text-slate-400 uppercase truncate block">
-                            {acc.institutionName.slice(0, 10)}
+                            {acc.institutionName}
                           </span>
                         )}
                       </div>
                     </div>
                     <div className="text-right shrink-0">
-                      <div className="font-mono font-black text-emerald-600 dark:text-emerald-400">
+                      <div className="font-mono font-black tabular-nums text-emerald-600 dark:text-emerald-400">
                         +{formatCurrency(acc.balance)}
                       </div>
                       <span className="text-[7px] font-bold text-slate-400 font-mono">
@@ -247,15 +242,17 @@ export function NetWorthBreakdownModal({
           </div>
 
           {/* LIABILITIES CONTAINER */}
-          <div className="rounded-2xl bg-slate-50/90 dark:bg-white/[0.02] border border-slate-200/70 dark:border-white/5 p-2 sm:p-2.5 space-y-1.5">
-            <div className="flex items-center justify-between text-[9px] font-black uppercase tracking-wider text-rose-600 dark:text-rose-400 px-0.5 pb-0.5 border-b border-slate-200/50 dark:border-white/5">
-              <span>Liabilities ({liabilityAccounts.length})</span>
-              <span className="font-mono">
+          <div className="rounded-2xl bg-slate-50/90 dark:bg-white/[0.02] border border-slate-200/70 dark:border-white/5 p-2.5 sm:p-3 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-[9px] font-black uppercase tracking-wider text-rose-600 dark:text-rose-400 px-0.5 pb-1 border-b border-slate-200/50 dark:border-white/5">
+              <span className="shrink-0">
+                Liabilities ({liabilityAccounts.length})
+              </span>
+              <span className="font-mono tabular-nums text-right">
                 {liabilities > 0 ? `-${formatCurrency(liabilities)}` : "₹0"}
               </span>
             </div>
 
-            <div className="space-y-1 max-h-[150px] sm:max-h-[190px] overflow-y-auto pr-0.5 no-scrollbar">
+            <div className="space-y-1.5 max-h-[180px] sm:max-h-[220px] overflow-y-auto pr-0.5 no-scrollbar">
               {liabilityAccounts.map((acc) => {
                 const share =
                   liabilities > 0
@@ -264,25 +261,25 @@ export function NetWorthBreakdownModal({
                 return (
                   <div
                     key={acc.id}
-                    className="flex items-center justify-between py-1.5 px-2 rounded-xl bg-rose-50/40 dark:bg-rose-950/20 border border-rose-100 dark:border-rose-900/30 hover:border-rose-500/40 transition-all text-[10px]"
+                    className="flex items-center justify-between gap-2 py-1.5 px-2 rounded-xl bg-rose-50/40 dark:bg-rose-950/20 border border-rose-100 dark:border-rose-900/30 hover:border-rose-500/40 transition-all text-[10px]"
                   >
-                    <div className="min-w-0 pr-1.5 flex items-center gap-1.5">
+                    <div className="min-w-0 flex-1 flex items-center gap-1.5">
                       <div className="size-5 rounded-md bg-rose-500/10 flex items-center justify-center shrink-0">
                         <CreditCard className="size-3 text-rose-500" />
                       </div>
-                      <div className="min-w-0">
-                        <span className="font-bold text-slate-800 dark:text-slate-200 truncate block max-w-[90px] sm:max-w-[105px]">
+                      <div className="min-w-0 flex-1">
+                        <span className="font-bold text-slate-800 dark:text-slate-200 truncate block">
                           {acc.name}
                         </span>
                         {acc.institutionName && (
                           <span className="text-[7px] font-bold text-rose-400 uppercase truncate block">
-                            {acc.institutionName.slice(0, 10)}
+                            {acc.institutionName}
                           </span>
                         )}
                       </div>
                     </div>
                     <div className="text-right shrink-0">
-                      <div className="font-mono font-black text-rose-600 dark:text-rose-400">
+                      <div className="font-mono font-black tabular-nums text-rose-600 dark:text-rose-400">
                         -{formatCurrency(Math.abs(acc.balance))}
                       </div>
                       <span className="text-[7px] font-bold text-slate-400 font-mono">

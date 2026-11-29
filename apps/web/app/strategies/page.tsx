@@ -86,6 +86,8 @@ export default function StrategiesPage() {
   const [selectedCategoryFilter, setSelectedCategoryFilter] =
     useState<string>("all");
   const [isNetFlowModalOpen, setIsNetFlowModalOpen] = useState(false);
+  const [isRunwayModalOpen, setIsRunwayModalOpen] = useState(false);
+  const [isSavingsModalOpen, setIsSavingsModalOpen] = useState(false);
 
   // Helper for dynamic entry amount scaling based on basis
   const getEntryScaledAmount = (entry: StrategyEntry) => {
@@ -559,6 +561,106 @@ export default function StrategiesPage() {
   }, [entries, protocol, current?.basis, projectionMonths, accounts]);
 
   const hasData = entries.length > 0 && strategyMetrics.income > 0;
+
+  const strategyIntelligence = useMemo(() => {
+    const isYearly = current?.basis === "yearly";
+    const liquidAccounts = accounts
+      .filter(
+        (a) =>
+          !a.isClosed &&
+          !a.excludeFromAnalytics &&
+          !["debt", "card", "asset"].includes(a.type?.toLowerCase() || ""),
+      )
+      .sort((a, b) => (b.balance || 0) - (a.balance || 0));
+
+    const liquidReserves = liquidAccounts.reduce(
+      (sum, a) => sum + (a.balance || 0),
+      0,
+    );
+
+    const monthlyNeeds = isYearly
+      ? strategyMetrics.needsTotal / 12
+      : strategyMetrics.needsTotal;
+    const targetEF = monthlyNeeds * 6;
+    const runwayMonths = monthlyNeeds > 0 ? liquidReserves / monthlyNeeds : 0;
+
+    const monthlySavings = isYearly
+      ? strategyMetrics.savingsTotal / 12
+      : strategyMetrics.savingsTotal;
+    const monthlySurplus = isYearly
+      ? Math.max(0, strategyMetrics.surplus) / 12
+      : Math.max(0, strategyMetrics.surplus);
+    const annualSavings = monthlySavings * 12;
+    const annualSurplus = monthlySurplus * 12;
+    const annualWealthGain = annualSavings + annualSurplus;
+
+    const categoryTotals: Record<string, { name: string; amount: number }> = {};
+    const savingsBreakdown: Array<{
+      id: string;
+      label: string;
+      monthlyAmount: number;
+      annualAmount: number;
+    }> = [];
+    let transferTotal = 0;
+
+    entries.forEach((entry) => {
+      let amt = parseFloat(entry.amount) || 0;
+      if (isYearly && (entry.isMonthly ?? true)) amt *= 12;
+      else if (!isYearly && !(entry.isMonthly ?? true)) amt /= 12;
+
+      if (entry.type === "transfer") {
+        transferTotal += amt;
+        return;
+      }
+      if (entry.type === "income") return;
+
+      const pt = (entry.parentType || "needs").toLowerCase();
+      if (pt === "savings" || pt === "saving") {
+        const monthlyAmt =
+          (entry.isMonthly ?? true)
+            ? parseFloat(entry.amount) || 0
+            : (parseFloat(entry.amount) || 0) / 12;
+        savingsBreakdown.push({
+          id: entry.id,
+          label: entry.description || entry.categoryName || "Savings",
+          monthlyAmount: monthlyAmt,
+          annualAmount: monthlyAmt * 12,
+        });
+      }
+
+      const label = entry.categoryName || entry.description || "Uncategorized";
+      if (!categoryTotals[label]) {
+        categoryTotals[label] = { name: label, amount: 0 };
+      }
+      categoryTotals[label].amount += amt;
+    });
+
+    const topCategory =
+      Object.values(categoryTotals).sort((a, b) => b.amount - a.amount)[0] ||
+      null;
+
+    const daysInPeriod = isYearly ? 365 : 30;
+    const dailyBurn = strategyMetrics.totalOutflows / daysInPeriod;
+    const dailyIncome = strategyMetrics.income / daysInPeriod;
+
+    return {
+      liquidAccounts,
+      liquidReserves,
+      monthlyNeeds,
+      targetEF,
+      runwayMonths,
+      monthlySavings,
+      monthlySurplus,
+      annualSavings,
+      annualSurplus,
+      annualWealthGain,
+      savingsBreakdown,
+      topCategory,
+      transferTotal,
+      dailyBurn,
+      dailyIncome,
+    };
+  }, [entries, accounts, strategyMetrics, current?.basis]);
 
   const sentinelInsight = useMemo(() => {
     if (!hasData) {
@@ -1185,7 +1287,7 @@ export default function StrategiesPage() {
                         label: "All",
                         count: categoryCounts.all,
                         activeClass:
-                          "bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-sm",
+                          "bg-primary text-white shadow-sm shadow-primary/20",
                       },
                       {
                         value: "needs",
@@ -1575,8 +1677,9 @@ export default function StrategiesPage() {
               </div>
             ) : (
               <div className="space-y-3 sm:space-y-4 animate-in fade-in slide-in-from-bottom-4 duration-700 w-full">
-                {/* 1. Primary Metrics Grid (2x2) */}
-                <div className="grid grid-cols-2 gap-1.5 sm:gap-2 mb-2 sm:mb-3">
+                {/* 1. Primary & Intelligence Metrics Grid */}
+                <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-2.5 mb-2 sm:mb-3">
+                  {/* Card 1: Net Flow (Clickable for Accounts) */}
                   <div
                     role="button"
                     tabIndex={0}
@@ -1591,119 +1694,267 @@ export default function StrategiesPage() {
                         setIsNetFlowModalOpen(true);
                       }
                     }}
-                    className={`p-2 sm:p-2.5 rounded-xl border transition-all duration-200 flex flex-col justify-between min-h-[85px] sm:min-h-[90px] cursor-pointer group hover:shadow-md active:scale-[0.98] select-none relative overflow-hidden ${
+                    className={`min-w-0 p-2.5 sm:p-3 rounded-xl border transition-all duration-200 flex flex-col justify-between min-h-[92px] cursor-pointer group hover:shadow-md active:scale-[0.98] select-none relative overflow-hidden ${
                       strategyMetrics.surplus < 0
                         ? "bg-rose-50/60 dark:bg-rose-500/10 border-rose-200/80 dark:border-rose-500/20 hover:border-rose-400/50"
                         : "bg-emerald-50/60 dark:bg-emerald-500/10 border-emerald-200/80 dark:border-emerald-500/20 hover:border-emerald-400/50"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1 w-full">
-                      <span className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400 truncate">
-                        Net {current?.basis === "yearly" ? "Annual" : "Monthly"}{" "}
-                        Flow
+                      <span className="text-[9px] font-black uppercase tracking-[0.15em] text-slate-500 dark:text-slate-400 truncate">
+                        Net {current?.basis === "yearly" ? "Annual" : "Monthly"}
                       </span>
                       <span className="flex items-center gap-0.5 text-[8px] font-black uppercase tracking-wider text-primary group-hover:translate-x-0.5 transition-transform bg-primary/10 dark:bg-primary/20 px-1.5 py-0.5 rounded-full shrink-0">
-                        <span>Details</span>
+                        <span>Accounts</span>
                         <ArrowRight className="size-2" />
                       </span>
                     </div>
-                    <div className="mt-auto pt-1">
+                    <div className="mt-auto pt-1.5">
                       <div
-                        className={`text-base sm:text-lg font-black tracking-tighter truncate w-full ${strategyMetrics.surplus < 0 ? "text-rose-500" : "text-emerald-500"}`}
-                        title={formatCurrency(strategyMetrics.surplus)}
+                        className={`text-base sm:text-lg font-mono font-black tracking-tight tabular-nums break-words ${strategyMetrics.surplus < 0 ? "text-rose-500" : "text-emerald-500"}`}
                       >
                         {strategyMetrics.surplus > 0 ? "+" : ""}
                         {formatCurrency(strategyMetrics.surplus)}
                       </div>
-                      <div className="flex items-center justify-between text-[9px] font-bold text-slate-400 mt-0.5">
-                        <span className="uppercase tracking-widest">
+                      <div className="flex items-center justify-between text-[8px] font-bold text-slate-400 mt-0.5">
+                        <span className="uppercase tracking-wider">
                           {strategyMetrics.surplus >= 0 ? "Surplus" : "Deficit"}
                         </span>
-                        <span className="text-[8px] text-slate-400/80 hidden sm:inline">
-                          Tap for accounts
+                        <span
+                          className={`font-mono font-black ${strategyMetrics.surplus >= 0 ? "text-emerald-500" : "text-rose-500"}`}
+                        >
+                          {strategyMetrics.income > 0
+                            ? `${strategyMetrics.surplus >= 0 ? "+" : ""}${((strategyMetrics.surplus / strategyMetrics.income) * 100).toFixed(1)}%`
+                            : "0%"}
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  <div className="p-2 sm:p-2.5 rounded-xl bg-slate-50/50 dark:bg-slate-800/20 border border-slate-100 dark:border-white/5 flex flex-col justify-between min-h-[90px]">
-                    <span className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400 mb-1.5">
-                      Flow Magnitude
-                    </span>
-                    <div className="space-y-2 mt-auto">
-                      <div
-                        className="text-xs font-mono font-black text-emerald-500 truncate sm:max-w-max"
-                        title={formatCurrency(strategyMetrics.income)}
-                      >
-                        {formatCurrency(strategyMetrics.income)}
+                  {/* Card 2: 1-Year Net Savings */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      haptics.impact();
+                      setIsSavingsModalOpen(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        haptics.impact();
+                        setIsSavingsModalOpen(true);
+                      }
+                    }}
+                    className="min-w-0 p-2.5 sm:p-3 rounded-xl bg-slate-50/60 dark:bg-slate-800/30 border border-slate-200/70 dark:border-white/10 hover:border-indigo-400/50 transition-all cursor-pointer group hover:shadow-md active:scale-[0.98] select-none flex flex-col justify-between min-h-[104px] space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[9px] font-black uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400 truncate">
+                        1Y Savings
+                      </span>
+                      <span className="flex items-center gap-0.5 text-[8px] font-black px-1.5 py-0.5 rounded-full uppercase tracking-wider bg-indigo-500/10 text-indigo-400 shrink-0">
+                        <span>12M</span>
+                        <ArrowRight className="size-2 group-hover:translate-x-0.5 transition-transform" />
+                      </span>
+                    </div>
+                    <div className="space-y-1.5 mt-auto">
+                      <div className="text-base sm:text-lg font-mono font-black text-indigo-500 dark:text-indigo-400 tabular-nums truncate leading-none">
+                        +{formatCurrency(strategyIntelligence.annualWealthGain)}
                       </div>
-                      <div
-                        className="text-xs font-mono font-black text-rose-500 truncate sm:max-w-max"
-                        title={formatCurrency(strategyMetrics.totalOutflows)}
-                      >
-                        {formatCurrency(strategyMetrics.totalOutflows)}
+                      <div className="space-y-0.5 text-[8px] sm:text-[9px] font-bold text-slate-500 dark:text-slate-400">
+                        <div className="flex items-center justify-between gap-1">
+                          <span>Savings</span>
+                          <span className="font-mono text-slate-700 dark:text-slate-200 tabular-nums truncate">
+                            +
+                            {formatCurrency(strategyIntelligence.annualSavings)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span>Surplus</span>
+                          <span className="font-mono text-emerald-500 tabular-nums truncate">
+                            +
+                            {formatCurrency(strategyIntelligence.annualSurplus)}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   </div>
 
-                  <div className="p-2 sm:p-2.5 rounded-xl bg-slate-50/50 dark:bg-slate-800/20 border border-slate-100 dark:border-white/5 relative overflow-hidden group flex flex-col justify-between min-h-[90px]">
-                    <div className="relative z-10 flex flex-col justify-between h-full">
-                      <span className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400">
+                  {/* Card 3: Emergency Runway */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      haptics.impact();
+                      setIsRunwayModalOpen(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        haptics.impact();
+                        setIsRunwayModalOpen(true);
+                      }
+                    }}
+                    className="min-w-0 p-2.5 sm:p-3 rounded-xl bg-slate-50/60 dark:bg-slate-800/30 border border-slate-200/70 dark:border-white/10 hover:border-primary/40 transition-all cursor-pointer group hover:shadow-md active:scale-[0.98] select-none flex flex-col justify-between min-h-[104px] space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[9px] font-black uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400 truncate">
+                        Runway
+                      </span>
+                      <span
+                        className={`flex items-center gap-0.5 text-[8px] font-black px-1.5 py-0.5 rounded-full uppercase tracking-wider shrink-0 ${
+                          strategyIntelligence.runwayMonths >= 6
+                            ? "bg-emerald-500/10 text-emerald-500"
+                            : "bg-amber-500/10 text-amber-500"
+                        }`}
+                      >
+                        <span>
+                          {strategyIntelligence.runwayMonths >= 6
+                            ? "6M+ Safe"
+                            : "6M Goal"}
+                        </span>
+                        <ArrowRight className="size-2 group-hover:translate-x-0.5 transition-transform" />
+                      </span>
+                    </div>
+                    <div className="space-y-1.5 mt-auto">
+                      <div className="text-base sm:text-lg font-mono font-black text-slate-900 dark:text-white tabular-nums leading-none">
+                        {strategyIntelligence.targetEF > 0
+                          ? `${strategyIntelligence.runwayMonths.toFixed(1)} mo`
+                          : "—"}
+                      </div>
+                      <div className="w-full h-1.5 bg-slate-200/70 dark:bg-white/10 rounded-full overflow-hidden">
+                        <div
+                          style={{
+                            width: `${Math.min(100, strategyIntelligence.targetEF > 0 ? (strategyIntelligence.liquidReserves / strategyIntelligence.targetEF) * 100 : 0)}%`,
+                          }}
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            strategyIntelligence.runwayMonths >= 6
+                              ? "bg-emerald-500"
+                              : "bg-amber-400"
+                          }`}
+                        />
+                      </div>
+                      <div className="space-y-0.5 text-[8px] sm:text-[9px] font-bold text-slate-500 dark:text-slate-400">
+                        <div className="flex items-center justify-between gap-1">
+                          <span>Liquid</span>
+                          <span className="font-mono text-slate-700 dark:text-slate-200 tabular-nums truncate">
+                            {formatCurrency(
+                              strategyIntelligence.liquidReserves,
+                            )}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span>6M Need</span>
+                          <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums truncate">
+                            {formatCurrency(strategyIntelligence.targetEF)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Card 4: Flow Magnitude + Daily Burn */}
+                  <div className="min-w-0 p-2.5 sm:p-3 rounded-xl bg-slate-50/60 dark:bg-slate-800/30 border border-slate-200/70 dark:border-white/10 flex flex-col justify-between min-h-[104px]">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[9px] font-black uppercase tracking-[0.15em] text-slate-500 dark:text-slate-400 truncate">
+                        Cashflow
+                      </span>
+                      <span className="text-[8px] font-mono font-bold text-slate-400 shrink-0">
+                        {formatCurrency(strategyIntelligence.dailyBurn)}/d
+                      </span>
+                    </div>
+                    <div className="space-y-1 mt-auto pt-1">
+                      <div className="flex items-center justify-between gap-1 text-[10px] sm:text-xs font-mono font-black text-emerald-500">
+                        <span className="text-[8px] font-sans uppercase text-slate-400">
+                          In
+                        </span>
+                        <span className="tabular-nums truncate">
+                          +{formatCurrency(strategyMetrics.income)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-1 text-[10px] sm:text-xs font-mono font-black text-rose-500">
+                        <span className="text-[8px] font-sans uppercase text-slate-400">
+                          Out
+                        </span>
+                        <span className="tabular-nums truncate">
+                          -{formatCurrency(strategyMetrics.totalOutflows)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Card 5: Biggest Expense */}
+                  <div className="min-w-0 p-2.5 sm:p-3 rounded-xl bg-slate-50/60 dark:bg-slate-800/30 border border-slate-200/70 dark:border-white/10 flex flex-col justify-between min-h-[104px] space-y-1.5">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[9px] font-black uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400 truncate">
+                        Top Expense
+                      </span>
+                      {strategyIntelligence.topCategory &&
+                        strategyMetrics.totalOutflows > 0 && (
+                          <span className="text-[8px] font-mono font-black px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-500 shrink-0">
+                            {(
+                              (strategyIntelligence.topCategory.amount /
+                                strategyMetrics.totalOutflows) *
+                              100
+                            ).toFixed(0)}
+                            %
+                          </span>
+                        )}
+                    </div>
+                    <div className="space-y-1 mt-auto">
+                      {strategyIntelligence.topCategory ? (
+                        <>
+                          <div className="text-base sm:text-lg font-mono font-black text-rose-500 tabular-nums truncate leading-none">
+                            {formatCurrency(
+                              strategyIntelligence.topCategory.amount,
+                            )}
+                          </div>
+                          <div className="text-[9px] font-bold text-slate-700 dark:text-slate-200 truncate">
+                            {strategyIntelligence.topCategory.name}
+                          </div>
+                          <div className="text-[8px] font-bold text-slate-400 truncate">
+                            {strategyMetrics.income > 0
+                              ? `${((strategyIntelligence.topCategory.amount / strategyMetrics.income) * 100).toFixed(1)}% of income`
+                              : "Top outflow"}
+                          </div>
+                        </>
+                      ) : (
+                        <div className="text-[9px] font-bold text-slate-400">
+                          No outflows
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Card 6: Protocol Efficiency */}
+                  <div className="min-w-0 p-2.5 sm:p-3 rounded-xl bg-slate-50/60 dark:bg-slate-800/30 border border-slate-200/70 dark:border-white/10 flex flex-col justify-between min-h-[92px]">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[9px] font-black uppercase tracking-[0.15em] text-slate-500 dark:text-slate-400 truncate">
                         Efficiency
                       </span>
-                      <div className="mt-auto">
-                        <div className="flex items-baseline justify-start w-full">
-                          <div
-                            className="text-base sm:text-lg font-black text-primary tracking-tighter truncate mr-1.5"
-                            title={strategyMetrics.efficiency.toString()}
-                          >
-                            {strategyMetrics.efficiency}
-                          </div>
-                          <div className="text-[9px] font-black text-slate-400 tracking-widest">
-                            / 100
-                          </div>
-                        </div>
-                        <div className="w-full h-1 bg-slate-200 dark:bg-white/5 rounded-full overflow-hidden mt-1.5">
-                          <motion.div
-                            initial={{ width: 0 }}
-                            animate={{
-                              width: `${strategyMetrics.efficiency}%`,
-                            }}
-                            className="h-full bg-primary shadow-[0_0_8px_rgba(19,91,236,0.3)]"
-                          />
-                        </div>
-                      </div>
+                      {strategyIntelligence.transferTotal > 0 && (
+                        <span className="text-[8px] font-mono font-bold text-sky-500 shrink-0">
+                          {formatCurrency(strategyIntelligence.transferTotal)}{" "}
+                          xfr
+                        </span>
+                      )}
                     </div>
-                  </div>
-
-                  <div className="p-2 sm:p-2.5 rounded-xl bg-slate-50/50 dark:bg-slate-800/20 border border-slate-100 dark:border-white/5 flex flex-col justify-between min-h-[90px]">
-                    <span className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400">
-                      Velocity
-                    </span>
-                    <div className="mt-auto">
-                      <div
-                        className={`text-base sm:text-lg font-black tracking-tighter truncate w-full sm:w-auto ${
-                          strategyMetrics.surplus >= 0
-                            ? "text-emerald-500"
-                            : "text-rose-500"
-                        }`}
-                        title={`${strategyMetrics.surplus >= 0 ? "+" : ""}${((strategyMetrics.surplus / (strategyMetrics.income || 1)) * 100).toFixed(1)}%`}
-                      >
-                        {strategyMetrics.surplus >= 0 ? "+" : ""}
-                        {(
-                          (strategyMetrics.surplus /
-                            (strategyMetrics.income || 1)) *
-                          100
-                        ).toFixed(1)}
-                        %
+                    <div className="mt-auto pt-1">
+                      <div className="flex items-baseline justify-start w-full">
+                        <div className="text-base sm:text-lg font-mono font-black text-primary tracking-tight mr-1">
+                          {strategyMetrics.efficiency}
+                        </div>
+                        <div className="text-[9px] font-black text-slate-400">
+                          / 100
+                        </div>
                       </div>
-                      <div className="w-full h-1.5 bg-slate-200 dark:bg-white/5 rounded-full overflow-hidden mt-2">
+                      <div className="w-full h-1.5 bg-slate-200 dark:bg-white/10 rounded-full overflow-hidden mt-1.5">
                         <motion.div
                           initial={{ width: 0 }}
                           animate={{
-                            width: `${Math.min(100, (strategyMetrics.surplus / (strategyMetrics.income || 1)) * 100)}%`,
+                            width: `${strategyMetrics.efficiency}%`,
                           }}
-                          className="h-full bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.5)]"
+                          className="h-full bg-primary shadow-[0_0_8px_rgba(19,91,236,0.3)]"
                         />
                       </div>
                     </div>
@@ -1712,10 +1963,20 @@ export default function StrategiesPage() {
 
                 {/* 2. Horizon Composition Matrix */}
                 <div className="space-y-4 sm:space-y-3 mb-2">
-                  <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 flex items-center gap-2.5 py-1 mb-1 border-b border-slate-100 dark:border-white/5 sm:border-none w-full sm:w-auto">
-                    <Activity className="size-4 text-primary" /> Horizon
-                    Composition Matrix
-                  </h4>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 py-1 mb-1 border-b border-slate-100 dark:border-white/5 sm:border-none">
+                    <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 flex items-center gap-2.5">
+                      <Activity className="size-4 text-primary shrink-0" />{" "}
+                      Horizon Composition Matrix
+                    </h4>
+                    <span className="text-[9px] font-mono font-bold text-slate-400">
+                      Outflow:{" "}
+                      <span className="text-slate-700 dark:text-slate-200 tabular-nums">
+                        {formatCurrency(strategyMetrics.totalOutflows)}
+                      </span>
+                      {" · "}
+                      {current?.basis === "yearly" ? "Yearly" : "Monthly"}
+                    </span>
+                  </div>
 
                   <div className="space-y-3 pb-2">
                     <div className="p-3 sm:p-3.5 rounded-2xl bg-slate-50/50 dark:bg-slate-900/40 border border-slate-200/80 dark:border-white/10 space-y-3.5 shadow-sm">
@@ -1790,119 +2051,165 @@ export default function StrategiesPage() {
                         </div>
                       </div>
 
-                      {/* Connected Drift Ribbons / Vector Cards */}
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-2.5 pt-0.5">
-                        {/* Needs Vector Card */}
-                        <div className="p-2 sm:p-2.5 rounded-xl border border-slate-200/70 dark:border-white/5 bg-white/60 dark:bg-slate-800/20 flex flex-col justify-between">
-                          <div className="flex items-center justify-between mb-1">
-                            <div className="flex items-center gap-1.5">
-                              <div className="size-2 rounded-full bg-amber-400" />
-                              <span className="text-[9px] font-black text-slate-800 dark:text-slate-200 uppercase tracking-wider">
-                                Needs Vector
-                              </span>
-                            </div>
-                            <span className="text-[8px] font-mono font-bold text-slate-400">
-                              Target {protocol.needs}%
-                            </span>
-                          </div>
-                          <div className="flex items-baseline justify-between mt-1">
-                            <span className="text-sm font-mono font-black text-amber-500">
-                              {hasData
-                                ? `${strategyMetrics.needsPct.toFixed(1)}%`
-                                : `${protocol.needs.toFixed(1)}%`}
-                            </span>
-                            <span
-                              className={`text-[8px] font-black px-1.5 py-0.5 rounded uppercase tracking-wider ${
-                                !hasData
-                                  ? "bg-slate-500/10 text-slate-400 border border-slate-500/20"
-                                  : strategyMetrics.needsPct > protocol.needs
-                                    ? "bg-rose-500/10 text-rose-500 border border-rose-500/20"
-                                    : "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
-                              }`}
-                            >
-                              {!hasData
-                                ? "ON TARGET"
-                                : strategyMetrics.needsPct > protocol.needs
-                                  ? `+${(strategyMetrics.needsPct - protocol.needs).toFixed(1)}% OVER`
-                                  : "ALIGNED"}
-                            </span>
-                          </div>
-                        </div>
+                      {/* Category Allocation Breakdown (Needs, Savings, Wants) */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        {[
+                          {
+                            key: "needs",
+                            label: "Needs",
+                            total: strategyMetrics.needsTotal,
+                            pct: strategyMetrics.needsPct,
+                            targetPct: protocol.needs,
+                            count: categoryCounts.needs,
+                            dotClass: "bg-amber-400",
+                            amountClass: "text-amber-500",
+                            barClass: "bg-amber-400",
+                            cardClass:
+                              "bg-amber-50/40 dark:bg-amber-500/5 border-amber-200/70 dark:border-amber-500/20",
+                            isSavings: false,
+                            alignedLabel: "ALIGNED",
+                          },
+                          {
+                            key: "savings",
+                            label: "Savings",
+                            total: strategyMetrics.savingsTotal,
+                            pct: strategyMetrics.savingsPct,
+                            targetPct: protocol.savings,
+                            count: categoryCounts.savings,
+                            dotClass: "bg-indigo-400",
+                            amountClass: "text-indigo-500 dark:text-indigo-400",
+                            barClass: "bg-indigo-400",
+                            cardClass:
+                              "bg-indigo-50/40 dark:bg-indigo-500/5 border-indigo-200/70 dark:border-indigo-500/20",
+                            isSavings: true,
+                            alignedLabel: "MET",
+                          },
+                          {
+                            key: "wants",
+                            label: "Wants",
+                            total: strategyMetrics.wantsTotal,
+                            pct: strategyMetrics.wantsPct,
+                            targetPct: protocol.wants,
+                            count: categoryCounts.wants,
+                            dotClass: "bg-rose-400",
+                            amountClass: "text-rose-500",
+                            barClass: "bg-rose-400",
+                            cardClass:
+                              "bg-rose-50/40 dark:bg-rose-500/5 border-rose-200/70 dark:border-rose-500/20",
+                            isSavings: false,
+                            alignedLabel: "CONTROLLED",
+                          },
+                        ].map((cat) => {
+                          const targetAmount =
+                            strategyMetrics.income * (cat.targetPct / 100);
+                          const diff = cat.total - targetAmount;
+                          const shareOfOutflows =
+                            strategyMetrics.totalOutflows > 0
+                              ? (cat.total / strategyMetrics.totalOutflows) *
+                                100
+                              : 0;
+                          const barWidth =
+                            targetAmount > 0
+                              ? Math.min(100, (cat.total / targetAmount) * 100)
+                              : Math.min(100, shareOfOutflows);
+                          const isOver = cat.isSavings
+                            ? cat.pct < cat.targetPct
+                            : cat.pct > cat.targetPct;
+                          const statusBadgeClass = !hasData
+                            ? "bg-slate-500/10 text-slate-400 border border-slate-500/20"
+                            : isOver
+                              ? cat.isSavings
+                                ? "bg-indigo-500/10 text-indigo-400 border border-indigo-500/20"
+                                : "bg-rose-500/10 text-rose-500 border border-rose-500/20"
+                              : "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20";
+                          const statusText = !hasData
+                            ? "ON TARGET"
+                            : cat.isSavings
+                              ? cat.pct >= cat.targetPct
+                                ? cat.alignedLabel
+                                : `-${(cat.targetPct - cat.pct).toFixed(1)}% DEFICIT`
+                              : cat.pct > cat.targetPct
+                                ? `+${(cat.pct - cat.targetPct).toFixed(1)}% OVER`
+                                : cat.alignedLabel;
 
-                        {/* Savings Vector Card (High Priority Attention) */}
-                        <div className="p-2 sm:p-2.5 rounded-xl border border-slate-200/70 dark:border-white/5 bg-white/60 dark:bg-slate-800/20 flex flex-col justify-between shadow-sm">
-                          <div className="flex items-center justify-between mb-1">
-                            <div className="flex items-center gap-1.5">
-                              <div className="size-2 rounded-full bg-indigo-400" />
-                              <span className="text-[9px] font-black text-slate-800 dark:text-slate-200 uppercase tracking-wider">
-                                Savings Vector
-                              </span>
-                            </div>
-                            <span className="text-[8px] font-mono font-bold text-slate-400">
-                              Target {protocol.savings}%
-                            </span>
-                          </div>
-                          <div className="flex items-baseline justify-between mt-1">
-                            <span className="text-sm font-mono font-black text-indigo-400">
-                              {hasData
-                                ? `${strategyMetrics.savingsPct.toFixed(1)}%`
-                                : `${protocol.savings.toFixed(1)}%`}
-                            </span>
-                            <span
-                              className={`text-[8px] font-black px-1.5 py-0.5 rounded uppercase tracking-wider ${
-                                !hasData
-                                  ? "bg-slate-500/10 text-slate-400 border border-slate-500/20"
-                                  : strategyMetrics.savingsPct >=
-                                      protocol.savings
-                                    ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
-                                    : "bg-indigo-500/10 text-indigo-400 border border-indigo-500/20"
-                              }`}
+                          return (
+                            <div
+                              key={cat.key}
+                              className={`min-w-0 p-3 rounded-xl border flex flex-col justify-between space-y-2.5 ${cat.cardClass}`}
                             >
-                              {!hasData
-                                ? "ON TARGET"
-                                : strategyMetrics.savingsPct >= protocol.savings
-                                  ? "MET"
-                                  : `-${(protocol.savings - strategyMetrics.savingsPct).toFixed(1)}% DEFICIT`}
-                            </span>
-                          </div>
-                        </div>
+                              <div className="flex items-center justify-between gap-1.5">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <div
+                                    className={`size-2 rounded-full shrink-0 ${cat.dotClass}`}
+                                  />
+                                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-800 dark:text-slate-100 truncate">
+                                    {cat.label}
+                                  </span>
+                                  <span className="text-[8px] font-mono font-bold px-1.5 py-0.5 rounded bg-white/70 dark:bg-white/10 text-slate-500 dark:text-slate-300 shrink-0">
+                                    {cat.count}
+                                  </span>
+                                </div>
+                                <span
+                                  className={`text-[8px] font-black px-1.5 py-0.5 rounded uppercase tracking-wider shrink-0 ${statusBadgeClass}`}
+                                >
+                                  {statusText}
+                                </span>
+                              </div>
 
-                        {/* Wants Vector Card */}
-                        <div className="p-2 sm:p-2.5 rounded-xl border border-slate-200/70 dark:border-white/5 bg-white/60 dark:bg-slate-800/20 flex flex-col justify-between">
-                          <div className="flex items-center justify-between mb-1">
-                            <div className="flex items-center gap-1.5">
-                              <div className="size-2 rounded-full bg-rose-400" />
-                              <span className="text-[9px] font-black text-slate-800 dark:text-slate-200 uppercase tracking-wider">
-                                Wants Vector
-                              </span>
+                              <div className="space-y-0.5">
+                                <div
+                                  className={`text-lg sm:text-base font-mono font-black tracking-tight tabular-nums break-words ${cat.amountClass}`}
+                                >
+                                  {formatCurrency(cat.total)}
+                                </div>
+                                <div className="flex flex-wrap items-center justify-between gap-1 text-[9px] font-bold text-slate-500 dark:text-slate-400">
+                                  <span>
+                                    {hasData
+                                      ? `${cat.pct.toFixed(1)}%`
+                                      : `${cat.targetPct.toFixed(1)}%`}{" "}
+                                    / {cat.targetPct}% target
+                                  </span>
+                                  <span>
+                                    {shareOfOutflows.toFixed(1)}% of outflow
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="space-y-1">
+                                <div className="w-full h-1.5 bg-slate-200/70 dark:bg-white/10 rounded-full overflow-hidden">
+                                  <div
+                                    style={{ width: `${barWidth}%` }}
+                                    className={`h-full rounded-full transition-all duration-300 ${cat.barClass}`}
+                                  />
+                                </div>
+                                {strategyMetrics.income > 0 && (
+                                  <div className="flex flex-wrap items-center justify-between gap-1 text-[8px] font-black uppercase tracking-wider">
+                                    <span className="text-slate-400 font-mono">
+                                      Target {formatCurrency(targetAmount)}
+                                    </span>
+                                    <span
+                                      className={`font-mono ${
+                                        cat.isSavings
+                                          ? diff >= 0
+                                            ? "text-emerald-500"
+                                            : "text-indigo-400"
+                                          : diff > 0
+                                            ? "text-rose-500"
+                                            : "text-emerald-500"
+                                      }`}
+                                    >
+                                      {diff === 0
+                                        ? "On Target"
+                                        : diff > 0
+                                          ? `+${formatCurrency(diff)} ${cat.isSavings ? "above" : "over"}`
+                                          : `${formatCurrency(Math.abs(diff))} ${cat.isSavings ? "short" : "left"}`}
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
                             </div>
-                            <span className="text-[8px] font-mono font-bold text-slate-400">
-                              Target {protocol.wants}%
-                            </span>
-                          </div>
-                          <div className="flex items-baseline justify-between mt-1">
-                            <span className="text-sm font-mono font-black text-rose-500">
-                              {hasData
-                                ? `${strategyMetrics.wantsPct.toFixed(1)}%`
-                                : `${protocol.wants.toFixed(1)}%`}
-                            </span>
-                            <span
-                              className={`text-[8px] font-black px-1.5 py-0.5 rounded uppercase tracking-wider ${
-                                !hasData
-                                  ? "bg-slate-500/10 text-slate-400 border border-slate-500/20"
-                                  : strategyMetrics.wantsPct > protocol.wants
-                                    ? "bg-rose-500/10 text-rose-500 border border-rose-500/20"
-                                    : "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
-                              }`}
-                            >
-                              {!hasData
-                                ? "ON TARGET"
-                                : strategyMetrics.wantsPct > protocol.wants
-                                  ? `+${(strategyMetrics.wantsPct - protocol.wants).toFixed(1)}% OVER`
-                                  : "CONTROLLED"}
-                            </span>
-                          </div>
-                        </div>
+                          );
+                        })}
                       </div>
 
                       {/* Dynamic Attention Sentinel Alert Banner */}
@@ -2378,6 +2685,260 @@ export default function StrategiesPage() {
                     </div>
                   );
                 })}
+              </div>
+            )}
+          </div>
+        </div>
+      </Modal>
+
+      {/* Emergency Runway Calculation Modal */}
+      <Modal
+        isOpen={isRunwayModalOpen}
+        onClose={() => setIsRunwayModalOpen(false)}
+        maxWidth="max-w-lg"
+        title={
+          <div className="flex items-center gap-2.5">
+            <div className="size-9 rounded-xl bg-amber-500/10 text-amber-500 flex items-center justify-center shrink-0">
+              <Clock className="size-4" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white leading-tight truncate">
+                Emergency Runway Calculation
+              </h3>
+              <p className="text-[10px] font-bold text-slate-400">
+                Liquid cash reserves ÷ monthly essential needs
+              </p>
+            </div>
+          </div>
+        }
+        footer={
+          <div className="flex items-center justify-between gap-3 w-full">
+            <div className="text-[10px] font-bold text-slate-400 hidden sm:block">
+              {strategyIntelligence.liquidAccounts.length} liquid account
+              {strategyIntelligence.liquidAccounts.length === 1 ? "" : "s"}
+            </div>
+            <Button
+              variant="primary"
+              onClick={() => setIsRunwayModalOpen(false)}
+              className="w-full sm:w-auto px-6 h-9 text-xs font-black uppercase tracking-wider rounded-xl"
+            >
+              Done
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4 py-1">
+          {/* Hero Runway Formula Card */}
+          <div className="p-3.5 sm:p-4 rounded-2xl border bg-slate-50/80 dark:bg-slate-800/40 border-slate-200/80 dark:border-white/10 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400">
+                Runway Formula
+              </span>
+              <span
+                className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                  strategyIntelligence.runwayMonths >= 6
+                    ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/20"
+                    : "bg-amber-500/10 text-amber-500 border-amber-500/20"
+                }`}
+              >
+                {strategyIntelligence.runwayMonths >= 6
+                  ? "6M+ Covered"
+                  : "Building Buffer"}
+              </span>
+            </div>
+
+            <div className="text-2xl sm:text-3xl font-black font-mono tracking-tight text-slate-900 dark:text-white tabular-nums">
+              {strategyIntelligence.targetEF > 0
+                ? `${strategyIntelligence.runwayMonths.toFixed(1)} months`
+                : "—"}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2.5 border-t border-slate-200/60 dark:border-white/5">
+              <div className="p-2 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200/60 dark:border-white/5">
+                <span className="text-[8px] font-black uppercase tracking-wider text-slate-400 block">
+                  Liquid Cash
+                </span>
+                <span className="text-xs font-mono font-black text-emerald-500 tabular-nums">
+                  {formatCurrency(strategyIntelligence.liquidReserves)}
+                </span>
+              </div>
+              <div className="p-2 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200/60 dark:border-white/5">
+                <span className="text-[8px] font-black uppercase tracking-wider text-slate-400 block">
+                  Monthly Needs
+                </span>
+                <span className="text-xs font-mono font-black text-amber-500 tabular-nums">
+                  {formatCurrency(strategyIntelligence.monthlyNeeds)}
+                </span>
+              </div>
+              <div className="p-2 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200/60 dark:border-white/5">
+                <span className="text-[8px] font-black uppercase tracking-wider text-slate-400 block">
+                  6-Month Target
+                </span>
+                <span className="text-xs font-mono font-black text-slate-700 dark:text-slate-200 tabular-nums">
+                  {formatCurrency(strategyIntelligence.targetEF)}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Liquid Accounts Included */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between px-1">
+              <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400 flex items-center gap-1.5">
+                <Building2 className="size-3.5 text-primary" />
+                <span>Liquid Accounts Included</span>
+              </h4>
+              <span className="text-[9px] font-mono font-bold text-slate-400">
+                Excludes debt, cards & assets
+              </span>
+            </div>
+
+            {strategyIntelligence.liquidAccounts.length === 0 ? (
+              <div className="py-6 px-4 text-center rounded-2xl bg-slate-50 dark:bg-slate-800/20 border border-dashed border-slate-200 dark:border-white/10 text-[10px] font-bold text-slate-400">
+                No active liquid accounts found.
+              </div>
+            ) : (
+              <div className="space-y-1.5 max-h-[36vh] overflow-y-auto pr-1 no-scrollbar">
+                {strategyIntelligence.liquidAccounts.map((acc) => (
+                  <div
+                    key={acc.id}
+                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200/70 dark:border-white/5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-black text-slate-800 dark:text-slate-100 truncate">
+                        {acc.name}
+                      </div>
+                      <div className="text-[9px] font-bold text-slate-400 uppercase tracking-wider truncate">
+                        {acc.type}
+                        {acc.institutionName ? ` · ${acc.institutionName}` : ""}
+                      </div>
+                    </div>
+                    <span className="text-xs font-mono font-black text-emerald-500 tabular-nums shrink-0">
+                      {formatCurrency(acc.balance || 0)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </Modal>
+
+      {/* 1-Year Net Savings Calculation Modal */}
+      <Modal
+        isOpen={isSavingsModalOpen}
+        onClose={() => setIsSavingsModalOpen(false)}
+        maxWidth="max-w-lg"
+        title={
+          <div className="flex items-center gap-2.5">
+            <div className="size-9 rounded-xl bg-indigo-500/10 text-indigo-500 flex items-center justify-center shrink-0">
+              <TrendingUp className="size-4" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white leading-tight truncate">
+                1-Year Net Savings Calculation
+              </h3>
+              <p className="text-[10px] font-bold text-slate-400">
+                12-month projection of planned savings + unspent surplus
+              </p>
+            </div>
+          </div>
+        }
+        footer={
+          <div className="flex items-center justify-between gap-3 w-full">
+            <div className="text-[10px] font-bold text-slate-400 hidden sm:block">
+              {strategyIntelligence.savingsBreakdown.length} savings vector
+              {strategyIntelligence.savingsBreakdown.length === 1 ? "" : "s"}
+            </div>
+            <Button
+              variant="primary"
+              onClick={() => setIsSavingsModalOpen(false)}
+              className="w-full sm:w-auto px-6 h-9 text-xs font-black uppercase tracking-wider rounded-xl"
+            >
+              Done
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4 py-1">
+          {/* Hero 1Y Savings Formula Card */}
+          <div className="p-3.5 sm:p-4 rounded-2xl border bg-indigo-50/50 dark:bg-indigo-500/10 border-indigo-200/80 dark:border-indigo-500/20 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400">
+                12-Month Projection
+              </span>
+              <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border bg-indigo-500/10 text-indigo-400 border-indigo-500/20">
+                12M Horizon
+              </span>
+            </div>
+
+            <div className="text-2xl sm:text-3xl font-black font-mono tracking-tight text-indigo-500 dark:text-indigo-400 tabular-nums">
+              +{formatCurrency(strategyIntelligence.annualWealthGain)}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2.5 border-t border-indigo-200/50 dark:border-white/5">
+              <div className="p-2.5 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200/60 dark:border-white/5 space-y-0.5">
+                <span className="text-[8px] font-black uppercase tracking-wider text-slate-400 block">
+                  Planned Savings × 12
+                </span>
+                <span className="text-xs font-mono font-black text-indigo-500 dark:text-indigo-400 tabular-nums block">
+                  +{formatCurrency(strategyIntelligence.annualSavings)}
+                </span>
+                <span className="text-[9px] font-mono text-slate-400 block">
+                  {formatCurrency(strategyIntelligence.monthlySavings)}/mo × 12
+                </span>
+              </div>
+              <div className="p-2.5 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200/60 dark:border-white/5 space-y-0.5">
+                <span className="text-[8px] font-black uppercase tracking-wider text-slate-400 block">
+                  Unspent Surplus × 12
+                </span>
+                <span className="text-xs font-mono font-black text-emerald-500 tabular-nums block">
+                  +{formatCurrency(strategyIntelligence.annualSurplus)}
+                </span>
+                <span className="text-[9px] font-mono text-slate-400 block">
+                  {formatCurrency(strategyIntelligence.monthlySurplus)}/mo × 12
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Planned Savings Vectors List */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between px-1">
+              <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400 flex items-center gap-1.5">
+                <Wallet className="size-3.5 text-indigo-500" />
+                <span>Savings Entries Breakdown</span>
+              </h4>
+              <span className="text-[9px] font-mono font-bold text-slate-400">
+                Monthly → 12M
+              </span>
+            </div>
+
+            {strategyIntelligence.savingsBreakdown.length === 0 ? (
+              <div className="py-6 px-4 text-center rounded-2xl bg-slate-50 dark:bg-slate-800/20 border border-dashed border-slate-200 dark:border-white/10 text-[10px] font-bold text-slate-400">
+                No dedicated savings entries yet. Unspent monthly surplus is
+                still projected above.
+              </div>
+            ) : (
+              <div className="space-y-1.5 max-h-[36vh] overflow-y-auto pr-1 no-scrollbar">
+                {strategyIntelligence.savingsBreakdown.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200/70 dark:border-white/5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-black text-slate-800 dark:text-slate-100 truncate">
+                        {item.label}
+                      </div>
+                      <div className="text-[9px] font-mono text-slate-400">
+                        {formatCurrency(item.monthlyAmount)}/mo × 12
+                      </div>
+                    </div>
+                    <span className="text-xs font-mono font-black text-indigo-500 dark:text-indigo-400 tabular-nums shrink-0">
+                      +{formatCurrency(item.annualAmount)}
+                    </span>
+                  </div>
+                ))}
               </div>
             )}
           </div>
