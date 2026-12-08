@@ -74,6 +74,10 @@ export class YearlyExpensesService {
       userId,
       title: data.title || '',
       yearlyAmount: Number(data.yearlyAmount || 0),
+      month:
+        data.month !== undefined && data.month !== null
+          ? Number(data.month)
+          : null,
       accountId: data.accountId || '',
       createdAt: now,
       deletedAt: null,
@@ -111,6 +115,8 @@ export class YearlyExpensesService {
     if (data.title !== undefined) finalUpdate.title = data.title;
     if (data.yearlyAmount !== undefined)
       finalUpdate.yearlyAmount = Number(data.yearlyAmount);
+    if (data.month !== undefined)
+      finalUpdate.month = data.month !== null ? Number(data.month) : null;
     if (data.accountId !== undefined) finalUpdate.accountId = data.accountId;
     if (data.deletedAt !== undefined) finalUpdate.deletedAt = data.deletedAt;
 

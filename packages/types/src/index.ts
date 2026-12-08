@@ -210,6 +210,7 @@ export interface YearlyExpense {
   userId: string;
   title: string;
   yearlyAmount: number;
+  month?: number | null;
   accountId: string;
   accountName?: string;
   createdAt: string;

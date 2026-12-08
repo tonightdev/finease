@@ -1,8 +1,23 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { TrendingUp, Trash2, Pencil, Banknote } from "lucide-react";
+import { TrendingUp, Trash2, Pencil, Banknote, Calendar } from "lucide-react";
 import { YearlyExpense } from "@/store/slices/yearlySlice";
+
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
 
 interface YearlyExpenseCardProps {
   expense: YearlyExpense;
@@ -48,9 +63,17 @@ export function YearlyExpenseCard({
               >
                 {expense.title}
               </h4>
-              <p className="text-[7px] sm:text-[8px] font-bold text-slate-400 uppercase tracking-widest break-words mt-0.5 flex items-center gap-1">
-                <Banknote className="size-2.5 shrink-0 text-slate-400" />
-                <span>{expense.accountName || "Unlinked"}</span>
+              <p className="text-[7px] sm:text-[8px] font-bold text-slate-400 uppercase tracking-widest break-words mt-0.5 flex items-center flex-wrap gap-1">
+                <span className="flex items-center gap-1">
+                  <Banknote className="size-2.5 shrink-0 text-slate-400" />
+                  <span>{expense.accountName || "Unlinked"}</span>
+                </span>
+                {expense.month && expense.month >= 1 && expense.month <= 12 && (
+                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-primary/10 text-primary font-black">
+                    <Calendar className="size-2 shrink-0" />
+                    {SHORT_MONTHS[expense.month - 1]}
+                  </span>
+                )}
               </p>
             </div>
           </div>
@@ -88,25 +111,22 @@ export function YearlyExpenseCard({
       {/* Bottom Section: Monthly & Yearly amounts */}
       <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-white/5 flex items-end justify-between gap-1 relative z-10">
         <div className="min-w-0">
-          <span className="text-[6px] sm:text-[7px] font-bold text-slate-400 uppercase tracking-widest block leading-none mb-0.5">
-            Monthly
+          <span className="text-[8px] font-bold text-slate-400 uppercase tracking-wider block leading-none mb-0.5">
+            Month
           </span>
-          <p className="text-xs sm:text-sm font-black text-slate-900 dark:text-white tracking-tight leading-none">
+          <p className="text-xs sm:text-sm font-mono font-black text-slate-900 dark:text-white tracking-tight leading-none tabular-nums">
             ₹
             {monthlyAllocation.toLocaleString("en-IN", {
               maximumFractionDigits: 0,
             })}
-            <span className="text-[7px] sm:text-[8px] font-bold text-primary ml-0.5 uppercase tracking-widest">
-              /mo
-            </span>
           </p>
         </div>
 
         <div className="text-right shrink-0">
-          <span className="text-[6px] sm:text-[7px] font-bold text-slate-400 uppercase tracking-widest block leading-none mb-0.5">
-            Yearly
+          <span className="text-[8px] font-bold text-slate-400 uppercase tracking-wider block leading-none mb-0.5">
+            Year
           </span>
-          <p className="text-[9px] sm:text-[10px] font-bold text-slate-500 dark:text-slate-400 tabular-nums leading-none">
+          <p className="text-[10px] sm:text-xs font-mono font-bold text-slate-500 dark:text-slate-400 tabular-nums leading-none">
             ₹{expense.yearlyAmount.toLocaleString("en-IN")}
           </p>
         </div>

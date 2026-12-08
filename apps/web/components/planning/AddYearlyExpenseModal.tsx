@@ -8,12 +8,28 @@ import { Button } from "@/components/ui/Button";
 import { AmountInput } from "@/components/ui/AmountInput";
 import { Input } from "@/components/ui/Input";
 import { NativeSelect } from "@/components/ui/NativeSelect";
-import { Target, ShieldCheck } from "lucide-react";
+import { Target, ShieldCheck, Calendar } from "lucide-react";
 import { YearlyExpense } from "@/store/slices/yearlySlice";
+
+const MONTH_OPTIONS = [
+  { value: 1, label: "January" },
+  { value: 2, label: "February" },
+  { value: 3, label: "March" },
+  { value: 4, label: "April" },
+  { value: 5, label: "May" },
+  { value: 6, label: "June" },
+  { value: 7, label: "July" },
+  { value: 8, label: "August" },
+  { value: 9, label: "September" },
+  { value: 10, label: "October" },
+  { value: 11, label: "November" },
+  { value: 12, label: "December" },
+];
 
 interface YearlyExpenseFormData {
   title: string;
   yearlyAmount: number;
+  month: number | null;
   accountId: string;
 }
 
@@ -48,6 +64,7 @@ export function AddYearlyExpenseModal({
   const [formData, setFormData] = useState<YearlyExpenseFormData>({
     title: "",
     yearlyAmount: 0,
+    month: new Date().getMonth() + 1,
     accountId: "",
   });
   const [isSaving, setIsSaving] = useState(false);
@@ -58,12 +75,14 @@ export function AddYearlyExpenseModal({
         setFormData({
           title: editingExpense.title,
           yearlyAmount: editingExpense.yearlyAmount,
+          month: editingExpense.month ?? null,
           accountId: editingExpense.accountId,
         });
       } else {
         setFormData((prev) => ({
           title: "",
           yearlyAmount: 0,
+          month: new Date().getMonth() + 1,
           accountId: prev.accountId,
         }));
       }
@@ -131,29 +150,55 @@ export function AddYearlyExpenseModal({
                 setFormData({ ...formData, title: e.target.value })
               }
               placeholder="e.g. Life Insurance"
-              className="h-12 pl-11 text-[11px]"
+              className="h-12 pl-11 sm:pl-11 pr-3 text-[11px]"
             />
             <Target className="absolute left-4 top-1/2 -translate-y-1/2 size-4 text-slate-400 group-focus-within:text-primary transition-colors pointer-events-none" />
           </div>
         </div>
 
-        <div className="space-y-2">
-          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-            Target Account (Node)
-          </label>
-          <NativeSelect
-            value={formData.accountId}
-            onChange={(e) =>
-              setFormData({ ...formData, accountId: e.target.value })
-            }
-            className="h-12 text-[11px]"
-          >
-            {accounts.map((acc) => (
-              <option key={acc.id} value={acc.id}>
-                {acc.name} (₹{acc.balance.toLocaleString("en-IN")})
-              </option>
-            ))}
-          </NativeSelect>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-2">
+            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
+              Target Account (Node)
+            </label>
+            <NativeSelect
+              value={formData.accountId}
+              onChange={(e) =>
+                setFormData({ ...formData, accountId: e.target.value })
+              }
+              className="h-12 text-[11px]"
+            >
+              {accounts.map((acc) => (
+                <option key={acc.id} value={acc.id}>
+                  {acc.name} (₹{acc.balance.toLocaleString("en-IN")})
+                </option>
+              ))}
+            </NativeSelect>
+          </div>
+
+          <div className="space-y-2">
+            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1 flex items-center gap-1">
+              <Calendar className="size-3 text-primary" />
+              <span>Due Month</span>
+            </label>
+            <NativeSelect
+              value={formData.month ?? ""}
+              onChange={(e) =>
+                setFormData({
+                  ...formData,
+                  month: e.target.value ? Number(e.target.value) : null,
+                })
+              }
+              className="h-12 text-[11px]"
+            >
+              <option value="">Unspecified</option>
+              {MONTH_OPTIONS.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </NativeSelect>
+          </div>
         </div>
 
         <div className="space-y-2">

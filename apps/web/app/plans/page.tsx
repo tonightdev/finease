@@ -77,7 +77,24 @@ import { TopUpModal } from "@/components/goals/TopUpModal";
 import { AddExpiryModal } from "@/components/expiries/AddExpiryModal";
 import { ExpiryCountdown } from "@/components/expiries/ExpiryCountdown";
 
-type TabType = "Simulations" | "Goals" | "Expiries" | "Yearly";
+type TabType = "Expiries" | "Yearly" | "Goals" | "Simulations";
+
+const PLAN_TABS: TabType[] = ["Expiries", "Yearly", "Goals", "Simulations"];
+
+const YEARLY_MONTHS = [
+  { value: 1, short: "Jan", label: "January" },
+  { value: 2, short: "Feb", label: "February" },
+  { value: 3, short: "Mar", label: "March" },
+  { value: 4, short: "Apr", label: "April" },
+  { value: 5, short: "May", label: "May" },
+  { value: 6, short: "Jun", label: "June" },
+  { value: 7, short: "Jul", label: "July" },
+  { value: 8, short: "Aug", label: "August" },
+  { value: 9, short: "Sep", label: "September" },
+  { value: 10, short: "Oct", label: "October" },
+  { value: 11, short: "Nov", label: "November" },
+  { value: 12, short: "Dec", label: "December" },
+];
 
 // Sub-components
 import { YearlyExpenseCard } from "@/components/planning/YearlyExpenseCard";
@@ -90,7 +107,7 @@ function PlansDirectoryPageContent() {
   const { user } = useAuth();
 
   // Tab State
-  const [activeTab, setActiveTab] = useState<TabType>("Goals");
+  const [activeTab, setActiveTab] = useState<TabType>("Expiries");
 
   const {
     items: plans,
@@ -142,14 +159,16 @@ function PlansDirectoryPageContent() {
   );
   const [yearlyToDelete, setYearlyToDelete] = useState<string | null>(null);
   const [yearlyAccountFilter, setYearlyAccountFilter] = useState<string>("all");
+  const [yearlyMonthFilter, setYearlyMonthFilter] = useState<number | null>(
+    () => new Date().getMonth() + 1,
+  );
+  const [includeCurrentMonth, setIncludeCurrentMonth] = useState<boolean>(true);
 
   // Sync tab with URL parameter
   useEffect(() => {
     const tabParam = searchParams.get("tab");
     if (tabParam) {
-      const match = (
-        ["Goals", "Yearly", "Expiries", "Simulations"] as TabType[]
-      ).find(
+      const match = PLAN_TABS.find(
         (t) =>
           t.toLowerCase() === tabParam.toLowerCase() ||
           t.toLowerCase().startsWith(tabParam.toLowerCase()),
@@ -174,17 +193,15 @@ function PlansDirectoryPageContent() {
 
   const swipeHandlers = useSwipe({
     onSwipeLeft: () => {
-      const tabs: TabType[] = ["Goals", "Yearly", "Expiries", "Simulations"];
-      const currentIndex = tabs.indexOf(activeTab);
-      if (currentIndex < tabs.length - 1 && tabs[currentIndex + 1]) {
-        handleTabChange(tabs[currentIndex + 1]!);
+      const currentIndex = PLAN_TABS.indexOf(activeTab);
+      if (currentIndex < PLAN_TABS.length - 1 && PLAN_TABS[currentIndex + 1]) {
+        handleTabChange(PLAN_TABS[currentIndex + 1]!);
       }
     },
     onSwipeRight: () => {
-      const tabs: TabType[] = ["Goals", "Yearly", "Expiries", "Simulations"];
-      const currentIndex = tabs.indexOf(activeTab);
-      if (currentIndex > 0 && tabs[currentIndex - 1]) {
-        handleTabChange(tabs[currentIndex - 1]!);
+      const currentIndex = PLAN_TABS.indexOf(activeTab);
+      if (currentIndex > 0 && PLAN_TABS[currentIndex - 1]) {
+        handleTabChange(PLAN_TABS[currentIndex - 1]!);
       }
     },
   });
@@ -281,14 +298,136 @@ function PlansDirectoryPageContent() {
     return yearlyAccountFilter;
   }, [yearlyAccountFilter, yearlyBurdenByAccount]);
 
-  const displayedAccountGroups = useMemo(() => {
-    if (effectiveAccountFilter === "all") {
-      return yearlyBurdenByAccount;
+  const currentMonthNumber = new Date().getMonth() + 1;
+
+  const yearlyRangeInfo = useMemo(() => {
+    const startMonth = includeCurrentMonth
+      ? currentMonthNumber
+      : (currentMonthNumber % 12) + 1;
+
+    if (yearlyMonthFilter === null) {
+      return {
+        startMonth,
+        months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+        monthCount: 12,
+        rangeLabel: "Full Year",
+      };
     }
-    return yearlyBurdenByAccount.filter(
-      (g) => g.accountId === effectiveAccountFilter,
+
+    const months: number[] = [];
+    let m = startMonth;
+    while (true) {
+      months.push(m);
+      if (m === yearlyMonthFilter || months.length >= 12) break;
+      m = (m % 12) + 1;
+    }
+
+    const startShort = YEARLY_MONTHS[startMonth - 1]?.short || "";
+    const endShort = YEARLY_MONTHS[yearlyMonthFilter - 1]?.short || "";
+    return {
+      startMonth,
+      months,
+      monthCount: months.length,
+      rangeLabel:
+        months.length === 1
+          ? `${endShort} (1m)`
+          : `${startShort}–${endShort} (${months.length}m)`,
+    };
+  }, [currentMonthNumber, includeCurrentMonth, yearlyMonthFilter]);
+
+  const displayedAccountGroups = useMemo(() => {
+    const baseGroups =
+      effectiveAccountFilter === "all"
+        ? yearlyBurdenByAccount
+        : yearlyBurdenByAccount.filter(
+            (g) => g.accountId === effectiveAccountFilter,
+          );
+
+    const monthSet = new Set(yearlyRangeInfo.months);
+    const monthOrder = new Map<number, number>();
+    yearlyRangeInfo.months.forEach((m, idx) => monthOrder.set(m, idx));
+
+    return baseGroups
+      .map((group) => {
+        const filteredExpenses =
+          yearlyMonthFilter === null
+            ? group.expenses
+            : group.expenses.filter((exp) =>
+                exp.month ? monthSet.has(exp.month) : false,
+              );
+
+        const sortedExpenses = [...filteredExpenses].sort((a, b) => {
+          const orderA = a.month ? (monthOrder.get(a.month) ?? 99) : 99;
+          const orderB = b.month ? (monthOrder.get(b.month) ?? 99) : 99;
+          if (orderA !== orderB) return orderA - orderB;
+          return (a.title || "").localeCompare(b.title || "", undefined, {
+            sensitivity: "base",
+          });
+        });
+
+        const neededTotal = sortedExpenses.reduce(
+          (sum, exp) => sum + (Number(exp.yearlyAmount) || 0),
+          0,
+        );
+        const currentBalance = group.balance || 0;
+        const monthlyPlan = group.amount || 0;
+        const gap = Math.max(0, neededTotal - currentBalance);
+
+        return {
+          ...group,
+          expenses: sortedExpenses,
+          neededTotal,
+          currentBalance,
+          monthlyPlan,
+          gap,
+        };
+      })
+      .filter((group) => group.expenses.length > 0);
+  }, [
+    yearlyBurdenByAccount,
+    effectiveAccountFilter,
+    yearlyMonthFilter,
+    yearlyRangeInfo,
+  ]);
+
+  const yearlyMonthCounts = useMemo(() => {
+    const counts: Record<number, number> = {};
+    (yearlyExpenses || []).forEach((exp: YearlyExpense) => {
+      if (
+        effectiveAccountFilter !== "all" &&
+        (exp.accountId || "unlinked") !== effectiveAccountFilter
+      ) {
+        return;
+      }
+      if (exp.month && exp.month >= 1 && exp.month <= 12) {
+        counts[exp.month] = (counts[exp.month] || 0) + 1;
+      }
+    });
+    return counts;
+  }, [yearlyExpenses, effectiveAccountFilter]);
+
+  const yearlySummaryMetrics = useMemo(() => {
+    const neededTotal = displayedAccountGroups.reduce(
+      (sum, g) => sum + g.neededTotal,
+      0,
     );
-  }, [yearlyBurdenByAccount, effectiveAccountFilter]);
+    const currentBalance = displayedAccountGroups.reduce(
+      (sum, g) => sum + g.currentBalance,
+      0,
+    );
+    const gap = Math.max(0, neededTotal - currentBalance);
+    const itemCount = displayedAccountGroups.reduce(
+      (sum, g) => sum + g.expenses.length,
+      0,
+    );
+
+    return {
+      neededTotal,
+      currentBalance,
+      gap,
+      itemCount,
+    };
+  }, [displayedAccountGroups]);
 
   // Handlers
   const handleCreatePlan = async () => {
@@ -420,9 +559,7 @@ function PlansDirectoryPageContent() {
               data-tab-scroll
               className="flex items-center gap-1 bg-slate-100 dark:bg-white/5 p-1 rounded-xl h-11 w-full sm:w-auto overflow-x-auto no-scrollbar"
             >
-              {(
-                ["Goals", "Yearly", "Expiries", "Simulations"] as TabType[]
-              ).map((tab) => (
+              {PLAN_TABS.map((tab) => (
                 <Button
                   key={tab}
                   type="button"
@@ -896,7 +1033,7 @@ function PlansDirectoryPageContent() {
                             }`}
                           >
                             <Layers className="size-3 shrink-0" />
-                            <span>All Accounts</span>
+                            <span>All</span>
                             <span
                               className={`text-[8px] px-1.5 py-0.2 rounded-full font-bold ${
                                 effectiveAccountFilter === "all"
@@ -952,11 +1089,180 @@ function PlansDirectoryPageContent() {
                       {/* Total Monthly Allocation Pill */}
                       <div className="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-xl bg-primary/10 text-primary border border-primary/15 shrink-0 text-right">
                         <span className="text-[8px] font-bold uppercase tracking-widest text-slate-400">
-                          Total Reserve:
+                          Reserve:
                         </span>
                         <span className="text-xs font-black text-primary">
-                          ₹{totalYearlyBurden.toLocaleString("en-IN")}/mo
+                          ₹
+                          {totalYearlyBurden.toLocaleString("en-IN", {
+                            maximumFractionDigits: 0,
+                          })}
+                          /mo
                         </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Month Filter, Current-Month Toggle & Clean 2-Card Summary */}
+                  {yearlyExpenses.length > 0 && (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center gap-1.5">
+                        <div
+                          data-no-swipe
+                          className="flex-1 min-w-0 p-1 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-white/5 flex items-center gap-1 overflow-x-auto no-scrollbar"
+                        >
+                          {YEARLY_MONTHS.map((m) => {
+                            const count = yearlyMonthCounts[m.value] || 0;
+                            const isSelected = yearlyMonthFilter === m.value;
+                            return (
+                              <button
+                                key={m.value}
+                                type="button"
+                                onClick={() =>
+                                  setYearlyMonthFilter((prev) =>
+                                    prev === m.value ? null : m.value,
+                                  )
+                                }
+                                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
+                                  isSelected
+                                    ? "bg-primary text-white shadow-xs shadow-primary/20"
+                                    : "bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                                }`}
+                              >
+                                <span>{m.short}</span>
+                                {count > 0 && (
+                                  <span
+                                    className={`text-[8px] px-1.5 py-0.2 rounded-full font-bold ${
+                                      isSelected
+                                        ? "bg-white/20 text-white"
+                                        : "bg-primary/10 text-primary"
+                                    }`}
+                                  >
+                                    {count}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {/* Skip Month Filter Toggle */}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setYearlyMonthFilter((prev) =>
+                              prev === null ? currentMonthNumber : null,
+                            )
+                          }
+                          title="Toggle month filter on or off"
+                          className={`px-2.5 py-2 rounded-xl text-[9px] sm:text-[10px] font-black uppercase tracking-wider border transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
+                            yearlyMonthFilter === null
+                              ? "bg-primary text-white border-primary shadow-xs shadow-primary/20"
+                              : "bg-slate-100 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 border-slate-200/60 dark:border-white/10"
+                          }`}
+                        >
+                          {yearlyMonthFilter === null ? "Months" : "Skip"}
+                        </button>
+
+                        {/* Include Current Month Toggle */}
+                        {yearlyMonthFilter !== null && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setIncludeCurrentMonth((prev) => !prev)
+                            }
+                            title="Include or skip current month in cumulative calculation"
+                            className={`px-2.5 py-2 rounded-xl text-[9px] sm:text-[10px] font-black uppercase tracking-wider border transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
+                              includeCurrentMonth
+                                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                                : "bg-slate-100 dark:bg-slate-800/60 text-slate-500 border-slate-200/60 dark:border-white/10"
+                            }`}
+                          >
+                            {includeCurrentMonth
+                              ? `+${YEARLY_MONTHS[currentMonthNumber - 1]?.short}`
+                              : `Skip ${YEARLY_MONTHS[currentMonthNumber - 1]?.short}`}
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Minimal 2-Card Summary: Current vs Needed */}
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div className="min-w-0 p-3 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/70 dark:border-white/10 flex flex-col justify-between space-y-1.5">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-[9px] font-black uppercase tracking-widest text-slate-400">
+                              Needed
+                            </span>
+                            <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-md bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-300 border border-slate-200/60 dark:border-white/10">
+                              {yearlyRangeInfo.rangeLabel}
+                            </span>
+                          </div>
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="text-base sm:text-lg font-mono font-black text-slate-900 dark:text-white tabular-nums">
+                              ₹
+                              {yearlySummaryMetrics.neededTotal.toLocaleString(
+                                "en-IN",
+                                { maximumFractionDigits: 0 },
+                              )}
+                            </span>
+                            <span className="text-[9px] font-bold text-slate-400 shrink-0">
+                              {yearlySummaryMetrics.itemCount}{" "}
+                              {yearlySummaryMetrics.itemCount === 1
+                                ? "item"
+                                : "items"}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div
+                          className={`min-w-0 p-3 rounded-2xl border flex flex-col justify-between space-y-1.5 ${
+                            yearlySummaryMetrics.gap === 0
+                              ? "bg-emerald-50/60 dark:bg-emerald-500/10 border-emerald-200/70 dark:border-emerald-500/20"
+                              : "bg-slate-50/80 dark:bg-slate-800/40 border-slate-200/70 dark:border-white/10"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-[9px] font-black uppercase tracking-widest text-slate-400">
+                              Current
+                            </span>
+                            <span
+                              className={`text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-md ${
+                                yearlySummaryMetrics.gap === 0
+                                  ? "bg-emerald-500/15 text-emerald-500"
+                                  : "bg-amber-500/15 text-amber-500"
+                              }`}
+                            >
+                              {yearlySummaryMetrics.gap === 0
+                                ? "Covered"
+                                : `Short ₹${yearlySummaryMetrics.gap.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`}
+                            </span>
+                          </div>
+                          <div className="space-y-1.5">
+                            <div
+                              className={`text-base sm:text-lg font-mono font-black tabular-nums ${
+                                yearlySummaryMetrics.gap === 0
+                                  ? "text-emerald-500"
+                                  : "text-slate-900 dark:text-white"
+                              }`}
+                            >
+                              ₹
+                              {yearlySummaryMetrics.currentBalance.toLocaleString(
+                                "en-IN",
+                                { maximumFractionDigits: 0 },
+                              )}
+                            </div>
+                            <div className="w-full h-1.5 bg-slate-200/70 dark:bg-white/10 rounded-full overflow-hidden">
+                              <div
+                                style={{
+                                  width: `${Math.min(100, yearlySummaryMetrics.neededTotal > 0 ? (yearlySummaryMetrics.currentBalance / yearlySummaryMetrics.neededTotal) * 100 : 100)}%`,
+                                }}
+                                className={`h-full rounded-full transition-all duration-300 ${
+                                  yearlySummaryMetrics.gap === 0
+                                    ? "bg-emerald-500"
+                                    : "bg-primary"
+                                }`}
+                              />
+                            </div>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   )}
@@ -982,15 +1288,18 @@ function PlansDirectoryPageContent() {
                   ) : displayedAccountGroups.length === 0 ? (
                     <div className="py-10 text-center border border-dashed border-slate-200 dark:border-white/10 rounded-xl bg-white/50 dark:bg-slate-900/50">
                       <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-                        No commitments found for this account
+                        No commitments found for this filter
                       </p>
                       <Button
-                        onClick={() => setYearlyAccountFilter("all")}
+                        onClick={() => {
+                          setYearlyAccountFilter("all");
+                          setYearlyMonthFilter(currentMonthNumber);
+                        }}
                         variant="outline"
                         size="sm"
                         className="w-auto mt-4"
                       >
-                        Show All Accounts
+                        Reset Filters
                       </Button>
                     </div>
                   ) : (
@@ -1005,34 +1314,62 @@ function PlansDirectoryPageContent() {
                           className="space-y-3"
                         >
                           {/* Account Dividing Header */}
-                          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-slate-50/80 dark:bg-slate-800/40 rounded-2xl border border-slate-100 dark:border-white/5">
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <div className="size-7 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0 border border-primary/10">
-                                <Wallet className="size-3.5" />
-                              </div>
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 bg-slate-50/80 dark:bg-slate-800/40 rounded-2xl border border-slate-100 dark:border-white/5">
+                            <div className="flex items-center justify-between sm:justify-start gap-2 min-w-0">
                               <div className="flex items-center gap-2 min-w-0">
+                                <div className="size-7 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0 border border-primary/10">
+                                  <Wallet className="size-3.5" />
+                                </div>
                                 <h3 className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider truncate">
                                   {group.name}
                                 </h3>
-                                <span className="text-[8px] font-bold text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 px-2 py-0.5 rounded-full border border-slate-200/50 dark:border-white/10 shrink-0">
-                                  {group.expenses.length}{" "}
-                                  {group.expenses.length === 1
-                                    ? "commitment"
-                                    : "commitments"}
+                                <span className="text-[9px] font-bold text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 px-2 py-0.5 rounded-full border border-slate-200/50 dark:border-white/10 shrink-0">
+                                  {group.expenses.length}
                                 </span>
                               </div>
-                            </div>
-
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span className="text-[8px] font-bold text-slate-400 uppercase tracking-widest hidden sm:inline">
-                                Monthly Reserve
-                              </span>
-                              <span className="text-xs font-black text-primary">
+                              <span className="text-[9px] font-mono font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-lg shrink-0">
                                 ₹
-                                {group.amount.toLocaleString("en-IN", {
+                                {group.monthlyPlan.toLocaleString("en-IN", {
                                   maximumFractionDigits: 0,
                                 })}
                                 /mo
+                              </span>
+                            </div>
+
+                            <div className="flex items-center justify-between sm:justify-end gap-4 sm:gap-6 pt-1 sm:pt-0 border-t sm:border-t-0 border-slate-200/50 dark:border-white/5">
+                              <div className="flex flex-col">
+                                <span className="text-[8px] font-bold text-slate-400 uppercase tracking-wider leading-none mb-0.5">
+                                  Current
+                                </span>
+                                <span className="text-xs sm:text-sm font-mono font-black text-slate-800 dark:text-slate-100 tabular-nums leading-none">
+                                  ₹
+                                  {group.currentBalance.toLocaleString(
+                                    "en-IN",
+                                    { maximumFractionDigits: 0 },
+                                  )}
+                                </span>
+                              </div>
+                              <div className="flex flex-col">
+                                <span className="text-[8px] font-bold text-slate-400 uppercase tracking-wider leading-none mb-0.5">
+                                  Needed
+                                </span>
+                                <span className="text-xs sm:text-sm font-mono font-black text-slate-900 dark:text-white tabular-nums leading-none">
+                                  ₹
+                                  {group.neededTotal.toLocaleString("en-IN", {
+                                    maximumFractionDigits: 0,
+                                  })}
+                                </span>
+                              </div>
+                              <span
+                                className={`text-[9px] font-black uppercase tracking-wider px-2 py-1 rounded-lg shrink-0 ${
+                                  group.gap === 0
+                                    ? "bg-emerald-500/15 text-emerald-500"
+                                    : "bg-amber-500/15 text-amber-500"
+                                }`}
+                              >
+                                {group.gap === 0
+                                  ? "Covered"
+                                  : `Short ₹${group.gap.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`}
                               </span>
                             </div>
                           </div>

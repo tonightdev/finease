@@ -105,14 +105,14 @@ export function AddExpiryModal({
       isOpen={isOpen}
       onClose={onClose}
       title={expiry ? "Edit Expiry" : "New Expiry"}
-      maxWidth="max-w-sm"
+      maxWidth="max-w-sm sm:max-w-md"
       footer={
         <div className="flex gap-2.5 w-full">
           <Button
             type="button"
             variant="secondary"
             onClick={onClose}
-            className="flex-1 h-10 rounded-xl font-bold text-xs uppercase tracking-wider"
+            className="flex-1 h-11 sm:h-10 rounded-xl font-bold text-xs uppercase tracking-wider"
             disabled={isSaving}
           >
             Cancel
@@ -121,7 +121,7 @@ export function AddExpiryModal({
             type="button"
             onClick={() => handleSave()}
             isLoading={isSaving}
-            className="flex-[2] h-10 rounded-xl font-bold text-xs uppercase tracking-wider"
+            className="flex-[2] h-11 sm:h-10 rounded-xl font-bold text-xs uppercase tracking-wider"
             leftIcon={<CheckCircle2 className="w-4 h-4" />}
           >
             {expiry ? "Update Expiry" : "Save Expiry"}
@@ -129,7 +129,7 @@ export function AddExpiryModal({
         </div>
       }
     >
-      <form onSubmit={handleSave} className="space-y-4">
+      <form onSubmit={handleSave} className="space-y-3.5 sm:space-y-4">
         {/* Expiry Name */}
         <div className="space-y-1.5">
           <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
@@ -143,7 +143,7 @@ export function AddExpiryModal({
                 setFormData({ ...formData, name: e.target.value })
               }
               placeholder="e.g. Life Insurance, Passport, Driving License"
-              className="h-10 pl-10 text-xs sm:text-sm font-bold bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-xl focus:ring-2 focus:ring-primary focus:border-transparent placeholder:text-slate-400 placeholder:text-xs placeholder:font-normal"
+              className="h-11 sm:h-10 pl-10 sm:pl-10 pr-3 text-xs sm:text-sm font-bold bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-xl focus:ring-2 focus:ring-primary focus:border-transparent placeholder:text-slate-400 placeholder:text-xs placeholder:font-normal"
               autoFocus
             />
             <Bell className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-slate-400 group-focus-within:text-primary transition-colors pointer-events-none" />
@@ -172,7 +172,7 @@ export function AddExpiryModal({
                       type: cat.id as Expiry["type"],
                     })
                   }
-                  className={`h-10 rounded-xl border flex items-center justify-center gap-1.5 transition-all cursor-pointer font-bold select-none ${
+                  className={`h-11 sm:h-10 rounded-xl border flex items-center justify-center gap-1.5 transition-all cursor-pointer font-bold select-none ${
                     isSelected
                       ? "bg-primary text-white border-primary shadow-sm shadow-primary/25"
                       : "bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-white/10 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-white/20"
@@ -206,7 +206,7 @@ export function AddExpiryModal({
               }
               placeholder="0.00"
               disabled={isSaving}
-              className="h-10 pl-10 text-xs sm:text-sm font-bold bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 ring-0 focus:ring-2 focus:ring-primary focus:border-transparent rounded-xl placeholder:text-slate-400 placeholder:text-xs placeholder:font-normal"
+              className="h-11 sm:h-10 pl-10 sm:pl-10 pr-3 text-xs sm:text-sm font-bold bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 ring-0 focus:ring-2 focus:ring-primary focus:border-transparent rounded-xl placeholder:text-slate-400 placeholder:text-xs placeholder:font-normal"
             />
             <IndianRupee className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-slate-400 group-focus-within:text-primary transition-colors pointer-events-none" />
           </div>
@@ -225,7 +225,7 @@ export function AddExpiryModal({
                 setFormData({ ...formData, expiryDate: e.target.value })
               }
               disabled={isSaving}
-              className="w-full h-10 px-3 pl-10 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-xl focus:ring-2 focus:ring-primary focus:border-transparent transition-all outline-none text-xs sm:text-sm font-bold text-slate-900 dark:text-white disabled:opacity-50 appearance-none"
+              className="w-full h-11 sm:h-10 pl-10 sm:pl-10 pr-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-xl focus:ring-2 focus:ring-primary focus:border-transparent transition-all outline-none text-xs sm:text-sm font-bold text-slate-900 dark:text-white disabled:opacity-50 appearance-none"
             />
             <Calendar className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-slate-400 group-focus-within:text-primary transition-colors pointer-events-none" />
           </div>
