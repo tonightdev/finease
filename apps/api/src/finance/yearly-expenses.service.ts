@@ -4,6 +4,7 @@ import { FirebaseAdminService } from '../common/services/firebase-admin.service'
 import { YearlyExpense, ActivityType } from '@repo/types';
 import { ActivityLogService } from '../common/services/activity-log.service';
 import { AccountsService } from './accounts.service';
+import { StrategyService } from './strategy.service';
 
 @Injectable()
 export class YearlyExpensesService {
@@ -13,6 +14,7 @@ export class YearlyExpensesService {
     private readonly firebaseAdmin: FirebaseAdminService,
     private readonly activityLogService: ActivityLogService,
     private readonly accountsService: AccountsService,
+    private readonly strategyService: StrategyService,
   ) {}
 
   private get collection(): admin.firestore.CollectionReference<YearlyExpense> {
@@ -95,6 +97,8 @@ export class YearlyExpensesService {
       metadata: { amount: newExpense.yearlyAmount },
     });
 
+    await this.syncLinkedStrategyTransfers(userId, [newExpense.accountId]);
+
     return newExpense;
   }
 
@@ -134,6 +138,11 @@ export class YearlyExpensesService {
       newState: updated,
     });
 
+    await this.syncLinkedStrategyTransfers(userId, [
+      prevState.accountId,
+      updated.accountId,
+    ]);
+
     return updated;
   }
 
@@ -155,6 +164,8 @@ export class YearlyExpensesService {
       } as admin.firestore.UpdateData<YearlyExpense>);
     }
 
+    await this.syncLinkedStrategyTransfers(userId, [item.accountId]);
+
     // Log activity
     await this.activityLogService.logActivity({
       userId,
@@ -163,5 +174,46 @@ export class YearlyExpensesService {
       entityId: id,
       description: `Deleted yearly commitment: ${item.title}`,
     });
+  }
+
+  private async syncLinkedStrategyTransfers(
+    userId: string,
+    accountIds: string[],
+  ): Promise<void> {
+    const uniqueIds = Array.from(new Set(accountIds.filter(Boolean)));
+    if (uniqueIds.length === 0) return;
+
+    const strategy = await this.strategyService.getStrategy(userId);
+    const entries = strategy?.entries || [];
+    if (entries.length === 0) return;
+
+    const snapshot = await this.collection.where('userId', '==', userId).get();
+    const activeExpenses = snapshot.docs
+      .map((doc) => ({ ...doc.data(), id: doc.id }) as YearlyExpense)
+      .filter((exp) => !exp.deletedAt);
+
+    for (const accId of uniqueIds) {
+      const existingEntry = entries.find(
+        (e) =>
+          e.type === 'transfer' &&
+          (e.id === `yearly-transfer-${accId}` ||
+            (e.toAccountId === accId && e.id?.startsWith('yearly-transfer-'))),
+      );
+      if (!existingEntry) continue;
+
+      const monthlyPlan = Math.round(
+        activeExpenses
+          .filter((exp) => exp.accountId === accId)
+          .reduce((sum, exp) => sum + (Number(exp.yearlyAmount) || 0) / 12, 0),
+      );
+
+      if (monthlyPlan <= 0) {
+        await this.strategyService.removeEntry(userId, existingEntry.id);
+      } else if (String(monthlyPlan) !== existingEntry.amount) {
+        await this.strategyService.updateEntry(userId, existingEntry.id, {
+          amount: String(monthlyPlan),
+        });
+      }
+    }
   }
 }

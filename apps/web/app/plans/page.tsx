@@ -67,6 +67,7 @@ import {
 import {
   fetchStrategy,
   addStrategyEntry,
+  updateStrategyEntry,
   removeStrategyEntry,
 } from "@/store/slices/strategiesSlice";
 
@@ -574,6 +575,44 @@ function PlansDirectoryPageContent() {
       setIsSyncingTransfer(false);
     }
   };
+
+  const syncLinkedStrategyTransfers = useCallback(
+    async (accountIds: string[], nextExpenses: YearlyExpense[]) => {
+      const entries = strategyCurrent?.entries || [];
+      const uniqueIds = Array.from(new Set(accountIds.filter(Boolean)));
+      for (const accId of uniqueIds) {
+        const existingEntry = entries.find(
+          (e) =>
+            e.type === "transfer" &&
+            (e.id === `yearly-transfer-${accId}` ||
+              (e.toAccountId === accId &&
+                e.id?.startsWith("yearly-transfer-"))),
+        );
+        if (!existingEntry) continue;
+
+        const monthlyPlan = Math.round(
+          nextExpenses
+            .filter((exp) => exp.accountId === accId)
+            .reduce(
+              (sum, exp) => sum + (Number(exp.yearlyAmount) || 0) / 12,
+              0,
+            ),
+        );
+
+        if (monthlyPlan <= 0) {
+          await dispatch(removeStrategyEntry(existingEntry.id)).unwrap();
+        } else if (String(monthlyPlan) !== existingEntry.amount) {
+          await dispatch(
+            updateStrategyEntry({
+              id: existingEntry.id,
+              data: { ...existingEntry, amount: String(monthlyPlan) },
+            }),
+          ).unwrap();
+        }
+      }
+    },
+    [strategyCurrent?.entries, dispatch],
+  );
 
   // Handlers
   const handleCreatePlan = async () => {
@@ -1753,12 +1792,26 @@ function PlansDirectoryPageContent() {
             setIsProcessing(true);
             try {
               if (editingYearly) {
-                await dispatch(
+                const updated = await dispatch(
                   updateYearlyExpense({ id: editingYearly.id, data }),
                 ).unwrap();
+                const nextExpenses = yearlyExpenses.map((exp) =>
+                  exp.id === editingYearly.id ? updated : exp,
+                );
+                await syncLinkedStrategyTransfers(
+                  [editingYearly.accountId, data.accountId],
+                  nextExpenses,
+                );
                 toast.success("Commitment updated");
               } else {
-                await dispatch(createYearlyExpense(data)).unwrap();
+                const created = await dispatch(
+                  createYearlyExpense(data),
+                ).unwrap();
+                const nextExpenses = [...yearlyExpenses, created];
+                await syncLinkedStrategyTransfers(
+                  [created.accountId || data.accountId],
+                  nextExpenses,
+                );
                 toast.success("Annual expenditure synchronized");
               }
               setIsYearlyModalOpen(false);
@@ -1778,7 +1831,19 @@ function PlansDirectoryPageContent() {
             if (yearlyToDelete) {
               setIsProcessing(true);
               try {
+                const deletedItem = yearlyExpenses.find(
+                  (exp) => exp.id === yearlyToDelete,
+                );
                 await dispatch(deleteYearlyExpense(yearlyToDelete)).unwrap();
+                if (deletedItem?.accountId) {
+                  const nextExpenses = yearlyExpenses.filter(
+                    (exp) => exp.id !== yearlyToDelete,
+                  );
+                  await syncLinkedStrategyTransfers(
+                    [deletedItem.accountId],
+                    nextExpenses,
+                  );
+                }
                 toast.success("Commitment sanitized from ledger");
                 setYearlyToDelete(null);
               } catch {

@@ -60,7 +60,9 @@ export class StrategyService {
     const currentData = doc.exists ? (doc.data() as BudgetStrategy) : null;
     const entries = currentData?.entries || [];
 
-    const newEntries = [...entries, entry];
+    const newEntries = entries.some((e) => e.id === entry.id)
+      ? entries.map((e) => (e.id === entry.id ? entry : e))
+      : [...entries, entry];
     return this.saveStrategy(userId, { entries: newEntries });
   }
 

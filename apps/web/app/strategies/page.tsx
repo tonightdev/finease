@@ -1460,9 +1460,16 @@ export default function StrategiesPage() {
                           className="flex items-center justify-between p-3 rounded-xl bg-white dark:bg-slate-800/40 border border-slate-100 dark:border-white/5 shadow-sm group/item"
                         >
                           <div className="flex flex-col min-w-0 pr-2">
-                            <span className="text-[11px] font-black text-slate-900 dark:text-white truncate">
-                              {entry.description}
-                            </span>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-[11px] font-black text-slate-900 dark:text-white truncate">
+                                {entry.description || "Internal Transfer"}
+                              </span>
+                              {entry.id?.startsWith("yearly-transfer-") && (
+                                <span className="text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-sky-500/10 text-sky-500 border border-sky-500/20 shrink-0">
+                                  Yearly
+                                </span>
+                              )}
+                            </div>
                             <span
                               className={`text-[9px] font-black uppercase tracking-widest truncate ${entry.type === "transfer" ? "text-sky-500" : getProtocolColor(entry.parentType)}`}
                             >
