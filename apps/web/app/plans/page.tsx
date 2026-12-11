@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo, useCallback } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import { RootState, AppDispatch } from "@/store";
 import { useRouter, useSearchParams } from "next/navigation";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import { useAuth } from "@/components/auth/AuthProvider";
 import toast from "react-hot-toast";
 
@@ -14,6 +14,9 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { Button } from "@/components/ui/Button";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { LoadingOverlay } from "@/components/ui/LoadingOverlay";
+import { Modal } from "@/components/ui/Modal";
+import { NativeSelect } from "@/components/ui/NativeSelect";
+import { Input } from "@/components/ui/Input";
 
 // Icons
 import {
@@ -28,6 +31,7 @@ import {
   RefreshCw,
   Wallet,
   Layers,
+  ArrowRightLeft,
 } from "lucide-react";
 
 import { PlanningStatusFilter } from "@/components/planning/PlanningStatusFilter";
@@ -60,6 +64,11 @@ import {
   deleteYearlyExpense,
   YearlyExpense,
 } from "@/store/slices/yearlySlice";
+import {
+  fetchStrategy,
+  addStrategyEntry,
+  removeStrategyEntry,
+} from "@/store/slices/strategiesSlice";
 
 // Shared Logic/Types
 import {
@@ -68,6 +77,7 @@ import {
   SimAccount,
   SimExpense,
   Expiry,
+  StrategyEntry,
 } from "@repo/types";
 
 // Modal Components
@@ -130,6 +140,9 @@ function PlansDirectoryPageContent() {
     lastFetched: yearlyFetched,
   } = useSelector((state: RootState) => state.yearlyExpenses);
   const { items: accounts } = useSelector((state: RootState) => state.accounts);
+  const strategyCurrent = useSelector(
+    (state: RootState) => state.strategies.current,
+  );
 
   const [planToDelete, setPlanToDelete] = useState<string | null>(null);
   const [simFilter, setSimFilter] = useState<"ongoing" | "completed">(
@@ -159,10 +172,18 @@ function PlansDirectoryPageContent() {
   );
   const [yearlyToDelete, setYearlyToDelete] = useState<string | null>(null);
   const [yearlyAccountFilter, setYearlyAccountFilter] = useState<string>("all");
-  const [yearlyMonthFilter, setYearlyMonthFilter] = useState<number | null>(
-    () => new Date().getMonth() + 1,
+  const [selectedYearlyMonths, setSelectedYearlyMonths] = useState<number[]>(
+    [],
   );
-  const [includeCurrentMonth, setIncludeCurrentMonth] = useState<boolean>(true);
+  const [transferModalAccount, setTransferModalAccount] = useState<{
+    accountId: string;
+    name: string;
+    monthlyPlan: number;
+  } | null>(null);
+  const [selectedFromAccountId, setSelectedFromAccountId] =
+    useState<string>("");
+  const [transferDescription, setTransferDescription] = useState<string>("");
+  const [isSyncingTransfer, setIsSyncingTransfer] = useState(false);
 
   // Sync tab with URL parameter
   useEffect(() => {
@@ -183,13 +204,12 @@ function PlansDirectoryPageContent() {
     }
   }, [searchParams]);
 
-  const handleTabChange = useCallback(
-    (tab: TabType) => {
-      setActiveTab(tab);
-      router.replace(`/plans?tab=${tab}`, { scroll: false });
-    },
-    [router],
-  );
+  const handleTabChange = useCallback((tab: TabType) => {
+    setActiveTab(tab);
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", `/plans?tab=${tab}`);
+    }
+  }, []);
 
   const swipeHandlers = useSwipe({
     onSwipeLeft: () => {
@@ -214,6 +234,7 @@ function PlansDirectoryPageContent() {
       dispatch(fetchYearlyExpenses());
       dispatch(fetchAccounts());
       dispatch(fetchTransactions());
+      dispatch(fetchStrategy());
     }
   }, [user, dispatch]);
 
@@ -298,42 +319,61 @@ function PlansDirectoryPageContent() {
     return yearlyAccountFilter;
   }, [yearlyAccountFilter, yearlyBurdenByAccount]);
 
-  const currentMonthNumber = new Date().getMonth() + 1;
+  const getMonthRange = useCallback((start: number, end: number): number[] => {
+    const months: number[] = [];
+    let m = start;
+    while (true) {
+      months.push(m);
+      if (m === end || months.length >= 12) break;
+      m = (m % 12) + 1;
+    }
+    return months;
+  }, []);
+
+  const handleYearlyMonthClick = useCallback(
+    (monthValue: number) => {
+      setSelectedYearlyMonths((prev) => {
+        if (prev.length === 0) {
+          return [monthValue];
+        }
+        if (prev.length === 1) {
+          if (prev[0] === monthValue) {
+            return [];
+          }
+          return getMonthRange(prev[0]!, monthValue);
+        }
+        return prev.includes(monthValue)
+          ? prev.filter((m) => m !== monthValue)
+          : [...prev, monthValue];
+      });
+    },
+    [getMonthRange],
+  );
 
   const yearlyRangeInfo = useMemo(() => {
-    const startMonth = includeCurrentMonth
-      ? currentMonthNumber
-      : (currentMonthNumber % 12) + 1;
-
-    if (yearlyMonthFilter === null) {
+    if (selectedYearlyMonths.length === 0) {
       return {
-        startMonth,
         months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
         monthCount: 12,
         rangeLabel: "Full Year",
       };
     }
 
-    const months: number[] = [];
-    let m = startMonth;
-    while (true) {
-      months.push(m);
-      if (m === yearlyMonthFilter || months.length >= 12) break;
-      m = (m % 12) + 1;
+    if (selectedYearlyMonths.length === 1) {
+      const m = selectedYearlyMonths[0]!;
+      return {
+        months: selectedYearlyMonths,
+        monthCount: 1,
+        rangeLabel: `${YEARLY_MONTHS[m - 1]?.short || ""} (1m)`,
+      };
     }
 
-    const startShort = YEARLY_MONTHS[startMonth - 1]?.short || "";
-    const endShort = YEARLY_MONTHS[yearlyMonthFilter - 1]?.short || "";
     return {
-      startMonth,
-      months,
-      monthCount: months.length,
-      rangeLabel:
-        months.length === 1
-          ? `${endShort} (1m)`
-          : `${startShort}–${endShort} (${months.length}m)`,
+      months: selectedYearlyMonths,
+      monthCount: selectedYearlyMonths.length,
+      rangeLabel: `${selectedYearlyMonths.length} months`,
     };
-  }, [currentMonthNumber, includeCurrentMonth, yearlyMonthFilter]);
+  }, [selectedYearlyMonths]);
 
   const displayedAccountGroups = useMemo(() => {
     const baseGroups =
@@ -343,22 +383,30 @@ function PlansDirectoryPageContent() {
             (g) => g.accountId === effectiveAccountFilter,
           );
 
-    const monthSet = new Set(yearlyRangeInfo.months);
+    const isMonthFiltered = selectedYearlyMonths.length > 0;
+    const monthSet = new Set(selectedYearlyMonths);
     const monthOrder = new Map<number, number>();
-    yearlyRangeInfo.months.forEach((m, idx) => monthOrder.set(m, idx));
+    selectedYearlyMonths.forEach((m, idx) => monthOrder.set(m, idx));
 
     return baseGroups
       .map((group) => {
-        const filteredExpenses =
-          yearlyMonthFilter === null
-            ? group.expenses
-            : group.expenses.filter((exp) =>
-                exp.month ? monthSet.has(exp.month) : false,
-              );
+        const filteredExpenses = isMonthFiltered
+          ? group.expenses.filter((exp) =>
+              exp.month ? monthSet.has(exp.month) : false,
+            )
+          : group.expenses;
 
         const sortedExpenses = [...filteredExpenses].sort((a, b) => {
-          const orderA = a.month ? (monthOrder.get(a.month) ?? 99) : 99;
-          const orderB = b.month ? (monthOrder.get(b.month) ?? 99) : 99;
+          const orderA = a.month
+            ? isMonthFiltered
+              ? (monthOrder.get(a.month) ?? 99)
+              : a.month
+            : 99;
+          const orderB = b.month
+            ? isMonthFiltered
+              ? (monthOrder.get(b.month) ?? 99)
+              : b.month
+            : 99;
           if (orderA !== orderB) return orderA - orderB;
           return (a.title || "").localeCompare(b.title || "", undefined, {
             sensitivity: "base",
@@ -383,12 +431,7 @@ function PlansDirectoryPageContent() {
         };
       })
       .filter((group) => group.expenses.length > 0);
-  }, [
-    yearlyBurdenByAccount,
-    effectiveAccountFilter,
-    yearlyMonthFilter,
-    yearlyRangeInfo,
-  ]);
+  }, [yearlyBurdenByAccount, effectiveAccountFilter, selectedYearlyMonths]);
 
   const yearlyMonthCounts = useMemo(() => {
     const counts: Record<number, number> = {};
@@ -428,6 +471,109 @@ function PlansDirectoryPageContent() {
       itemCount,
     };
   }, [displayedAccountGroups]);
+
+  const liquidSourceAccounts = useMemo(() => {
+    return (accounts || [])
+      .filter(
+        (acc) =>
+          ["bank", "cash"].includes(acc.type) &&
+          !acc.isClosed &&
+          acc.id !== transferModalAccount?.accountId,
+      )
+      .sort((a, b) =>
+        (a.name || "").localeCompare(b.name || "", undefined, {
+          sensitivity: "base",
+        }),
+      );
+  }, [accounts, transferModalAccount?.accountId]);
+
+  const handleToggleAccountStrategyTransfer = useCallback(
+    async (
+      group: { accountId: string; name: string; monthlyPlan: number },
+      existingEntry?: StrategyEntry,
+    ) => {
+      if (existingEntry) {
+        setIsSyncingTransfer(true);
+        try {
+          await dispatch(removeStrategyEntry(existingEntry.id)).unwrap();
+          toast.success(`Strategy transfer removed for ${group.name}`);
+        } catch {
+          toast.error("Failed to remove strategy transfer");
+        } finally {
+          setIsSyncingTransfer(false);
+        }
+        return;
+      }
+
+      const availableSources = (accounts || [])
+        .filter(
+          (acc) =>
+            ["bank", "cash"].includes(acc.type) &&
+            !acc.isClosed &&
+            acc.id !== group.accountId,
+        )
+        .sort((a, b) =>
+          (a.name || "").localeCompare(b.name || "", undefined, {
+            sensitivity: "base",
+          }),
+        );
+
+      setSelectedFromAccountId(availableSources[0]?.id || "");
+      setTransferDescription("");
+      setTransferModalAccount({
+        accountId: group.accountId,
+        name: group.name,
+        monthlyPlan: group.monthlyPlan,
+      });
+    },
+    [accounts, dispatch],
+  );
+
+  const handleConfirmStrategyTransfer = async () => {
+    if (!transferModalAccount || !selectedFromAccountId) {
+      toast.error("Please select a source account");
+      return;
+    }
+    const fromAcc = accounts.find((a) => a.id === selectedFromAccountId);
+    if (!fromAcc) {
+      toast.error("Invalid source account");
+      return;
+    }
+
+    const monthlyAmt = Math.round(transferModalAccount.monthlyPlan);
+    if (monthlyAmt <= 0) {
+      toast.error("Monthly transfer amount must be greater than 0");
+      return;
+    }
+
+    setIsSyncingTransfer(true);
+    try {
+      const entryData: StrategyEntry = {
+        id: `yearly-transfer-${transferModalAccount.accountId}`,
+        amount: String(monthlyAmt),
+        isMonthly: true,
+        description: transferDescription.trim(),
+        categoryId: "transfer",
+        categoryName: "Internal Transfer",
+        accountId: fromAcc.id,
+        accountName: fromAcc.name,
+        toAccountId: transferModalAccount.accountId,
+        toAccountName: transferModalAccount.name,
+        type: "transfer",
+      };
+      await dispatch(addStrategyEntry(entryData)).unwrap();
+      toast.success(
+        `Strategy transfer added: ${fromAcc.name} → ${transferModalAccount.name}`,
+      );
+      setTransferModalAccount(null);
+      setSelectedFromAccountId("");
+      setTransferDescription("");
+    } catch {
+      toast.error("Failed to create strategy transfer");
+    } finally {
+      setIsSyncingTransfer(false);
+    }
+  };
 
   // Handlers
   const handleCreatePlan = async () => {
@@ -641,344 +787,39 @@ function PlansDirectoryPageContent() {
         </PageHeader>
 
         <div className="mt-2 min-h-[500px] relative">
-          <AnimatePresence mode="popLayout" initial={false}>
-            {activeTab === "Simulations" && (
-              <motion.div
-                key="simulations"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                className="space-y-6 sm:space-y-3"
+          {activeTab === "Simulations" && (
+            <div
+              key="simulations"
+              className="space-y-6 sm:space-y-3 animate-in fade-in duration-150"
+            >
+              <div
+                data-no-swipe
+                className="px-3 pb-3 sm:p-3 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-2xl rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-4 sm:space-y-3"
               >
-                <div
-                  data-no-swipe
-                  className="px-3 pb-3 sm:p-3 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-2xl rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-4 sm:space-y-3"
-                >
-                  <div className="space-y-4">
-                    <PlanningStatusFilter
-                      activeStatus={simFilter}
-                      onChange={setSimFilter}
-                      options={[
-                        { value: "ongoing", label: "Active Simulations" },
-                        { value: "completed", label: "Historical Simulations" },
-                      ]}
-                    />
+                <div className="space-y-4">
+                  <PlanningStatusFilter
+                    activeStatus={simFilter}
+                    onChange={setSimFilter}
+                    options={[
+                      { value: "ongoing", label: "Active Simulations" },
+                      { value: "completed", label: "Historical Simulations" },
+                    ]}
+                  />
 
-                    {plansLoading || !plansFetched ? (
-                      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
-                        {Array.from({ length: 4 }).map((_, i) => (
-                          <div
-                            key={`plan-skeleton-${i}`}
-                            className="bg-white dark:bg-slate-900/50 border border-slate-100 dark:border-white/5 p-3 sm:p-4 rounded-xl space-y-3 h-full min-h-[130px]"
-                          >
-                            <div className="flex justify-between items-start">
-                              <Skeleton className="size-6 rounded-lg" />
-                              <Skeleton className="h-4 w-12 rounded" />
-                            </div>
-                            <div className="space-y-1.5">
-                              <Skeleton className="h-3.5 w-full" />
-                              <Skeleton className="h-2.5 w-2/3" />
-                            </div>
-                            <div className="pt-2 border-t border-slate-50 dark:border-white/5 flex justify-between items-end">
-                              <div className="space-y-1">
-                                <Skeleton className="h-2 w-10" />
-                                <Skeleton className="h-3 w-16" />
-                              </div>
-                              <div className="flex gap-1">
-                                <Skeleton className="size-5 rounded-lg" />
-                                <Skeleton className="size-5 rounded-lg" />
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : filteredPlans.length === 0 ? (
-                      <div className="py-10 text-center border border-dashed border-slate-200 dark:border-white/10 rounded-xl bg-white/50 dark:bg-slate-900/50">
-                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-                          {simFilter === "completed"
-                            ? "No historical simulations found"
-                            : "No active simulations configured"}
-                        </p>
-                        {simFilter === "ongoing" && (
-                          <Button
-                            onClick={handleCreatePlan}
-                            variant="outline"
-                            size="sm"
-                            leftIcon={<Plus className="w-3.5 h-3.5" />}
-                            className="w-auto mt-4"
-                          >
-                            Initialize Simulation
-                          </Button>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
-                        <AnimatePresence mode="popLayout">
-                          {filteredPlans.map((plan: Simulation, planIdx) => (
-                            <motion.div
-                              key={plan.id || `sim-plan-${planIdx}`}
-                              initial={{ opacity: 0, y: 10 }}
-                              animate={{ opacity: 1, y: 0 }}
-                              exit={{ opacity: 0 }}
-                              onClick={() => {
-                                setNavMessage("Opening Environment...");
-                                setIsNavigating(true);
-                                router.push(`/plans/${plan.id}`);
-                              }}
-                              className={`group relative p-2.5 sm:p-3.5 rounded-xl sm:rounded-2xl border transition-all h-full flex flex-col justify-between cursor-pointer ${
-                                plan.status === "completed"
-                                  ? "opacity-75 grayscale-[0.2]"
-                                  : ""
-                              } bg-white/70 dark:bg-slate-900/60 backdrop-blur-xl border-slate-100 dark:border-white/5 hover:border-primary/40 hover:shadow-md overflow-hidden`}
-                            >
-                              {/* Animated Background Mesh Gradient (on hover) */}
-                              <div className="absolute inset-0 opacity-0 group-hover:opacity-10 transition-opacity duration-700 bg-[radial-gradient(circle_at_top_right,var(--primary-light),transparent),radial-gradient(circle_at_bottom_left,var(--secondary-light),transparent)]" />
-
-                              {/* Accent Edge */}
-                              <div
-                                className={`absolute top-0 left-0 w-full h-[2.5px] transition-all duration-300 ${plan.status === "completed" ? "bg-slate-300 dark:bg-slate-700" : "bg-gradient-to-r from-primary via-indigo-500 to-emerald-500"}`}
-                              />
-
-                              <div className="space-y-2.5 relative z-10">
-                                <div className="flex items-start justify-between gap-1.5">
-                                  <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
-                                    <div className="size-7 sm:size-8 rounded-lg sm:rounded-xl border bg-gradient-to-br from-indigo-50 to-indigo-100/30 dark:from-indigo-900/40 dark:to-indigo-500/10 text-primary border-indigo-100 dark:border-indigo-500/20 flex items-center justify-center shrink-0 shadow-xs">
-                                      <TrendingUp className="w-3.5 h-3.5" />
-                                    </div>
-                                    <div className="min-w-0 flex-1">
-                                      <h4 className="text-[11px] sm:text-xs font-black tracking-tight text-slate-900 dark:text-white uppercase transition-colors group-hover:text-primary leading-tight line-clamp-1 break-words">
-                                        {plan.name}
-                                      </h4>
-                                      <p className="text-[7px] sm:text-[8px] font-bold text-slate-400 uppercase tracking-widest mt-0.5 leading-none">
-                                        {new Date(
-                                          plan.createdAt,
-                                        ).toLocaleDateString("en-IN", {
-                                          day: "2-digit",
-                                          month: "short",
-                                          year: "numeric",
-                                        })}
-                                      </p>
-                                    </div>
-                                  </div>
-
-                                  <div className="flex items-center gap-0.5 bg-white/60 dark:bg-slate-800/60 backdrop-blur-sm p-0.5 rounded-lg border border-slate-100 dark:border-white/10 shrink-0">
-                                    <button
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleTogglePlanStatus(plan);
-                                      }}
-                                      className="p-1 text-slate-400 hover:text-emerald-500 transition-all rounded hover:bg-emerald-500/10"
-                                      title={
-                                        plan.status === "completed"
-                                          ? "Reopen Strategy"
-                                          : "Complete Strategy"
-                                      }
-                                    >
-                                      {plan.status === "completed" ? (
-                                        <RefreshCw className="size-3" />
-                                      ) : (
-                                        <CheckCircle2 className="size-3" />
-                                      )}
-                                    </button>
-                                    <button
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setPlanToDelete(plan.id);
-                                      }}
-                                      className={`p-1 transition-all rounded ${plan.status === "completed" ? "text-rose-500 hover:bg-rose-500/10" : "text-slate-400 hover:text-rose-500 hover:bg-rose-500/10"}`}
-                                      title={
-                                        plan.status === "completed"
-                                          ? "Purge Strategy"
-                                          : "Delete Strategy"
-                                      }
-                                    >
-                                      {plan.status === "completed" ? (
-                                        <Zap className="size-3" />
-                                      ) : (
-                                        <Trash2 className="size-3" />
-                                      )}
-                                    </button>
-                                  </div>
-                                </div>
-
-                                <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-100 dark:border-white/5">
-                                  {/* Stat Pill: Liquidity */}
-                                  <div className="flex flex-col p-1.5 rounded-lg bg-emerald-50/40 dark:bg-emerald-500/5 border border-emerald-100/60 dark:border-emerald-500/10 group-hover:border-emerald-300 dark:group-hover:border-emerald-500/30 transition-colors">
-                                    <span className="text-[6px] sm:text-[7px] font-black text-emerald-600 dark:text-emerald-400 uppercase tracking-widest leading-none mb-0.5">
-                                      Liquidity
-                                    </span>
-                                    <span className="text-[10px] sm:text-xs font-black text-slate-900 dark:text-white tabular-nums">
-                                      ₹
-                                      {(plan.accounts || [])
-                                        .reduce(
-                                          (acc: number, a: SimAccount) =>
-                                            acc + a.balance,
-                                          0,
-                                        )
-                                        .toLocaleString("en-IN")}
-                                    </span>
-                                  </div>
-
-                                  {/* Stat Pill: Burn Rate */}
-                                  <div className="flex flex-col p-1.5 rounded-lg bg-rose-50/40 dark:bg-rose-500/5 border border-rose-100/60 dark:border-rose-500/10 group-hover:border-rose-300 dark:group-hover:border-rose-500/30 transition-colors">
-                                    <span className="text-[6px] sm:text-[7px] font-black text-rose-600 dark:text-rose-400 uppercase tracking-widest leading-none mb-0.5">
-                                      Burn Rate
-                                    </span>
-                                    <span className="text-[10px] sm:text-xs font-black text-rose-600 dark:text-rose-400 tabular-nums">
-                                      ₹
-                                      {(plan.expenses || [])
-                                        .reduce(
-                                          (acc: number, e: SimExpense) =>
-                                            acc + e.amount,
-                                          0,
-                                        )
-                                        .toLocaleString("en-IN")}
-                                    </span>
-                                  </div>
-                                </div>
-                              </div>
-                            </motion.div>
-                          ))}
-                        </AnimatePresence>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </motion.div>
-            )}
-
-            {activeTab === "Goals" && (
-              <motion.div
-                key="goals"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                className="space-y-6 sm:space-y-3"
-              >
-                <div
-                  data-no-swipe
-                  className="px-3 pb-3 sm:p-3 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-2xl rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-4 sm:space-y-3"
-                >
-                  <div className="space-y-4">
-                    <PlanningStatusFilter
-                      activeStatus={goalFilter}
-                      onChange={setGoalFilter}
-                      options={[
-                        { value: "ongoing", label: "Active Goals" },
-                        { value: "completed", label: "Completed Goals" },
-                      ]}
-                    />
-
-                    {goalsLoading || !goalsFetched ? (
-                      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
-                        {Array.from({ length: 4 }).map((_, i) => (
-                          <div
-                            key={`goal-skeleton-${i}`}
-                            className="bg-white dark:bg-slate-900/50 border border-slate-100 dark:border-white/5 p-3 sm:p-4 rounded-xl space-y-3"
-                          >
-                            <div className="flex justify-between items-start mb-2">
-                              <div className="space-y-1.5 flex-1">
-                                <Skeleton className="h-3 w-20" />
-                                <Skeleton className="h-2 w-14" />
-                              </div>
-                              <Skeleton className="h-4 w-9 rounded-lg" />
-                            </div>
-                            <div className="space-y-1.5">
-                              <div className="flex justify-between">
-                                <Skeleton className="h-2 w-10" />
-                                <Skeleton className="h-2 w-10" />
-                              </div>
-                              <Skeleton className="h-1 w-full rounded-full" />
-                            </div>
-                            <div className="flex gap-1.5 pt-2">
-                              <Skeleton className="h-7 flex-1 rounded-lg" />
-                              <Skeleton className="size-7 rounded-lg" />
-                              <Skeleton className="size-7 rounded-lg" />
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : filteredGoals.length === 0 ? (
-                      <EmptyState
-                        icon={<Target className="size-8" />}
-                        title={
-                          goalFilter === "completed"
-                            ? "No completed goals"
-                            : "No active goals set"
-                        }
-                        subtitle={
-                          goalFilter === "completed"
-                            ? "Your achievements will be archived here."
-                            : "Define your first financial target to track progress with high precision."
-                        }
-                        actionText={
-                          goalFilter === "ongoing"
-                            ? "Add your first goal"
-                            : undefined
-                        }
-                        onAction={
-                          goalFilter === "ongoing"
-                            ? () => {
-                                setEditingGoal(null);
-                                setIsGoalModalOpen(true);
-                              }
-                            : undefined
-                        }
-                        actionIcon={<Plus className="w-3.5 h-3.5" />}
-                      />
-                    ) : (
-                      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
-                        {filteredGoals.map((goal: FinancialGoal) => (
-                          <GoalCard
-                            key={goal.id}
-                            goal={goal}
-                            onTopUp={(g) => {
-                              setTopUpGoal(g);
-                              setIsTopUpModalOpen(true);
-                            }}
-                            onEdit={(g) => {
-                              setEditingGoal(g);
-                              setIsGoalModalOpen(true);
-                            }}
-                            onDelete={(g) => {
-                              setGoalToDelete(g);
-                              setIsGoalDeleteModalOpen(true);
-                            }}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </motion.div>
-            )}
-
-            {activeTab === "Expiries" && (
-              <motion.div
-                key="expiries"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                className="space-y-6 sm:space-y-3"
-              >
-                <div
-                  data-no-swipe
-                  className="px-3 pb-3 sm:p-3 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-2xl rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-4 sm:space-y-3"
-                >
-                  {expiriesLoading || !expiriesFetched ? (
+                  {plansLoading || !plansFetched ? (
                     <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
                       {Array.from({ length: 4 }).map((_, i) => (
                         <div
-                          key={`expiry-skeleton-${i}`}
-                          className="bg-white dark:bg-slate-900/50 border border-slate-100 dark:border-white/5 p-4 rounded-xl space-y-4 h-full min-h-[140px]"
+                          key={`plan-skeleton-${i}`}
+                          className="bg-white dark:bg-slate-900/50 border border-slate-100 dark:border-white/5 p-3 sm:p-4 rounded-xl space-y-3 h-full min-h-[130px]"
                         >
                           <div className="flex justify-between items-start">
                             <Skeleton className="size-6 rounded-lg" />
                             <Skeleton className="h-4 w-12 rounded" />
                           </div>
-                          <div className="space-y-2">
-                            <Skeleton className="h-4 w-full" />
-                            <Skeleton className="h-3 w-2/3" />
+                          <div className="space-y-1.5">
+                            <Skeleton className="h-3.5 w-full" />
+                            <Skeleton className="h-2.5 w-2/3" />
                           </div>
                           <div className="pt-2 border-t border-slate-50 dark:border-white/5 flex justify-between items-end">
                             <div className="space-y-1">
@@ -986,325 +827,598 @@ function PlansDirectoryPageContent() {
                               <Skeleton className="h-3 w-16" />
                             </div>
                             <div className="flex gap-1">
-                              <Skeleton className="size-6 rounded-lg" />
-                              <Skeleton className="size-6 rounded-lg" />
+                              <Skeleton className="size-5 rounded-lg" />
+                              <Skeleton className="size-5 rounded-lg" />
                             </div>
                           </div>
                         </div>
                       ))}
                     </div>
+                  ) : filteredPlans.length === 0 ? (
+                    <div className="py-10 text-center border border-dashed border-slate-200 dark:border-white/10 rounded-xl bg-white/50 dark:bg-slate-900/50">
+                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                        {simFilter === "completed"
+                          ? "No historical simulations found"
+                          : "No active simulations configured"}
+                      </p>
+                      {simFilter === "ongoing" && (
+                        <Button
+                          onClick={handleCreatePlan}
+                          variant="outline"
+                          size="sm"
+                          leftIcon={<Plus className="w-3.5 h-3.5" />}
+                          className="w-auto mt-4"
+                        >
+                          Initialize Simulation
+                        </Button>
+                      )}
+                    </div>
                   ) : (
-                    <div className="bg-transparent">
-                      <ExpiryCountdown
-                        expiries={expiries}
-                        onEdit={(expiry) => {
-                          setSelectedExpiry(expiry);
-                          setIsExpiryModalOpen(true);
-                        }}
-                      />
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+                      {filteredPlans.map((plan: Simulation, planIdx) => (
+                        <motion.div
+                          key={plan.id || `sim-plan-${planIdx}`}
+                          initial={{ opacity: 0, y: 10 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0 }}
+                          onClick={() => {
+                            setNavMessage("Opening Environment...");
+                            setIsNavigating(true);
+                            router.push(`/plans/${plan.id}`);
+                          }}
+                          className={`group relative p-2.5 sm:p-3.5 rounded-xl sm:rounded-2xl border transition-all h-full flex flex-col justify-between cursor-pointer ${
+                            plan.status === "completed"
+                              ? "opacity-75 grayscale-[0.2]"
+                              : ""
+                          } bg-white/70 dark:bg-slate-900/60 backdrop-blur-xl border-slate-100 dark:border-white/5 hover:border-primary/40 hover:shadow-md overflow-hidden`}
+                        >
+                          {/* Animated Background Mesh Gradient (on hover) */}
+                          <div className="absolute inset-0 opacity-0 group-hover:opacity-10 transition-opacity duration-700 bg-[radial-gradient(circle_at_top_right,var(--primary-light),transparent),radial-gradient(circle_at_bottom_left,var(--secondary-light),transparent)]" />
+
+                          {/* Accent Edge */}
+                          <div
+                            className={`absolute top-0 left-0 w-full h-[2.5px] transition-all duration-300 ${plan.status === "completed" ? "bg-slate-300 dark:bg-slate-700" : "bg-gradient-to-r from-primary via-indigo-500 to-emerald-500"}`}
+                          />
+
+                          <div className="space-y-2.5 relative z-10">
+                            <div className="flex items-start justify-between gap-1.5">
+                              <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
+                                <div className="size-7 sm:size-8 rounded-lg sm:rounded-xl border bg-gradient-to-br from-indigo-50 to-indigo-100/30 dark:from-indigo-900/40 dark:to-indigo-500/10 text-primary border-indigo-100 dark:border-indigo-500/20 flex items-center justify-center shrink-0 shadow-xs">
+                                  <TrendingUp className="w-3.5 h-3.5" />
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <h4 className="text-[11px] sm:text-xs font-black tracking-tight text-slate-900 dark:text-white uppercase transition-colors group-hover:text-primary leading-tight line-clamp-1 break-words">
+                                    {plan.name}
+                                  </h4>
+                                  <p className="text-[7px] sm:text-[8px] font-bold text-slate-400 uppercase tracking-widest mt-0.5 leading-none">
+                                    {new Date(
+                                      plan.createdAt,
+                                    ).toLocaleDateString("en-IN", {
+                                      day: "2-digit",
+                                      month: "short",
+                                      year: "numeric",
+                                    })}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-0.5 bg-white/60 dark:bg-slate-800/60 backdrop-blur-sm p-0.5 rounded-lg border border-slate-100 dark:border-white/10 shrink-0">
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleTogglePlanStatus(plan);
+                                  }}
+                                  className="p-1 text-slate-400 hover:text-emerald-500 transition-all rounded hover:bg-emerald-500/10"
+                                  title={
+                                    plan.status === "completed"
+                                      ? "Reopen Strategy"
+                                      : "Complete Strategy"
+                                  }
+                                >
+                                  {plan.status === "completed" ? (
+                                    <RefreshCw className="size-3" />
+                                  ) : (
+                                    <CheckCircle2 className="size-3" />
+                                  )}
+                                </button>
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setPlanToDelete(plan.id);
+                                  }}
+                                  className={`p-1 transition-all rounded ${plan.status === "completed" ? "text-rose-500 hover:bg-rose-500/10" : "text-slate-400 hover:text-rose-500 hover:bg-rose-500/10"}`}
+                                  title={
+                                    plan.status === "completed"
+                                      ? "Purge Strategy"
+                                      : "Delete Strategy"
+                                  }
+                                >
+                                  {plan.status === "completed" ? (
+                                    <Zap className="size-3" />
+                                  ) : (
+                                    <Trash2 className="size-3" />
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-100 dark:border-white/5">
+                              {/* Stat Pill: Liquidity */}
+                              <div className="flex flex-col p-1.5 rounded-lg bg-emerald-50/40 dark:bg-emerald-500/5 border border-emerald-100/60 dark:border-emerald-500/10 group-hover:border-emerald-300 dark:group-hover:border-emerald-500/30 transition-colors">
+                                <span className="text-[6px] sm:text-[7px] font-black text-emerald-600 dark:text-emerald-400 uppercase tracking-widest leading-none mb-0.5">
+                                  Liquidity
+                                </span>
+                                <span className="text-[10px] sm:text-xs font-black text-slate-900 dark:text-white tabular-nums">
+                                  ₹
+                                  {(plan.accounts || [])
+                                    .reduce(
+                                      (acc: number, a: SimAccount) =>
+                                        acc + a.balance,
+                                      0,
+                                    )
+                                    .toLocaleString("en-IN")}
+                                </span>
+                              </div>
+
+                              {/* Stat Pill: Burn Rate */}
+                              <div className="flex flex-col p-1.5 rounded-lg bg-rose-50/40 dark:bg-rose-500/5 border border-rose-100/60 dark:border-rose-500/10 group-hover:border-rose-300 dark:group-hover:border-rose-500/30 transition-colors">
+                                <span className="text-[6px] sm:text-[7px] font-black text-rose-600 dark:text-rose-400 uppercase tracking-widest leading-none mb-0.5">
+                                  Burn Rate
+                                </span>
+                                <span className="text-[10px] sm:text-xs font-black text-rose-600 dark:text-rose-400 tabular-nums">
+                                  ₹
+                                  {(plan.expenses || [])
+                                    .reduce(
+                                      (acc: number, e: SimExpense) =>
+                                        acc + e.amount,
+                                      0,
+                                    )
+                                    .toLocaleString("en-IN")}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </motion.div>
+                      ))}
                     </div>
                   )}
                 </div>
-              </motion.div>
-            )}
-            {activeTab === "Yearly" && (
-              <motion.div
-                key="yearly"
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.95 }}
-                className="space-y-6 sm:space-y-3"
+              </div>
+            </div>
+          )}
+
+          {activeTab === "Goals" && (
+            <div
+              key="goals"
+              className="space-y-6 sm:space-y-3 animate-in fade-in duration-150"
+            >
+              <div
+                data-no-swipe
+                className="px-3 pb-3 sm:p-3 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-2xl rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-4 sm:space-y-3"
               >
-                <div className="px-3 pb-3 sm:p-3 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-2xl rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-4 sm:space-y-3">
-                  {yearlyBurdenByAccount.length > 0 && (
-                    <div
-                      data-no-swipe
-                      className="p-1 sm:p-1.5 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-white/5 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar"
-                    >
-                      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 overflow-x-auto no-scrollbar py-0.5">
-                        {yearlyBurdenByAccount.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => setYearlyAccountFilter("all")}
-                            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-[10px] sm:text-xs font-black uppercase tracking-wider transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
+                <div className="space-y-4">
+                  <PlanningStatusFilter
+                    activeStatus={goalFilter}
+                    onChange={setGoalFilter}
+                    options={[
+                      { value: "ongoing", label: "Active Goals" },
+                      { value: "completed", label: "Completed Goals" },
+                    ]}
+                  />
+
+                  {goalsLoading || !goalsFetched ? (
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+                      {Array.from({ length: 4 }).map((_, i) => (
+                        <div
+                          key={`goal-skeleton-${i}`}
+                          className="bg-white dark:bg-slate-900/50 border border-slate-100 dark:border-white/5 p-3 sm:p-4 rounded-xl space-y-3"
+                        >
+                          <div className="flex justify-between items-start mb-2">
+                            <div className="space-y-1.5 flex-1">
+                              <Skeleton className="h-3 w-20" />
+                              <Skeleton className="h-2 w-14" />
+                            </div>
+                            <Skeleton className="h-4 w-9 rounded-lg" />
+                          </div>
+                          <div className="space-y-1.5">
+                            <div className="flex justify-between">
+                              <Skeleton className="h-2 w-10" />
+                              <Skeleton className="h-2 w-10" />
+                            </div>
+                            <Skeleton className="h-1 w-full rounded-full" />
+                          </div>
+                          <div className="flex gap-1.5 pt-2">
+                            <Skeleton className="h-7 flex-1 rounded-lg" />
+                            <Skeleton className="size-7 rounded-lg" />
+                            <Skeleton className="size-7 rounded-lg" />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : filteredGoals.length === 0 ? (
+                    <EmptyState
+                      icon={<Target className="size-8" />}
+                      title={
+                        goalFilter === "completed"
+                          ? "No completed goals"
+                          : "No active goals set"
+                      }
+                      subtitle={
+                        goalFilter === "completed"
+                          ? "Your achievements will be archived here."
+                          : "Define your first financial target to track progress with high precision."
+                      }
+                      actionText={
+                        goalFilter === "ongoing"
+                          ? "Add your first goal"
+                          : undefined
+                      }
+                      onAction={
+                        goalFilter === "ongoing"
+                          ? () => {
+                              setEditingGoal(null);
+                              setIsGoalModalOpen(true);
+                            }
+                          : undefined
+                      }
+                      actionIcon={<Plus className="w-3.5 h-3.5" />}
+                    />
+                  ) : (
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+                      {filteredGoals.map((goal: FinancialGoal) => (
+                        <GoalCard
+                          key={goal.id}
+                          goal={goal}
+                          onTopUp={(g) => {
+                            setTopUpGoal(g);
+                            setIsTopUpModalOpen(true);
+                          }}
+                          onEdit={(g) => {
+                            setEditingGoal(g);
+                            setIsGoalModalOpen(true);
+                          }}
+                          onDelete={(g) => {
+                            setGoalToDelete(g);
+                            setIsGoalDeleteModalOpen(true);
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "Expiries" && (
+            <div
+              key="expiries"
+              className="space-y-6 sm:space-y-3 animate-in fade-in duration-150"
+            >
+              <div
+                data-no-swipe
+                className="px-3 pb-3 sm:p-3 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-2xl rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-4 sm:space-y-3"
+              >
+                {expiriesLoading || !expiriesFetched ? (
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+                    {Array.from({ length: 4 }).map((_, i) => (
+                      <div
+                        key={`expiry-skeleton-${i}`}
+                        className="bg-white dark:bg-slate-900/50 border border-slate-100 dark:border-white/5 p-4 rounded-xl space-y-4 h-full min-h-[140px]"
+                      >
+                        <div className="flex justify-between items-start">
+                          <Skeleton className="size-6 rounded-lg" />
+                          <Skeleton className="h-4 w-12 rounded" />
+                        </div>
+                        <div className="space-y-2">
+                          <Skeleton className="h-4 w-full" />
+                          <Skeleton className="h-3 w-2/3" />
+                        </div>
+                        <div className="pt-2 border-t border-slate-50 dark:border-white/5 flex justify-between items-end">
+                          <div className="space-y-1">
+                            <Skeleton className="h-2 w-10" />
+                            <Skeleton className="h-3 w-16" />
+                          </div>
+                          <div className="flex gap-1">
+                            <Skeleton className="size-6 rounded-lg" />
+                            <Skeleton className="size-6 rounded-lg" />
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="bg-transparent">
+                    <ExpiryCountdown
+                      expiries={expiries}
+                      onEdit={(expiry) => {
+                        setSelectedExpiry(expiry);
+                        setIsExpiryModalOpen(true);
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+          {activeTab === "Yearly" && (
+            <div
+              key="yearly"
+              className="space-y-6 sm:space-y-3 animate-in fade-in duration-150"
+            >
+              <div className="px-3 pb-3 sm:p-3 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-2xl rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-4 sm:space-y-3">
+                {yearlyBurdenByAccount.length > 0 && (
+                  <div
+                    data-no-swipe
+                    className="p-1 sm:p-1.5 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-white/5 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar"
+                  >
+                    <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 overflow-x-auto no-scrollbar py-0.5">
+                      {yearlyBurdenByAccount.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setYearlyAccountFilter("all")}
+                          className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-[10px] sm:text-xs font-black uppercase tracking-wider transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
+                            effectiveAccountFilter === "all"
+                              ? "bg-primary text-white shadow-xs shadow-primary/20"
+                              : "bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                          }`}
+                        >
+                          <Layers className="size-3 shrink-0" />
+                          <span>All</span>
+                          <span
+                            className={`text-[8px] px-1.5 py-0.2 rounded-full font-bold ${
                               effectiveAccountFilter === "all"
+                                ? "bg-white/20 text-white"
+                                : "bg-slate-100 dark:bg-white/10 text-slate-500"
+                            }`}
+                          >
+                            {yearlyExpenses.length}
+                          </span>
+                        </button>
+                      )}
+
+                      {yearlyBurdenByAccount.map((group, idx) => {
+                        const isSelected =
+                          effectiveAccountFilter === group.accountId;
+                        return (
+                          <button
+                            key={
+                              group.accountId
+                                ? `filter-${group.accountId}`
+                                : `filter-${idx}`
+                            }
+                            type="button"
+                            onClick={() => {
+                              setYearlyAccountFilter((prev) =>
+                                prev === group.accountId
+                                  ? "all"
+                                  : group.accountId,
+                              );
+                            }}
+                            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-[10px] sm:text-xs font-black uppercase tracking-wider transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
+                              isSelected
                                 ? "bg-primary text-white shadow-xs shadow-primary/20"
                                 : "bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
                             }`}
                           >
-                            <Layers className="size-3 shrink-0" />
-                            <span>All</span>
+                            <Wallet className="size-3 shrink-0" />
+                            <span>{group.name}</span>
                             <span
                               className={`text-[8px] px-1.5 py-0.2 rounded-full font-bold ${
-                                effectiveAccountFilter === "all"
+                                isSelected
                                   ? "bg-white/20 text-white"
                                   : "bg-slate-100 dark:bg-white/10 text-slate-500"
                               }`}
                             >
-                              {yearlyExpenses.length}
+                              {group.expenses.length}
                             </span>
                           </button>
-                        )}
+                        );
+                      })}
+                    </div>
 
-                        {yearlyBurdenByAccount.map((group, idx) => {
-                          const isSelected =
-                            effectiveAccountFilter === group.accountId;
-                          return (
-                            <button
-                              key={
-                                group.accountId
-                                  ? `filter-${group.accountId}`
-                                  : `filter-${idx}`
-                              }
-                              type="button"
-                              onClick={() => {
-                                setYearlyAccountFilter((prev) =>
-                                  prev === group.accountId
-                                    ? "all"
-                                    : group.accountId,
-                                );
-                              }}
-                              className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-[10px] sm:text-xs font-black uppercase tracking-wider transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
-                                isSelected
-                                  ? "bg-primary text-white shadow-xs shadow-primary/20"
-                                  : "bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                              }`}
-                            >
-                              <Wallet className="size-3 shrink-0" />
-                              <span>{group.name}</span>
+                    {/* Total Monthly Allocation Pill */}
+                    <div className="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-xl bg-primary/10 text-primary border border-primary/15 shrink-0 text-right">
+                      <span className="text-[8px] font-bold uppercase tracking-widest text-slate-400">
+                        Reserve:
+                      </span>
+                      <span className="text-xs font-black text-primary">
+                        ₹
+                        {totalYearlyBurden.toLocaleString("en-IN", {
+                          maximumFractionDigits: 0,
+                        })}
+                        /mo
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Month Filter, Current-Month Toggle & Clean 2-Card Summary */}
+                {yearlyExpenses.length > 0 && (
+                  <div className="space-y-2.5">
+                    <div
+                      data-no-swipe
+                      className="p-1 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-white/5 flex items-center gap-1 overflow-x-auto no-scrollbar"
+                    >
+                      {YEARLY_MONTHS.map((m) => {
+                        const count = yearlyMonthCounts[m.value] || 0;
+                        const isSelected = selectedYearlyMonths.includes(
+                          m.value,
+                        );
+                        return (
+                          <button
+                            key={m.value}
+                            type="button"
+                            onClick={() => handleYearlyMonthClick(m.value)}
+                            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
+                              isSelected
+                                ? "bg-primary text-white shadow-xs shadow-primary/20"
+                                : "bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                            }`}
+                          >
+                            <span>{m.short}</span>
+                            {count > 0 && (
                               <span
                                 className={`text-[8px] px-1.5 py-0.2 rounded-full font-bold ${
                                   isSelected
                                     ? "bg-white/20 text-white"
-                                    : "bg-slate-100 dark:bg-white/10 text-slate-500"
+                                    : "bg-primary/10 text-primary"
                                 }`}
                               >
-                                {group.expenses.length}
+                                {count}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Minimal 2-Card Summary: Current vs Needed */}
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="min-w-0 p-3 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/70 dark:border-white/10 flex flex-col justify-between space-y-1.5">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-[9px] font-black uppercase tracking-widest text-slate-400">
+                            Needed
+                          </span>
+                          {selectedYearlyMonths.length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedYearlyMonths([])}
+                              title="Clear selected months"
+                              className="inline-flex items-center gap-1 text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-md bg-primary/10 text-primary hover:bg-primary/20 transition-colors cursor-pointer"
+                            >
+                              <span>{yearlyRangeInfo.rangeLabel}</span>
+                              <span className="text-[10px] leading-none">
+                                ×
                               </span>
                             </button>
-                          );
-                        })}
-                      </div>
-
-                      {/* Total Monthly Allocation Pill */}
-                      <div className="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-xl bg-primary/10 text-primary border border-primary/15 shrink-0 text-right">
-                        <span className="text-[8px] font-bold uppercase tracking-widest text-slate-400">
-                          Reserve:
-                        </span>
-                        <span className="text-xs font-black text-primary">
-                          ₹
-                          {totalYearlyBurden.toLocaleString("en-IN", {
-                            maximumFractionDigits: 0,
-                          })}
-                          /mo
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Month Filter, Current-Month Toggle & Clean 2-Card Summary */}
-                  {yearlyExpenses.length > 0 && (
-                    <div className="space-y-2.5">
-                      <div className="flex items-center gap-1.5">
-                        <div
-                          data-no-swipe
-                          className="flex-1 min-w-0 p-1 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-white/5 flex items-center gap-1 overflow-x-auto no-scrollbar"
-                        >
-                          {YEARLY_MONTHS.map((m) => {
-                            const count = yearlyMonthCounts[m.value] || 0;
-                            const isSelected = yearlyMonthFilter === m.value;
-                            return (
-                              <button
-                                key={m.value}
-                                type="button"
-                                onClick={() =>
-                                  setYearlyMonthFilter((prev) =>
-                                    prev === m.value ? null : m.value,
-                                  )
-                                }
-                                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
-                                  isSelected
-                                    ? "bg-primary text-white shadow-xs shadow-primary/20"
-                                    : "bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                                }`}
-                              >
-                                <span>{m.short}</span>
-                                {count > 0 && (
-                                  <span
-                                    className={`text-[8px] px-1.5 py-0.2 rounded-full font-bold ${
-                                      isSelected
-                                        ? "bg-white/20 text-white"
-                                        : "bg-primary/10 text-primary"
-                                    }`}
-                                  >
-                                    {count}
-                                  </span>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        {/* Skip Month Filter Toggle */}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setYearlyMonthFilter((prev) =>
-                              prev === null ? currentMonthNumber : null,
-                            )
-                          }
-                          title="Toggle month filter on or off"
-                          className={`px-2.5 py-2 rounded-xl text-[9px] sm:text-[10px] font-black uppercase tracking-wider border transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
-                            yearlyMonthFilter === null
-                              ? "bg-primary text-white border-primary shadow-xs shadow-primary/20"
-                              : "bg-slate-100 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 border-slate-200/60 dark:border-white/10"
-                          }`}
-                        >
-                          {yearlyMonthFilter === null ? "Months" : "Skip"}
-                        </button>
-
-                        {/* Include Current Month Toggle */}
-                        {yearlyMonthFilter !== null && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setIncludeCurrentMonth((prev) => !prev)
-                            }
-                            title="Include or skip current month in cumulative calculation"
-                            className={`px-2.5 py-2 rounded-xl text-[9px] sm:text-[10px] font-black uppercase tracking-wider border transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
-                              includeCurrentMonth
-                                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
-                                : "bg-slate-100 dark:bg-slate-800/60 text-slate-500 border-slate-200/60 dark:border-white/10"
-                            }`}
-                          >
-                            {includeCurrentMonth
-                              ? `+${YEARLY_MONTHS[currentMonthNumber - 1]?.short}`
-                              : `Skip ${YEARLY_MONTHS[currentMonthNumber - 1]?.short}`}
-                          </button>
-                        )}
-                      </div>
-
-                      {/* Minimal 2-Card Summary: Current vs Needed */}
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <div className="min-w-0 p-3 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/70 dark:border-white/10 flex flex-col justify-between space-y-1.5">
-                          <div className="flex items-center justify-between gap-1.5">
-                            <span className="text-[9px] font-black uppercase tracking-widest text-slate-400">
-                              Needed
-                            </span>
+                          ) : (
                             <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-md bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-300 border border-slate-200/60 dark:border-white/10">
                               {yearlyRangeInfo.rangeLabel}
                             </span>
-                          </div>
-                          <div className="flex items-baseline justify-between gap-2">
-                            <span className="text-base sm:text-lg font-mono font-black text-slate-900 dark:text-white tabular-nums">
-                              ₹
-                              {yearlySummaryMetrics.neededTotal.toLocaleString(
-                                "en-IN",
-                                { maximumFractionDigits: 0 },
-                              )}
-                            </span>
-                            <span className="text-[9px] font-bold text-slate-400 shrink-0">
-                              {yearlySummaryMetrics.itemCount}{" "}
-                              {yearlySummaryMetrics.itemCount === 1
-                                ? "item"
-                                : "items"}
-                            </span>
-                          </div>
+                          )}
                         </div>
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-base sm:text-lg font-mono font-black text-slate-900 dark:text-white tabular-nums">
+                            ₹
+                            {yearlySummaryMetrics.neededTotal.toLocaleString(
+                              "en-IN",
+                              { maximumFractionDigits: 0 },
+                            )}
+                          </span>
+                          <span className="text-[9px] font-bold text-slate-400 shrink-0">
+                            {yearlySummaryMetrics.itemCount}{" "}
+                            {yearlySummaryMetrics.itemCount === 1
+                              ? "item"
+                              : "items"}
+                          </span>
+                        </div>
+                      </div>
 
-                        <div
-                          className={`min-w-0 p-3 rounded-2xl border flex flex-col justify-between space-y-1.5 ${
-                            yearlySummaryMetrics.gap === 0
-                              ? "bg-emerald-50/60 dark:bg-emerald-500/10 border-emerald-200/70 dark:border-emerald-500/20"
-                              : "bg-slate-50/80 dark:bg-slate-800/40 border-slate-200/70 dark:border-white/10"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1.5">
-                            <span className="text-[9px] font-black uppercase tracking-widest text-slate-400">
-                              Current
-                            </span>
-                            <span
-                              className={`text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-md ${
-                                yearlySummaryMetrics.gap === 0
-                                  ? "bg-emerald-500/15 text-emerald-500"
-                                  : "bg-amber-500/15 text-amber-500"
-                              }`}
-                            >
-                              {yearlySummaryMetrics.gap === 0
-                                ? "Covered"
-                                : `Short ₹${yearlySummaryMetrics.gap.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`}
-                            </span>
+                      <div
+                        className={`min-w-0 p-3 rounded-2xl border flex flex-col justify-between space-y-1.5 ${
+                          yearlySummaryMetrics.gap === 0
+                            ? "bg-emerald-50/60 dark:bg-emerald-500/10 border-emerald-200/70 dark:border-emerald-500/20"
+                            : "bg-slate-50/80 dark:bg-slate-800/40 border-slate-200/70 dark:border-white/10"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-[9px] font-black uppercase tracking-widest text-slate-400">
+                            Current
+                          </span>
+                          <span
+                            className={`text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-md ${
+                              yearlySummaryMetrics.gap === 0
+                                ? "bg-emerald-500/15 text-emerald-500"
+                                : "bg-amber-500/15 text-amber-500"
+                            }`}
+                          >
+                            {yearlySummaryMetrics.gap === 0
+                              ? "Covered"
+                              : `Short ₹${yearlySummaryMetrics.gap.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`}
+                          </span>
+                        </div>
+                        <div className="space-y-1.5">
+                          <div
+                            className={`text-base sm:text-lg font-mono font-black tabular-nums ${
+                              yearlySummaryMetrics.gap === 0
+                                ? "text-emerald-500"
+                                : "text-slate-900 dark:text-white"
+                            }`}
+                          >
+                            ₹
+                            {yearlySummaryMetrics.currentBalance.toLocaleString(
+                              "en-IN",
+                              { maximumFractionDigits: 0 },
+                            )}
                           </div>
-                          <div className="space-y-1.5">
+                          <div className="w-full h-1.5 bg-slate-200/70 dark:bg-white/10 rounded-full overflow-hidden">
                             <div
-                              className={`text-base sm:text-lg font-mono font-black tabular-nums ${
+                              style={{
+                                width: `${Math.min(100, yearlySummaryMetrics.neededTotal > 0 ? (yearlySummaryMetrics.currentBalance / yearlySummaryMetrics.neededTotal) * 100 : 100)}%`,
+                              }}
+                              className={`h-full rounded-full transition-all duration-300 ${
                                 yearlySummaryMetrics.gap === 0
-                                  ? "text-emerald-500"
-                                  : "text-slate-900 dark:text-white"
+                                  ? "bg-emerald-500"
+                                  : "bg-primary"
                               }`}
-                            >
-                              ₹
-                              {yearlySummaryMetrics.currentBalance.toLocaleString(
-                                "en-IN",
-                                { maximumFractionDigits: 0 },
-                              )}
-                            </div>
-                            <div className="w-full h-1.5 bg-slate-200/70 dark:bg-white/10 rounded-full overflow-hidden">
-                              <div
-                                style={{
-                                  width: `${Math.min(100, yearlySummaryMetrics.neededTotal > 0 ? (yearlySummaryMetrics.currentBalance / yearlySummaryMetrics.neededTotal) * 100 : 100)}%`,
-                                }}
-                                className={`h-full rounded-full transition-all duration-300 ${
-                                  yearlySummaryMetrics.gap === 0
-                                    ? "bg-emerald-500"
-                                    : "bg-primary"
-                                }`}
-                              />
-                            </div>
+                            />
                           </div>
                         </div>
                       </div>
                     </div>
-                  )}
+                  </div>
+                )}
 
-                  {yearlyLoading || !yearlyFetched ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
-                      {[1, 2, 3, 4].map((i) => (
-                        <Skeleton key={i} className="h-32 w-full rounded-2xl" />
-                      ))}
-                    </div>
-                  ) : yearlyExpenses.length === 0 ? (
-                    <EmptyState
-                      icon={<TrendingUp className="size-8" />}
-                      title="No yearly commitments"
-                      subtitle="Track large annual expenses like insurance or taxes and break them into monthly targets."
-                      actionText="Add Commitment"
-                      onAction={() => {
-                        setEditingYearly(null);
-                        setIsYearlyModalOpen(true);
+                {yearlyLoading || !yearlyFetched ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+                    {[1, 2, 3, 4].map((i) => (
+                      <Skeleton key={i} className="h-32 w-full rounded-2xl" />
+                    ))}
+                  </div>
+                ) : yearlyExpenses.length === 0 ? (
+                  <EmptyState
+                    icon={<TrendingUp className="size-8" />}
+                    title="No yearly commitments"
+                    subtitle="Track large annual expenses like insurance or taxes and break them into monthly targets."
+                    actionText="Add Commitment"
+                    onAction={() => {
+                      setEditingYearly(null);
+                      setIsYearlyModalOpen(true);
+                    }}
+                    actionIcon={<Plus className="w-3.5 h-3.5" />}
+                  />
+                ) : displayedAccountGroups.length === 0 ? (
+                  <div className="py-10 text-center border border-dashed border-slate-200 dark:border-white/10 rounded-xl bg-white/50 dark:bg-slate-900/50">
+                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                      No commitments found for this filter
+                    </p>
+                    <Button
+                      onClick={() => {
+                        setYearlyAccountFilter("all");
+                        setSelectedYearlyMonths([]);
                       }}
-                      actionIcon={<Plus className="w-3.5 h-3.5" />}
-                    />
-                  ) : displayedAccountGroups.length === 0 ? (
-                    <div className="py-10 text-center border border-dashed border-slate-200 dark:border-white/10 rounded-xl bg-white/50 dark:bg-slate-900/50">
-                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-                        No commitments found for this filter
-                      </p>
-                      <Button
-                        onClick={() => {
-                          setYearlyAccountFilter("all");
-                          setYearlyMonthFilter(currentMonthNumber);
-                        }}
-                        variant="outline"
-                        size="sm"
-                        className="w-auto mt-4"
-                      >
-                        Reset Filters
-                      </Button>
-                    </div>
-                  ) : (
-                    <div className="space-y-6">
-                      {displayedAccountGroups.map((group, groupIdx) => (
+                      variant="outline"
+                      size="sm"
+                      className="w-auto mt-4"
+                    >
+                      Reset Filters
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-6">
+                    {displayedAccountGroups.map((group, groupIdx) => {
+                      const existingTransferEntry = (
+                        strategyCurrent?.entries || []
+                      ).find(
+                        (e) =>
+                          e.type === "transfer" &&
+                          (e.id === `yearly-transfer-${group.accountId}` ||
+                            (e.toAccountId === group.accountId &&
+                              e.id?.startsWith("yearly-transfer-"))),
+                      );
+
+                      return (
                         <div
                           key={
                             group.accountId
@@ -1315,7 +1429,7 @@ function PlansDirectoryPageContent() {
                         >
                           {/* Account Dividing Header */}
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 bg-slate-50/80 dark:bg-slate-800/40 rounded-2xl border border-slate-100 dark:border-white/5">
-                            <div className="flex items-center justify-between sm:justify-start gap-2 min-w-0">
+                            <div className="flex items-center justify-between sm:justify-start gap-2 min-w-0 flex-wrap">
                               <div className="flex items-center gap-2 min-w-0">
                                 <div className="size-7 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0 border border-primary/10">
                                   <Wallet className="size-3.5" />
@@ -1327,13 +1441,59 @@ function PlansDirectoryPageContent() {
                                   {group.expenses.length}
                                 </span>
                               </div>
-                              <span className="text-[9px] font-mono font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-lg shrink-0">
-                                ₹
-                                {group.monthlyPlan.toLocaleString("en-IN", {
-                                  maximumFractionDigits: 0,
-                                })}
-                                /mo
-                              </span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span className="text-[9px] font-mono font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-lg">
+                                  ₹
+                                  {group.monthlyPlan.toLocaleString("en-IN", {
+                                    maximumFractionDigits: 0,
+                                  })}
+                                  /mo
+                                </span>
+                                {group.accountId !== "unlinked" && (
+                                  <button
+                                    type="button"
+                                    disabled={isSyncingTransfer}
+                                    onClick={() =>
+                                      handleToggleAccountStrategyTransfer(
+                                        group,
+                                        existingTransferEntry,
+                                      )
+                                    }
+                                    title={
+                                      existingTransferEntry
+                                        ? `Active in Strategies (${existingTransferEntry.accountName} → ${group.name}). Click to remove.`
+                                        : `Create monthly transfer to ${group.name} in Strategies`
+                                    }
+                                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[9px] font-black uppercase tracking-wider border transition-all cursor-pointer select-none active:scale-95 disabled:opacity-50 ${
+                                      existingTransferEntry
+                                        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                                        : "bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 border-slate-200/70 dark:border-white/10 hover:border-primary/40 hover:text-primary"
+                                    }`}
+                                  >
+                                    <ArrowRightLeft className="size-2.5 shrink-0" />
+                                    <span className="truncate max-w-[90px]">
+                                      {existingTransferEntry
+                                        ? `From ${existingTransferEntry.accountName}`
+                                        : "Strategy"}
+                                    </span>
+                                    <span
+                                      className={`w-5 h-3 rounded-full relative transition-colors shrink-0 ${
+                                        existingTransferEntry
+                                          ? "bg-emerald-500"
+                                          : "bg-slate-300 dark:bg-slate-700"
+                                      }`}
+                                    >
+                                      <span
+                                        className={`absolute top-0.5 size-2 rounded-full bg-white transition-transform ${
+                                          existingTransferEntry
+                                            ? "left-2.5"
+                                            : "left-0.5"
+                                        }`}
+                                      />
+                                    </span>
+                                  </button>
+                                )}
+                              </div>
                             </div>
 
                             <div className="flex items-center justify-between sm:justify-end gap-4 sm:gap-6 pt-1 sm:pt-0 border-t sm:border-t-0 border-slate-200/50 dark:border-white/5">
@@ -1376,33 +1536,31 @@ function PlansDirectoryPageContent() {
 
                           {/* Account Commitments Grid - 2 cards in a row on mobile */}
                           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
-                            <AnimatePresence mode="popLayout" initial={false}>
-                              {group.expenses.map(
-                                (exp: YearlyExpense, expIdx) => (
-                                  <YearlyExpenseCard
-                                    key={
-                                      exp.id ||
-                                      `yearly-exp-${group.accountId}-${expIdx}`
-                                    }
-                                    expense={exp}
-                                    onEdit={(data) => {
-                                      setEditingYearly(data);
-                                      setIsYearlyModalOpen(true);
-                                    }}
-                                    onDelete={(id) => setYearlyToDelete(id)}
-                                  />
-                                ),
-                              )}
-                            </AnimatePresence>
+                            {group.expenses.map(
+                              (exp: YearlyExpense, expIdx) => (
+                                <YearlyExpenseCard
+                                  key={
+                                    exp.id ||
+                                    `yearly-exp-${group.accountId}-${expIdx}`
+                                  }
+                                  expense={exp}
+                                  onEdit={(data) => {
+                                    setEditingYearly(data);
+                                    setIsYearlyModalOpen(true);
+                                  }}
+                                  onDelete={(id) => setYearlyToDelete(id)}
+                                />
+                              ),
+                            )}
                           </div>
                         </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Modals - Plans */}
@@ -1635,6 +1793,108 @@ function PlansDirectoryPageContent() {
           message="Permanently remove this annual expenditure node? This will clear all historical allocation tracking for this item."
           confirmText="Confirm Sanitization"
         />
+
+        {/* Strategy Transfer Source Account Modal */}
+        <Modal
+          isOpen={!!transferModalAccount}
+          onClose={() => {
+            if (!isSyncingTransfer) {
+              setTransferModalAccount(null);
+              setSelectedFromAccountId("");
+            }
+          }}
+          title="Add Strategy Transfer"
+          maxWidth="max-w-sm"
+          footer={
+            <div className="flex gap-2.5 w-full">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  setTransferModalAccount(null);
+                  setSelectedFromAccountId("");
+                }}
+                className="flex-1 h-11 sm:h-10 rounded-xl font-bold text-xs uppercase tracking-wider"
+                disabled={isSyncingTransfer}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                onClick={handleConfirmStrategyTransfer}
+                isLoading={isSyncingTransfer}
+                disabled={
+                  !selectedFromAccountId || liquidSourceAccounts.length === 0
+                }
+                className="flex-[2] h-11 sm:h-10 rounded-xl font-bold text-xs uppercase tracking-wider"
+                leftIcon={<ArrowRightLeft className="w-4 h-4" />}
+              >
+                Create Transfer
+              </Button>
+            </div>
+          }
+        >
+          <div className="space-y-4">
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/70 dark:border-white/10 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 block">
+                  To Account
+                </span>
+                <span className="text-xs font-black text-slate-900 dark:text-white truncate block">
+                  {transferModalAccount?.name}
+                </span>
+              </div>
+              <div className="text-right shrink-0">
+                <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 block">
+                  Monthly
+                </span>
+                <span className="text-xs font-mono font-black text-primary">
+                  ₹
+                  {Math.round(
+                    transferModalAccount?.monthlyPlan || 0,
+                  ).toLocaleString("en-IN")}
+                  /mo
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
+                From Account
+              </label>
+              {liquidSourceAccounts.length === 0 ? (
+                <p className="text-xs font-bold text-rose-500 p-2 rounded-xl bg-rose-500/10 border border-rose-500/20">
+                  No other active bank or cash accounts available.
+                </p>
+              ) : (
+                <NativeSelect
+                  value={selectedFromAccountId}
+                  onChange={(e) => setSelectedFromAccountId(e.target.value)}
+                  className="h-11 sm:h-10 text-xs font-bold"
+                >
+                  {liquidSourceAccounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.name} (₹{acc.balance.toLocaleString("en-IN")})
+                    </option>
+                  ))}
+                </NativeSelect>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
+                Description
+              </label>
+              <Input
+                type="text"
+                value={transferDescription}
+                onChange={(e) => setTransferDescription(e.target.value)}
+                placeholder="Enter description..."
+                className="h-11 sm:h-10 text-xs font-bold"
+              />
+            </div>
+          </div>
+        </Modal>
       </PageContainer>
     </div>
   );

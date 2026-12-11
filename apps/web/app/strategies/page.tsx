@@ -33,6 +33,7 @@ import {
   Wallet,
   Building2,
   Filter,
+  Loader2,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -88,6 +89,7 @@ export default function StrategiesPage() {
   const [isNetFlowModalOpen, setIsNetFlowModalOpen] = useState(false);
   const [isRunwayModalOpen, setIsRunwayModalOpen] = useState(false);
   const [isSavingsModalOpen, setIsSavingsModalOpen] = useState(false);
+  const [isSavingEntry, setIsSavingEntry] = useState(false);
 
   // Helper for dynamic entry amount scaling based on basis
   const getEntryScaledAmount = (entry: StrategyEntry) => {
@@ -788,8 +790,14 @@ export default function StrategiesPage() {
       }
     }
 
+    if (isSavingEntry) return;
+
+    const prevEntries = entries;
+    const prevForm = { ...newEntry };
+    const prevEditingId = editingId;
+
     const entryData: StrategyEntry = {
-      id: editingId || Math.random().toString(36).substring(7),
+      id: prevEditingId || Math.random().toString(36).substring(7),
       amount: newEntry.amount,
       isMonthly: newEntry.isMonthly,
       description: newEntry.description.trim(),
@@ -807,36 +815,43 @@ export default function StrategiesPage() {
       type: newEntry.type,
     };
 
+    setIsSavingEntry(true);
+    if (prevEditingId) {
+      setEntries((prev) =>
+        prev.map((e) => (e.id === prevEditingId ? { ...e, ...entryData } : e)),
+      );
+      setEditingId(null);
+    } else {
+      setEntries((prev) => [...prev, entryData]);
+    }
+    setNewEntry({
+      amount: "",
+      description: "",
+      categoryId: "",
+      accountId: "",
+      toAccountId: "",
+      type: "outflow",
+      isMonthly: true,
+    });
+
     try {
-      if (editingId) {
-        setEntries((prev) =>
-          prev.map((e) => (e.id === editingId ? { ...e, ...entryData } : e)),
-        );
+      if (prevEditingId) {
         await dispatch(
-          updateStrategyEntry({ id: editingId, data: entryData }),
+          updateStrategyEntry({ id: prevEditingId, data: entryData }),
         ).unwrap();
-        setEditingId(null);
         toast.success("Vector updated.");
       } else {
-        setEntries((prev) => [...prev, entryData]);
         await dispatch(addStrategyEntry(entryData)).unwrap();
         toast.success("Vector recorded.");
       }
-      setNewEntry({
-        amount: "",
-        description: "",
-        categoryId: "",
-        accountId: "",
-        toAccountId: "",
-        type: "outflow",
-        isMonthly: true,
-      });
     } catch (err) {
       console.error("Failed to persist vector:", err);
       toast.error("Failed to save vector to cloud.");
-      if (current?.entries) {
-        setEntries(current.entries);
-      }
+      setEntries(prevEntries);
+      setEditingId(prevEditingId);
+      setNewEntry(prevForm);
+    } finally {
+      setIsSavingEntry(false);
     }
   };
 
@@ -1209,6 +1224,7 @@ export default function StrategiesPage() {
               )}
               <Button
                 onClick={handleAddEntry}
+                disabled={isSavingEntry}
                 className={`w-full h-9 rounded-xl font-black uppercase tracking-widest text-[10px] mt-0.5 gap-2 shadow-lg transition-all ${
                   newEntry.type === "income"
                     ? "bg-emerald-500 hover:bg-emerald-600 shadow-emerald-500/20 text-white"
@@ -1217,13 +1233,22 @@ export default function StrategiesPage() {
                       : "bg-rose-500 hover:bg-rose-600 shadow-rose-500/20 text-white"
                 }`}
               >
-                {editingId ? "Update" : "Inject"}{" "}
-                {newEntry.type === "income"
-                  ? "Income"
-                  : newEntry.type === "transfer"
-                    ? "Transfer"
-                    : "Outflow"}{" "}
-                <ArrowRight className="size-3.5" />
+                {isSavingEntry ? (
+                  <>
+                    <Loader2 className="size-3.5 animate-spin" />
+                    <span>Syncing...</span>
+                  </>
+                ) : (
+                  <>
+                    {editingId ? "Update" : "Inject"}{" "}
+                    {newEntry.type === "income"
+                      ? "Income"
+                      : newEntry.type === "transfer"
+                        ? "Transfer"
+                        : "Outflow"}{" "}
+                    <ArrowRight className="size-3.5" />
+                  </>
+                )}
               </Button>
               {editingId && (
                 <Button
@@ -1260,6 +1285,12 @@ export default function StrategiesPage() {
                           ? `/${entries.length}`
                           : ""}
                       </span>
+                      {isSavingEntry && (
+                        <span className="inline-flex items-center gap-1 text-[8px] font-bold text-primary">
+                          <Loader2 className="size-2.5 animate-spin" />
+                          Syncing
+                        </span>
+                      )}
                     </span>
                     {(selectedDeductFilter !== "all" ||
                       selectedCategoryFilter !== "all") && (
