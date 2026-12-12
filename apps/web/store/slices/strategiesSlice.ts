@@ -1,6 +1,7 @@
 import { createSlice, createAsyncThunk, PayloadAction } from "@reduxjs/toolkit";
 import { BudgetStrategy, StrategyEntry } from "@repo/types";
 import api from "@/lib/api";
+import { shouldFetchSlice } from "../cache";
 
 export interface StrategyState {
   current: BudgetStrategy | null;
@@ -34,12 +35,8 @@ export const fetchStrategy = createAsyncThunk<
   },
   {
     condition: (arg, { getState }) => {
-      if (arg?.force) return true;
       const state = getState() as { strategies: StrategyState };
-      if (state.strategies.loading) {
-        return false;
-      }
-      return true;
+      return shouldFetchSlice(state.strategies, arg?.force);
     },
   },
 );
@@ -149,7 +146,13 @@ export const strategiesSlice = createSlice({
       .addCase(removeStrategyEntry.fulfilled, (state, action) => {
         state.current = action.payload;
         state.lastFetched = Date.now();
-      });
+      })
+      .addMatcher(
+        (action) => action.type === "accounts/update/fulfilled",
+        (state) => {
+          state.lastFetched = null;
+        },
+      );
   },
 });
 

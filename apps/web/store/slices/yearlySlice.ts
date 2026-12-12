@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import api from "@/lib/api";
+import { shouldFetchSlice } from "../cache";
 
 export interface YearlyExpense {
   id: string;
@@ -38,12 +39,8 @@ export const fetchYearlyExpenses = createAsyncThunk<
   },
   {
     condition: (arg, { getState }) => {
-      if (arg?.force) return true;
       const state = getState() as { yearlyExpenses: YearlyExpensesState };
-      if (state.yearlyExpenses.loading) {
-        return false;
-      }
-      return true;
+      return shouldFetchSlice(state.yearlyExpenses, arg?.force);
     },
   },
 );
@@ -107,7 +104,13 @@ export const yearlySlice = createSlice({
       })
       .addCase(deleteYearlyExpense.fulfilled, (state, action) => {
         state.items = state.items.filter((i) => i.id !== action.payload);
-      });
+      })
+      .addMatcher(
+        (action) => action.type === "accounts/update/fulfilled",
+        (state) => {
+          state.lastFetched = null;
+        },
+      );
   },
 });
 

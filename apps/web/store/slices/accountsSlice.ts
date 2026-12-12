@@ -6,6 +6,7 @@ import {
   MonthlyDebrief,
 } from "@repo/types";
 import api from "@/lib/api";
+import { shouldFetchSlice } from "../cache";
 
 export interface AccountsState {
   items: Account[];
@@ -44,12 +45,8 @@ export const fetchAccounts = createAsyncThunk<
   },
   {
     condition: (arg, { getState }) => {
-      if (arg?.force) return true;
       const state = getState() as { accounts: AccountsState };
-      if (state.accounts.loading) {
-        return false;
-      }
-      return true;
+      return shouldFetchSlice(state.accounts, arg?.force);
     },
   },
 );
@@ -278,7 +275,16 @@ export const accountsSlice = createSlice({
       })
       .addCase(fetchMonthlyDebrief.rejected, (state) => {
         state.debriefLoading = false;
-      });
+      })
+      .addMatcher(
+        (action) =>
+          action.type.startsWith("transactions/") &&
+          action.type.endsWith("/fulfilled") &&
+          action.type !== "transactions/fetchAll/fulfilled",
+        (state) => {
+          state.lastFetched = null;
+        },
+      );
   },
 });
 

@@ -223,8 +223,18 @@ export class FinanceController {
 
   @ApiOperation({ summary: 'List all transactions for user' })
   @Get('transactions')
-  findAllTransactions(@Req() req: RequestWithUser) {
-    return this.transactionsService.findAll(req.user.uid);
+  findAllTransactions(
+    @Req() req: RequestWithUser,
+    @Query('limit') limit?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    const parsedLimit = limit ? parseInt(limit, 10) : undefined;
+    return this.transactionsService.findAll(req.user.uid, {
+      limit: Number.isFinite(parsedLimit) ? parsedLimit : undefined,
+      from,
+      to,
+    });
   }
 
   @ApiOperation({ summary: 'Create a new transaction' })

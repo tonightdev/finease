@@ -37,9 +37,15 @@ export class YearlyExpensesService {
       })
       .filter((item) => !item.deletedAt);
 
-    // Hydrate account names
+    const needsHydration = items.some((item) => !item.accountName);
+    if (!needsHydration) {
+      return items;
+    }
+
+    // Hydrate missing account names
     const accounts = await this.accountsService.findAll(userId);
     return items.map((item) => {
+      if (item.accountName) return item;
       const account = accounts.find((a) => a.id === item.accountId);
       return {
         ...item,
@@ -71,6 +77,16 @@ export class YearlyExpensesService {
     const docRef = this.collection.doc();
     const now = new Date().toISOString();
 
+    let accountName = data.accountName;
+    if (!accountName && data.accountId) {
+      try {
+        const account = await this.accountsService.findOne(data.accountId);
+        accountName = account.name;
+      } catch {
+        accountName = 'Unlinked Node';
+      }
+    }
+
     const newExpense: YearlyExpense = {
       id: docRef.id,
       userId,
@@ -81,6 +97,7 @@ export class YearlyExpensesService {
           ? Number(data.month)
           : null,
       accountId: data.accountId || '',
+      ...(accountName ? { accountName } : {}),
       createdAt: now,
       deletedAt: null,
     };
@@ -121,7 +138,15 @@ export class YearlyExpensesService {
       finalUpdate.yearlyAmount = Number(data.yearlyAmount);
     if (data.month !== undefined)
       finalUpdate.month = data.month !== null ? Number(data.month) : null;
-    if (data.accountId !== undefined) finalUpdate.accountId = data.accountId;
+    if (data.accountId !== undefined) {
+      finalUpdate.accountId = data.accountId;
+      try {
+        const account = await this.accountsService.findOne(data.accountId);
+        finalUpdate.accountName = account.name;
+      } catch {
+        finalUpdate.accountName = 'Unlinked Node';
+      }
+    }
     if (data.deletedAt !== undefined) finalUpdate.deletedAt = data.deletedAt;
 
     await expenseRef.update(finalUpdate);

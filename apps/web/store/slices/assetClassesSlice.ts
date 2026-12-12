@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import api from "@/lib/api";
+import { shouldFetchSlice } from "../cache";
 import { AssetClass } from "@repo/types";
 
 export interface AssetClassesState {
@@ -27,12 +28,8 @@ export const fetchAssetClasses = createAsyncThunk<
   },
   {
     condition: (arg, { getState }) => {
-      if (arg?.force) return true;
       const state = getState() as { assetClasses: AssetClassesState };
-      if (state.assetClasses.loading) {
-        return false;
-      }
-      return true;
+      return shouldFetchSlice(state.assetClasses, arg?.force);
     },
   },
 );

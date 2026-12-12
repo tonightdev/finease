@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import { TrendingUp, Trash2, Pencil, Banknote, Calendar } from "lucide-react";
 import { YearlyExpense } from "@/store/slices/yearlySlice";
+import { formatCurrency } from "@/lib/utils";
 
 const SHORT_MONTHS = [
   "Jan",
@@ -87,10 +88,10 @@ export function YearlyExpenseCard({
                 onEdit(expense);
               }}
               type="button"
-              className="size-6 flex items-center justify-center bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-md border border-slate-100 dark:border-white/5 transition-all active:scale-90 cursor-pointer"
+              className="min-w-[30px] min-h-[30px] sm:size-7 flex items-center justify-center bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg border border-slate-100 dark:border-white/5 transition-all active:scale-90 cursor-pointer"
               title="Edit Commitment"
             >
-              <Pencil className="size-2.5" />
+              <Pencil className="size-3" />
             </button>
             <button
               onClick={(e) => {
@@ -99,10 +100,10 @@ export function YearlyExpenseCard({
                 onDelete(expense.id);
               }}
               type="button"
-              className="size-6 flex items-center justify-center bg-rose-50/60 dark:bg-rose-500/10 text-rose-500/80 hover:bg-rose-500 hover:text-white border border-rose-100/60 dark:border-rose-500/20 rounded-md transition-all active:scale-90 cursor-pointer"
+              className="min-w-[30px] min-h-[30px] sm:size-7 flex items-center justify-center bg-rose-50/60 dark:bg-rose-500/10 text-rose-500/80 hover:bg-rose-500 hover:text-white border border-rose-100/60 dark:border-rose-500/20 rounded-lg transition-all active:scale-90 cursor-pointer"
               title="Delete Commitment"
             >
-              <Trash2 className="size-2.5" />
+              <Trash2 className="size-3" />
             </button>
           </div>
         </div>
@@ -111,23 +112,20 @@ export function YearlyExpenseCard({
       {/* Bottom Section: Monthly & Yearly amounts */}
       <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-white/5 flex items-end justify-between gap-1 relative z-10">
         <div className="min-w-0">
-          <span className="text-[8px] font-bold text-slate-400 uppercase tracking-wider block leading-none mb-0.5">
+          <span className="text-badge text-slate-400 block leading-none mb-1">
             Month
           </span>
-          <p className="text-xs sm:text-sm font-mono font-black text-slate-900 dark:text-white tracking-tight leading-none tabular-nums">
-            ₹
-            {monthlyAllocation.toLocaleString("en-IN", {
-              maximumFractionDigits: 0,
-            })}
+          <p className="text-kpi-sm text-slate-900 dark:text-white">
+            {formatCurrency(Math.round(monthlyAllocation))}
           </p>
         </div>
 
         <div className="text-right shrink-0">
-          <span className="text-[8px] font-bold text-slate-400 uppercase tracking-wider block leading-none mb-0.5">
+          <span className="text-badge text-slate-400 block leading-none mb-1">
             Year
           </span>
-          <p className="text-[10px] sm:text-xs font-mono font-bold text-slate-500 dark:text-slate-400 tabular-nums leading-none">
-            ₹{expense.yearlyAmount.toLocaleString("en-IN")}
+          <p className="text-meta font-mono text-slate-500 dark:text-slate-400 tabular-nums leading-none">
+            {formatCurrency(expense.yearlyAmount)}
           </p>
         </div>
       </div>

@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import api from "@/lib/api";
+import { shouldFetchSlice } from "../cache";
 import { Simulation } from "@repo/types";
 
 export interface SimulationsState {
@@ -27,12 +28,8 @@ export const fetchSimulations = createAsyncThunk<
   },
   {
     condition: (arg, { getState }) => {
-      if (arg?.force) return true;
       const state = getState() as { simulations: SimulationsState };
-      if (state.simulations.loading) {
-        return false;
-      }
-      return true;
+      return shouldFetchSlice(state.simulations, arg?.force);
     },
   },
 );

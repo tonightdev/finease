@@ -14,8 +14,11 @@
   --color-emerald-accent: #10b981;
   --color-red-accent: #ef4444;
 
-  --font-display: "Inter", sans-serif;
-  --font-body: "Inter", sans-serif;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-body: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono:
+    var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --radius-xl: 0.75rem;
   --radius-2xl: 1rem;
@@ -193,4 +196,27 @@ input[type="date"] {
 
 ::-webkit-datetime-edit-year-field {
   color: inherit;
+}
+
+@layer utilities {
+  /* Unified Responsive Typography Scale (Mobile vs Web) */
+  .text-kpi {
+    @apply text-base sm:text-lg font-mono font-black tabular-nums tracking-tight leading-none;
+  }
+
+  .text-kpi-sm {
+    @apply text-xs sm:text-sm font-mono font-black tabular-nums leading-none;
+  }
+
+  .text-label {
+    @apply text-[9px] sm:text-[10px] font-black uppercase tracking-wider;
+  }
+
+  .text-meta {
+    @apply text-[10px] sm:text-xs font-bold;
+  }
+
+  .text-badge {
+    @apply text-[8px] sm:text-[9px] font-black uppercase tracking-wider;
+  }
 }

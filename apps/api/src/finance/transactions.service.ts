@@ -64,12 +64,32 @@ export class TransactionsService {
   // CRUD
   // ---------------------------------------------------------------------------
 
-  async findAll(userId: string): Promise<Transaction[]> {
+  async findAll(
+    userId: string,
+    options?: { limit?: number; from?: string; to?: string },
+  ): Promise<Transaction[]> {
     const snapshot = await this.collection.where('userId', '==', userId).get();
-    return snapshot.docs
+    const fromTime = options?.from ? new Date(options.from).getTime() : null;
+    const toTime = options?.to ? new Date(options.to).getTime() : null;
+
+    let results = snapshot.docs
       .map((doc) => ({ id: doc.id, ...doc.data() }) as Transaction)
-      .filter((tx) => !tx.deletedAt)
+      .filter((tx) => {
+        if (tx.deletedAt) return false;
+        if (fromTime !== null || toTime !== null) {
+          const txTime = new Date(tx.date).getTime();
+          if (fromTime !== null && txTime < fromTime) return false;
+          if (toTime !== null && txTime > toTime) return false;
+        }
+        return true;
+      })
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+    if (options?.limit && options.limit > 0) {
+      results = results.slice(0, options.limit);
+    }
+
+    return results;
   }
 
   async findOne(id: string, userId?: string): Promise<Transaction> {

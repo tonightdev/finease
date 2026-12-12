@@ -1459,36 +1459,36 @@ export default function StrategiesPage() {
                           exit={{ opacity: 0, scale: 0.95 }}
                           className="flex items-center justify-between p-3 rounded-xl bg-white dark:bg-slate-800/40 border border-slate-100 dark:border-white/5 shadow-sm group/item"
                         >
-                          <div className="flex flex-col min-w-0 pr-2">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="text-[11px] font-black text-slate-900 dark:text-white truncate">
-                                {entry.description || "Internal Transfer"}
+                          <div className="flex flex-col flex-1 min-w-0 pr-2">
+                            <span className="text-[11px] font-black text-slate-900 dark:text-white break-words leading-snug">
+                              {entry.description || "Internal Transfer"}
+                            </span>
+                            <div className="flex items-center flex-wrap gap-1.5 mt-0.5">
+                              <span
+                                className={`text-[9px] font-black uppercase tracking-widest ${entry.type === "transfer" ? "text-sky-500" : getProtocolColor(entry.parentType)}`}
+                              >
+                                {entry.type === "transfer" ? (
+                                  <span className="flex items-center gap-1">
+                                    <span>{entry.accountName}</span>
+                                    <span className="opacity-40">➔</span>
+                                    <span>
+                                      {entry.toAccountName || "Account"}
+                                    </span>
+                                  </span>
+                                ) : (
+                                  <>
+                                    {entry.categoryName}{" "}
+                                    <span className="opacity-30">/</span>{" "}
+                                    {entry.accountName}
+                                  </>
+                                )}
                               </span>
                               {entry.id?.startsWith("yearly-transfer-") && (
-                                <span className="text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-sky-500/10 text-sky-500 border border-sky-500/20 shrink-0">
+                                <span className="text-[7px] font-black uppercase tracking-wider px-1 py-0.5 rounded bg-sky-500/10 text-sky-500 border border-sky-500/20 leading-none shrink-0">
                                   Yearly
                                 </span>
                               )}
                             </div>
-                            <span
-                              className={`text-[9px] font-black uppercase tracking-widest truncate ${entry.type === "transfer" ? "text-sky-500" : getProtocolColor(entry.parentType)}`}
-                            >
-                              {entry.type === "transfer" ? (
-                                <span className="flex items-center gap-1">
-                                  <span>{entry.accountName}</span>
-                                  <span className="opacity-40">➔</span>
-                                  <span>
-                                    {entry.toAccountName || "Account"}
-                                  </span>
-                                </span>
-                              ) : (
-                                <>
-                                  {entry.categoryName}{" "}
-                                  <span className="opacity-30">/</span>{" "}
-                                  {entry.accountName}
-                                </>
-                              )}
-                            </span>
                           </div>
                           <div className="flex items-center gap-1 shrink-0">
                             <div className="text-right mr-2 sm:mr-3">

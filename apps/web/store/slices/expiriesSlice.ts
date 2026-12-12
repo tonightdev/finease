@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import api from "@/lib/api";
+import { shouldFetchSlice } from "../cache";
 import { Expiry } from "@repo/types";
 
 export interface ExpiriesState {
@@ -29,12 +30,8 @@ export const fetchExpiries = createAsyncThunk<
   },
   {
     condition: (arg, { getState }) => {
-      if (arg?.force) return true;
       const state = getState() as { expiries: ExpiriesState };
-      if (state.expiries.loading) {
-        return false;
-      }
-      return true;
+      return shouldFetchSlice(state.expiries, arg?.force);
     },
   },
 );

@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import api from "@/lib/api";
+import { shouldFetchSlice } from "../cache";
 import { FinancialGoal } from "@repo/types";
 
 export interface GoalsState {
@@ -27,12 +28,8 @@ export const fetchGoals = createAsyncThunk<
   },
   {
     condition: (arg, { getState }) => {
-      if (arg?.force) return true;
       const state = getState() as { goals: GoalsState };
-      if (state.goals.loading) {
-        return false;
-      }
-      return true;
+      return shouldFetchSlice(state.goals, arg?.force);
     },
   },
 );
@@ -90,7 +87,16 @@ export const goalsSlice = createSlice({
       })
       .addCase(deleteGoalAction.fulfilled, (state, action) => {
         state.items = state.items.filter((g) => g.id !== action.payload);
-      });
+      })
+      .addMatcher(
+        (action) =>
+          action.type.startsWith("transactions/") &&
+          action.type.endsWith("/fulfilled") &&
+          action.type !== "transactions/fetchAll/fulfilled",
+        (state) => {
+          state.lastFetched = null;
+        },
+      );
   },
 });
 

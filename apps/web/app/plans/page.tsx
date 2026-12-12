@@ -11,6 +11,7 @@ import toast from "react-hot-toast";
 import { PageContainer } from "@/components/ui/PageContainer";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { formatCurrency } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { LoadingOverlay } from "@/components/ui/LoadingOverlay";
@@ -420,7 +421,9 @@ function PlansDirectoryPageContent() {
         );
         const currentBalance = group.balance || 0;
         const monthlyPlan = group.amount || 0;
-        const gap = Math.max(0, neededTotal - currentBalance);
+        const projectedBalance =
+          currentBalance + monthlyPlan * yearlyRangeInfo.monthCount;
+        const gap = Math.max(0, neededTotal - projectedBalance);
 
         return {
           ...group,
@@ -429,10 +432,16 @@ function PlansDirectoryPageContent() {
           currentBalance,
           monthlyPlan,
           gap,
+          projectedBalance,
         };
       })
       .filter((group) => group.expenses.length > 0);
-  }, [yearlyBurdenByAccount, effectiveAccountFilter, selectedYearlyMonths]);
+  }, [
+    yearlyBurdenByAccount,
+    effectiveAccountFilter,
+    selectedYearlyMonths,
+    yearlyRangeInfo.monthCount,
+  ]);
 
   const yearlyMonthCounts = useMemo(() => {
     const counts: Record<number, number> = {};
@@ -459,7 +468,13 @@ function PlansDirectoryPageContent() {
       (sum, g) => sum + g.currentBalance,
       0,
     );
-    const gap = Math.max(0, neededTotal - currentBalance);
+    const monthlyPlan = displayedAccountGroups.reduce(
+      (sum, g) => sum + g.monthlyPlan,
+      0,
+    );
+    const projectedBalance =
+      currentBalance + monthlyPlan * yearlyRangeInfo.monthCount;
+    const gap = Math.max(0, neededTotal - projectedBalance);
     const itemCount = displayedAccountGroups.reduce(
       (sum, g) => sum + g.expenses.length,
       0,
@@ -468,10 +483,12 @@ function PlansDirectoryPageContent() {
     return {
       neededTotal,
       currentBalance,
+      monthlyPlan,
       gap,
+      projectedBalance,
       itemCount,
     };
-  }, [displayedAccountGroups]);
+  }, [displayedAccountGroups, yearlyRangeInfo.monthCount]);
 
   const liquidSourceAccounts = useMemo(() => {
     return (accounts || [])
@@ -703,11 +720,7 @@ function PlansDirectoryPageContent() {
               <div className="flex items-center gap-1.5 transition-all">
                 Need{" "}
                 <span className="text-primary font-bold">
-                  ₹
-                  {totalRequiredMonthly.toLocaleString("en-IN", {
-                    maximumFractionDigits: 0,
-                  })}
-                  /mo
+                  {formatCurrency(Math.round(totalRequiredMonthly))}/mo
                 </span>{" "}
                 to meet all targets.
               </div>
@@ -722,15 +735,14 @@ function PlansDirectoryPageContent() {
                   </span>
                   :{" "}
                   <span className="text-primary font-bold">
-                    ₹
-                    {displayedAccountGroups[0].amount.toLocaleString("en-IN", {
-                      maximumFractionDigits: 0,
-                    })}
+                    {formatCurrency(
+                      Math.round(displayedAccountGroups[0].amount),
+                    )}
                     /mo
                   </span>
                 </div>
               ) : (
-                `Monthly capital reserves: ₹${totalYearlyBurden.toLocaleString("en-IN", { maximumFractionDigits: 0 })}/mo`
+                `Monthly capital reserves: ${formatCurrency(Math.round(totalYearlyBurden))}/mo`
               )
             ) : (
               "Tactical simulations for capital management and events"
@@ -987,15 +999,14 @@ function PlansDirectoryPageContent() {
                                 <span className="text-[6px] sm:text-[7px] font-black text-emerald-600 dark:text-emerald-400 uppercase tracking-widest leading-none mb-0.5">
                                   Liquidity
                                 </span>
-                                <span className="text-[10px] sm:text-xs font-black text-slate-900 dark:text-white tabular-nums">
-                                  ₹
-                                  {(plan.accounts || [])
-                                    .reduce(
+                                <span className="text-kpi-sm text-slate-900 dark:text-white">
+                                  {formatCurrency(
+                                    (plan.accounts || []).reduce(
                                       (acc: number, a: SimAccount) =>
                                         acc + a.balance,
                                       0,
-                                    )
-                                    .toLocaleString("en-IN")}
+                                    ),
+                                  )}
                                 </span>
                               </div>
 
@@ -1004,15 +1015,14 @@ function PlansDirectoryPageContent() {
                                 <span className="text-[6px] sm:text-[7px] font-black text-rose-600 dark:text-rose-400 uppercase tracking-widest leading-none mb-0.5">
                                   Burn Rate
                                 </span>
-                                <span className="text-[10px] sm:text-xs font-black text-rose-600 dark:text-rose-400 tabular-nums">
-                                  ₹
-                                  {(plan.expenses || [])
-                                    .reduce(
+                                <span className="text-kpi-sm text-rose-600 dark:text-rose-400">
+                                  {formatCurrency(
+                                    (plan.expenses || []).reduce(
                                       (acc: number, e: SimExpense) =>
                                         acc + e.amount,
                                       0,
-                                    )
-                                    .toLocaleString("en-IN")}
+                                    ),
+                                  )}
                                 </span>
                               </div>
                             </div>
@@ -1258,15 +1268,11 @@ function PlansDirectoryPageContent() {
 
                     {/* Total Monthly Allocation Pill */}
                     <div className="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-xl bg-primary/10 text-primary border border-primary/15 shrink-0 text-right">
-                      <span className="text-[8px] font-bold uppercase tracking-widest text-slate-400">
+                      <span className="text-badge text-slate-400">
                         Reserve:
                       </span>
-                      <span className="text-xs font-black text-primary">
-                        ₹
-                        {totalYearlyBurden.toLocaleString("en-IN", {
-                          maximumFractionDigits: 0,
-                        })}
-                        /mo
+                      <span className="text-kpi-sm text-primary">
+                        {formatCurrency(Math.round(totalYearlyBurden))}/mo
                       </span>
                     </div>
                   </div>
@@ -1312,100 +1318,139 @@ function PlansDirectoryPageContent() {
                       })}
                     </div>
 
-                    {/* Minimal 2-Card Summary: Current vs Needed */}
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div className="min-w-0 p-3 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/70 dark:border-white/10 flex flex-col justify-between space-y-1.5">
-                        <div className="flex items-center justify-between gap-1.5">
-                          <span className="text-[9px] font-black uppercase tracking-widest text-slate-400">
-                            Needed
-                          </span>
-                          {selectedYearlyMonths.length > 0 ? (
+                    {selectedYearlyMonths.length === 0 && (
+                      <p className="text-[10px] sm:text-[11px] font-medium text-slate-400 px-1">
+                        Tap a month to filter, or tap two months for a range.
+                      </p>
+                    )}
+
+                    {/* Summary Cards (visible when months are selected): Needed, Current & Projected */}
+                    {selectedYearlyMonths.length > 0 && (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                        <div className="min-w-0 p-3 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/70 dark:border-white/10 flex flex-col justify-between space-y-1.5">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-label text-slate-400">
+                              Needed
+                            </span>
                             <button
                               type="button"
                               onClick={() => setSelectedYearlyMonths([])}
                               title="Clear selected months"
-                              className="inline-flex items-center gap-1 text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-md bg-primary/10 text-primary hover:bg-primary/20 transition-colors cursor-pointer"
+                              className="inline-flex items-center gap-1 text-badge font-mono px-1.5 py-0.5 rounded-md bg-primary/10 text-primary hover:bg-primary/20 transition-colors cursor-pointer"
                             >
                               <span>{yearlyRangeInfo.rangeLabel}</span>
                               <span className="text-[10px] leading-none">
                                 ×
                               </span>
                             </button>
-                          ) : (
-                            <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-md bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-300 border border-slate-200/60 dark:border-white/10">
-                              {yearlyRangeInfo.rangeLabel}
+                          </div>
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="text-kpi text-slate-900 dark:text-white">
+                              {formatCurrency(
+                                Math.round(yearlySummaryMetrics.neededTotal),
+                              )}
                             </span>
-                          )}
+                            <span className="text-[9px] sm:text-[10px] font-bold text-slate-400 shrink-0">
+                              {yearlySummaryMetrics.itemCount}{" "}
+                              {yearlySummaryMetrics.itemCount === 1
+                                ? "item"
+                                : "items"}
+                            </span>
+                          </div>
                         </div>
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="text-base sm:text-lg font-mono font-black text-slate-900 dark:text-white tabular-nums">
-                            ₹
-                            {yearlySummaryMetrics.neededTotal.toLocaleString(
-                              "en-IN",
-                              { maximumFractionDigits: 0 },
-                            )}
-                          </span>
-                          <span className="text-[9px] font-bold text-slate-400 shrink-0">
-                            {yearlySummaryMetrics.itemCount}{" "}
-                            {yearlySummaryMetrics.itemCount === 1
-                              ? "item"
-                              : "items"}
-                          </span>
-                        </div>
-                      </div>
 
-                      <div
-                        className={`min-w-0 p-3 rounded-2xl border flex flex-col justify-between space-y-1.5 ${
-                          yearlySummaryMetrics.gap === 0
-                            ? "bg-emerald-50/60 dark:bg-emerald-500/10 border-emerald-200/70 dark:border-emerald-500/20"
-                            : "bg-slate-50/80 dark:bg-slate-800/40 border-slate-200/70 dark:border-white/10"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1.5">
-                          <span className="text-[9px] font-black uppercase tracking-widest text-slate-400">
-                            Current
-                          </span>
-                          <span
-                            className={`text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-md ${
-                              yearlySummaryMetrics.gap === 0
-                                ? "bg-emerald-500/15 text-emerald-500"
-                                : "bg-amber-500/15 text-amber-500"
-                            }`}
-                          >
-                            {yearlySummaryMetrics.gap === 0
-                              ? "Covered"
-                              : `Short ₹${yearlySummaryMetrics.gap.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`}
-                          </span>
-                        </div>
-                        <div className="space-y-1.5">
-                          <div
-                            className={`text-base sm:text-lg font-mono font-black tabular-nums ${
-                              yearlySummaryMetrics.gap === 0
-                                ? "text-emerald-500"
-                                : "text-slate-900 dark:text-white"
-                            }`}
-                          >
-                            ₹
-                            {yearlySummaryMetrics.currentBalance.toLocaleString(
-                              "en-IN",
-                              { maximumFractionDigits: 0 },
-                            )}
-                          </div>
-                          <div className="w-full h-1.5 bg-slate-200/70 dark:bg-white/10 rounded-full overflow-hidden">
-                            <div
-                              style={{
-                                width: `${Math.min(100, yearlySummaryMetrics.neededTotal > 0 ? (yearlySummaryMetrics.currentBalance / yearlySummaryMetrics.neededTotal) * 100 : 100)}%`,
-                              }}
-                              className={`h-full rounded-full transition-all duration-300 ${
+                        <div
+                          className={`min-w-0 p-3 rounded-2xl border flex flex-col justify-between space-y-1.5 ${
+                            yearlySummaryMetrics.gap === 0
+                              ? "bg-emerald-50/60 dark:bg-emerald-500/10 border-emerald-200/70 dark:border-emerald-500/20"
+                              : "bg-slate-50/80 dark:bg-slate-800/40 border-slate-200/70 dark:border-white/10"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-label text-slate-400">
+                              Current
+                            </span>
+                            <span
+                              className={`text-badge px-1.5 py-0.5 rounded-md ${
                                 yearlySummaryMetrics.gap === 0
-                                  ? "bg-emerald-500"
-                                  : "bg-primary"
+                                  ? "bg-emerald-500/15 text-emerald-500"
+                                  : "bg-amber-500/15 text-amber-500"
                               }`}
-                            />
+                            >
+                              {yearlySummaryMetrics.gap === 0
+                                ? "Covered"
+                                : `Short ${formatCurrency(Math.round(yearlySummaryMetrics.gap))}`}
+                            </span>
+                          </div>
+                          <div className="space-y-1.5">
+                            <div
+                              className={`text-kpi ${
+                                yearlySummaryMetrics.gap === 0
+                                  ? "text-emerald-500"
+                                  : "text-slate-900 dark:text-white"
+                              }`}
+                            >
+                              {formatCurrency(
+                                Math.round(yearlySummaryMetrics.currentBalance),
+                              )}
+                            </div>
+                            <div className="w-full h-1.5 bg-slate-200/70 dark:bg-white/10 rounded-full overflow-hidden">
+                              <div
+                                style={{
+                                  width: `${Math.min(100, yearlySummaryMetrics.neededTotal > 0 ? (yearlySummaryMetrics.currentBalance / yearlySummaryMetrics.neededTotal) * 100 : 100)}%`,
+                                }}
+                                className={`h-full rounded-full transition-all duration-300 ${
+                                  yearlySummaryMetrics.gap === 0
+                                    ? "bg-emerald-500"
+                                    : "bg-primary"
+                                }`}
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div
+                          className={`col-span-2 sm:col-span-1 min-w-0 p-3 rounded-2xl border flex flex-col justify-between space-y-1.5 ${
+                            yearlySummaryMetrics.projectedBalance >=
+                            yearlySummaryMetrics.neededTotal
+                              ? "bg-emerald-50/60 dark:bg-emerald-500/10 border-emerald-200/70 dark:border-emerald-500/20"
+                              : "bg-rose-50/60 dark:bg-rose-500/10 border-rose-200/70 dark:border-rose-500/20"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-label text-slate-500 dark:text-slate-400">
+                              Projected
+                            </span>
+                            <span className="text-[9px] sm:text-[10px] font-mono font-bold text-slate-400">
+                              +
+                              {formatCurrency(
+                                Math.round(yearlySummaryMetrics.monthlyPlan),
+                              )}
+                              /mo
+                            </span>
+                          </div>
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span
+                              className={`text-kpi ${
+                                yearlySummaryMetrics.projectedBalance >=
+                                yearlySummaryMetrics.neededTotal
+                                  ? "text-emerald-500"
+                                  : "text-rose-500"
+                              }`}
+                            >
+                              {formatCurrency(
+                                Math.round(
+                                  yearlySummaryMetrics.projectedBalance,
+                                ),
+                              )}
+                            </span>
+                            <span className="text-[9px] sm:text-[10px] font-bold text-slate-400">
+                              {yearlyRangeInfo.monthCount}m reserve
+                            </span>
                           </div>
                         </div>
                       </div>
-                    </div>
+                    )}
                   </div>
                 )}
 
@@ -1481,11 +1526,10 @@ function PlansDirectoryPageContent() {
                                 </span>
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
-                                <span className="text-[9px] font-mono font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-lg">
-                                  ₹
-                                  {group.monthlyPlan.toLocaleString("en-IN", {
-                                    maximumFractionDigits: 0,
-                                  })}
+                                <span className="text-[9px] sm:text-[10px] font-mono font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-lg">
+                                  {formatCurrency(
+                                    Math.round(group.monthlyPlan),
+                                  )}
                                   /mo
                                 </span>
                                 {group.accountId !== "unlinked" && (
@@ -1535,42 +1579,58 @@ function PlansDirectoryPageContent() {
                               </div>
                             </div>
 
-                            <div className="flex items-center justify-between sm:justify-end gap-4 sm:gap-6 pt-1 sm:pt-0 border-t sm:border-t-0 border-slate-200/50 dark:border-white/5">
-                              <div className="flex flex-col">
-                                <span className="text-[8px] font-bold text-slate-400 uppercase tracking-wider leading-none mb-0.5">
-                                  Current
-                                </span>
-                                <span className="text-xs sm:text-sm font-mono font-black text-slate-800 dark:text-slate-100 tabular-nums leading-none">
-                                  ₹
-                                  {group.currentBalance.toLocaleString(
-                                    "en-IN",
-                                    { maximumFractionDigits: 0 },
-                                  )}
+                            {selectedYearlyMonths.length > 0 && (
+                              <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-5 pt-1 sm:pt-0 border-t sm:border-t-0 border-slate-200/50 dark:border-white/5 flex-wrap">
+                                <div className="flex flex-col">
+                                  <span className="text-badge text-slate-400 leading-none mb-0.5">
+                                    Current
+                                  </span>
+                                  <span className="text-kpi-sm text-slate-800 dark:text-slate-100">
+                                    {formatCurrency(
+                                      Math.round(group.currentBalance),
+                                    )}
+                                  </span>
+                                </div>
+                                <div className="flex flex-col">
+                                  <span className="text-badge text-slate-400 leading-none mb-0.5">
+                                    Needed
+                                  </span>
+                                  <span className="text-kpi-sm text-slate-900 dark:text-white">
+                                    {formatCurrency(
+                                      Math.round(group.neededTotal),
+                                    )}
+                                  </span>
+                                </div>
+                                <div className="flex flex-col">
+                                  <span className="text-badge text-slate-400 leading-none mb-0.5">
+                                    Projected
+                                  </span>
+                                  <span
+                                    className={`text-kpi-sm ${
+                                      group.projectedBalance >=
+                                      group.neededTotal
+                                        ? "text-emerald-500"
+                                        : "text-rose-500"
+                                    }`}
+                                  >
+                                    {formatCurrency(
+                                      Math.round(group.projectedBalance),
+                                    )}
+                                  </span>
+                                </div>
+                                <span
+                                  className={`text-badge px-2 py-1 rounded-lg shrink-0 ${
+                                    group.gap === 0
+                                      ? "bg-emerald-500/15 text-emerald-500"
+                                      : "bg-amber-500/15 text-amber-500"
+                                  }`}
+                                >
+                                  {group.gap === 0
+                                    ? "Covered"
+                                    : `Short ${formatCurrency(Math.round(group.gap))}`}
                                 </span>
                               </div>
-                              <div className="flex flex-col">
-                                <span className="text-[8px] font-bold text-slate-400 uppercase tracking-wider leading-none mb-0.5">
-                                  Needed
-                                </span>
-                                <span className="text-xs sm:text-sm font-mono font-black text-slate-900 dark:text-white tabular-nums leading-none">
-                                  ₹
-                                  {group.neededTotal.toLocaleString("en-IN", {
-                                    maximumFractionDigits: 0,
-                                  })}
-                                </span>
-                              </div>
-                              <span
-                                className={`text-[9px] font-black uppercase tracking-wider px-2 py-1 rounded-lg shrink-0 ${
-                                  group.gap === 0
-                                    ? "bg-emerald-500/15 text-emerald-500"
-                                    : "bg-amber-500/15 text-amber-500"
-                                }`}
-                              >
-                                {group.gap === 0
-                                  ? "Covered"
-                                  : `Short ₹${group.gap.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`}
-                              </span>
-                            </div>
+                            )}
                           </div>
 
                           {/* Account Commitments Grid - 2 cards in a row on mobile */}
@@ -1913,11 +1973,10 @@ function PlansDirectoryPageContent() {
                 <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 block">
                   Monthly
                 </span>
-                <span className="text-xs font-mono font-black text-primary">
-                  ₹
-                  {Math.round(
-                    transferModalAccount?.monthlyPlan || 0,
-                  ).toLocaleString("en-IN")}
+                <span className="text-kpi-sm text-primary">
+                  {formatCurrency(
+                    Math.round(transferModalAccount?.monthlyPlan || 0),
+                  )}
                   /mo
                 </span>
               </div>

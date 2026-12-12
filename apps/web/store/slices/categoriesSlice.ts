@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import api from "@/lib/api";
+import { shouldFetchSlice } from "../cache";
 import { Category } from "@repo/types";
 
 export interface CategoriesState {
@@ -27,12 +28,8 @@ export const fetchCategories = createAsyncThunk<
   },
   {
     condition: (arg, { getState }) => {
-      if (arg?.force) return true;
       const state = getState() as { categories: CategoriesState };
-      if (state.categories.loading) {
-        return false;
-      }
-      return true;
+      return shouldFetchSlice(state.categories, arg?.force);
     },
   },
 );
