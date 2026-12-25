@@ -165,7 +165,7 @@ export function ToastCard({ toast: t }: ToastCardProps) {
             <Loader2 className="size-3.5 animate-spin" />
           </div>
         ) : (
-          <div className="size-6 rounded-lg bg-sky-500/15 text-sky-400 flex items-center justify-center border border-sky-500/20">
+          <div className="size-6 rounded-lg bg-primary/15 text-primary flex items-center justify-center border border-primary/20">
             <Info className="size-3.5" />
           </div>
         )}

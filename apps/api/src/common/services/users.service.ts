@@ -1,8 +1,25 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 
 import { User, ActivityType } from '@repo/types';
 import { FirebaseAdminService } from '../services/firebase-admin.service';
 import { ActivityLogService } from './activity-log.service';
+import { parseAmount, parseId, parseText, pick } from '../validation';
+
+/** What people may change about themselves. Never role, email or password. */
+const PROFILE_FIELDS = [
+  'displayName',
+  'gender',
+  'dob',
+  'phone',
+  'monthStartDate',
+  'budgetTargets',
+  'hasOnboarded',
+  'preferences',
+] as const;
 
 @Injectable()
 export class UsersService {
@@ -42,6 +59,48 @@ export class UsersService {
       return { id: doc.id, ...userData } as User;
     });
   }
+
+  /** Saves the signed-in user's own changes, keeping only allowed fields. */
+  async updateOwnProfile(uid: string, data: Partial<User>): Promise<User> {
+    const clean = pick(data, PROFILE_FIELDS);
+    if (clean.displayName !== undefined) {
+      clean.displayName = parseText(clean.displayName, 'Name', 100);
+    }
+    if (clean.monthStartDate !== undefined) {
+      const day = Number(clean.monthStartDate);
+      if (!Number.isInteger(day) || day < 1 || day > 31) {
+        throw new BadRequestException('Month start day must be 1 to 31');
+      }
+      clean.monthStartDate = day;
+    }
+    if (clean.budgetTargets) {
+      const { needs, wants, savings } = clean.budgetTargets;
+      const parts = [needs, wants, savings].map((value) =>
+        parseAmount(value, 'Budget target', { min: 0 }),
+      );
+      if (parts.some((value) => value > 100)) {
+        throw new BadRequestException('Budget targets cannot be above 100%');
+      }
+    }
+    const widgets = clean.preferences?.homeWidgets;
+    if (clean.preferences && widgets !== undefined) {
+      const ids = (value: unknown) => {
+        if (!Array.isArray(value) || value.length > 30) {
+          throw new BadRequestException('Home widgets are not valid');
+        }
+        return value.map((id) => parseId(id, 'Home widget'));
+      };
+      clean.preferences = {
+        ...clean.preferences,
+        homeWidgets: {
+          order: ids(widgets?.order),
+          hidden: ids(widgets?.hidden),
+        },
+      };
+    }
+    return this.update(uid, clean);
+  }
+
   async update(uid: string, data: Partial<User>): Promise<User> {
     const currentUser = await this.findOne(uid);
 

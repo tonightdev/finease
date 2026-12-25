@@ -6,6 +6,7 @@ import { useSelector, useDispatch } from "react-redux";
 import { RootState, AppDispatch } from "@/store";
 import { fetchStrategy, saveStrategy } from "@/store/slices/strategiesSlice";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { PLAN_COLORS } from "@/lib/colors";
 import { Input } from "@/components/ui/Input";
 import { DateInput } from "@/components/ui/DateInput";
 import { Button } from "@/components/ui/Button";
@@ -77,7 +78,7 @@ export function ProfileTab() {
     if (!isAdmin) {
       const total = needsTarget + savingsTarget + wantsTarget;
       if (total !== 100) {
-        toast.error("Financial Adherence Rules must total exactly 100%");
+        toast.error("Needs, savings and wants must add up to 100%");
         return;
       }
     }
@@ -109,14 +110,10 @@ export function ProfileTab() {
         );
       }
 
-      toast.success(
-        isAdmin
-          ? "Identity profile updated successfully"
-          : "Identity profile and strategy protocol synchronized",
-      );
+      toast.success("Profile saved");
     } catch (err) {
       console.error("Failed to update profile:", err);
-      toast.error("Profile synchronization failure");
+      toast.error("Could not save. Please try again.");
     } finally {
       setIsUpdating(false);
     }
@@ -140,56 +137,53 @@ export function ProfileTab() {
   return (
     <SettingsCard
       icon={User}
-      title="Identity Profile"
-      subtitle="Primary account credentials"
+      title="Your profile"
+      subtitle="Name, contact details and budget targets"
       footer={
         <Button
           onClick={handleUpdateProfile}
           disabled={isUpdating || !hasChanges}
-          className="w-full sm:w-auto px-8 h-10 rounded-xl font-black uppercase tracking-[0.2em] shadow-lg shadow-primary/20 text-[10px] disabled:opacity-50 disabled:shadow-none"
+          className="w-full sm:w-auto px-8 h-10 rounded-xl font-bold shadow-lg shadow-primary/20 text-xs disabled:opacity-50 disabled:shadow-none"
         >
-          {isUpdating ? "Synchronizing..." : "Apply Transformations"}
+          {isUpdating ? "Saving..." : "Save changes"}
         </Button>
       }
     >
       {/* 6-Field Responsive Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        <SettingsField label="Full Name">
+        <SettingsField label="Full name">
           <Input
             placeholder="Your full name"
             value={displayName}
             onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
               setDisplayName(e.target.value)
             }
-            className="h-10 rounded-xl"
           />
         </SettingsField>
 
-        <SettingsField label="Email Address">
+        <SettingsField label="Email address">
           <Input
             placeholder="Email address"
             value={email}
             onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
               setEmail(e.target.value)
             }
-            className="h-10 rounded-xl"
           />
         </SettingsField>
 
-        <SettingsField label="Mobile Number">
+        <SettingsField label="Mobile number">
           <Input
-            placeholder="Mobile contact number"
+            placeholder="Mobile number"
             value={phone}
             onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
               setPhone(e.target.value)
             }
-            className="h-10 rounded-xl"
           />
         </SettingsField>
 
         <SettingsField label="Gender">
           <Select value={gender} onValueChange={(val) => setGender(val)}>
-            <SelectTrigger className="h-10 rounded-xl">
+            <SelectTrigger className="h-11">
               <SelectValue placeholder="Select gender" />
             </SelectTrigger>
             <SelectContent>
@@ -201,17 +195,17 @@ export function ProfileTab() {
           </Select>
         </SettingsField>
 
-        <SettingsField label="Date of Birth">
+        <SettingsField label="Date of birth">
           <DateInput
             value={dob}
             onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
               setDob(e.target.value)
             }
-            className="w-full h-10 pl-10 sm:pl-10 pr-3 sm:pr-4 bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-xl focus:ring-2 focus:ring-primary focus:border-transparent transition-all outline-none text-xs font-semibold text-slate-900 dark:text-white"
+            className="pl-10 sm:pl-10 pr-3 sm:pr-4"
           />
         </SettingsField>
 
-        <SettingsField label="Fiscal Reset Day (1 - 28)">
+        <SettingsField label="Month starts on day (1 to 28)">
           <div className="relative group">
             <Input
               type="number"
@@ -226,7 +220,7 @@ export function ProfileTab() {
                 if (isNaN(val)) setMonthStartDate(1);
                 else setMonthStartDate(Math.max(1, Math.min(28, val)));
               }}
-              className="h-10 pl-10 sm:pl-10 pr-3 text-xs font-semibold"
+              className="pl-10 sm:pl-10 pr-3"
             />
             <Calendar className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 group-focus-within:text-primary transition-colors pointer-events-none" />
           </div>
@@ -236,16 +230,13 @@ export function ProfileTab() {
       {/* Financial Adherence Rules Section - User Only */}
       {!isAdmin && (
         <SettingsSection
-          tag="Protocol"
-          title="Financial Adherence Rules"
-          description="Configure target budget distribution across essential, savings investment, and discretionary nodes."
+          title="Budget targets"
+          description="Share of income for each part"
           rightElement={
             <div className="flex items-center gap-3 bg-slate-50 dark:bg-white/5 px-3.5 py-2 rounded-xl border border-slate-200/80 dark:border-white/10">
-              <div className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                Total Allocated:
-              </div>
+              <div className="text-xs font-semibold text-slate-400">Total</div>
               <div
-                className={`text-sm font-black ${
+                className={`text-sm font-bold ${
                   totalAllocated === 100 ? "text-emerald-500" : "text-rose-500"
                 }`}
               >
@@ -258,60 +249,59 @@ export function ProfileTab() {
           <div className="h-2.5 w-full bg-slate-100 dark:bg-white/5 rounded-full overflow-hidden flex gap-0.5 p-0.5">
             <motion.div
               animate={{ width: `${needsTarget}%` }}
-              className="h-full rounded-sm bg-amber-500 transition-all duration-300"
+              className="h-full rounded-sm transition-all duration-300"
+              style={{ backgroundColor: PLAN_COLORS.needs.color }}
               title={`Needs: ${needsTarget}%`}
             />
             <motion.div
               animate={{ width: `${savingsTarget}%` }}
-              className="h-full rounded-sm bg-indigo-500 transition-all duration-300"
+              className="h-full rounded-sm transition-all duration-300"
+              style={{ backgroundColor: PLAN_COLORS.savings.color }}
               title={`Savings: ${savingsTarget}%`}
             />
             <motion.div
               animate={{ width: `${wantsTarget}%` }}
-              className="h-full rounded-sm bg-rose-500 transition-all duration-300"
+              className="h-full rounded-sm transition-all duration-300"
+              style={{ backgroundColor: PLAN_COLORS.wants.color }}
               title={`Wants: ${wantsTarget}%`}
             />
           </div>
 
           {/* 3 Metric Allocations Ordered: Needs -> Savings -> Wants */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
             {[
               {
                 label: "Needs",
                 val: needsTarget,
                 set: setNeedsTarget,
-                color: "text-amber-500",
-                bg: "bg-amber-500/5",
-                border: "border-amber-500/20",
+                color: PLAN_COLORS.needs.color,
               },
               {
                 label: "Savings",
                 val: savingsTarget,
                 set: setSavingsTarget,
-                color: "text-indigo-500",
-                bg: "bg-indigo-500/5",
-                border: "border-indigo-500/20",
+                color: PLAN_COLORS.savings.color,
               },
               {
                 label: "Wants",
                 val: wantsTarget,
                 set: setWantsTarget,
-                color: "text-rose-500",
-                bg: "bg-rose-500/5",
-                border: "border-rose-500/20",
+                color: PLAN_COLORS.wants.color,
               },
             ].map((field) => (
               <div
                 key={field.label}
-                className={`p-3.5 rounded-xl ${field.bg} border ${field.border} space-y-2`}
+                className={`p-2.5 sm:p-3.5 rounded-xl border border-slate-200/70 bg-slate-50 dark:border-white/10 dark:bg-white/5 space-y-2`}
               >
                 <div className="flex items-center justify-between">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                  <label className="flex items-center gap-1.5 text-[13px] font-medium text-slate-600 dark:text-slate-300">
+                    <span
+                      aria-hidden
+                      className="size-2 rounded-full"
+                      style={{ backgroundColor: field.color }}
+                    />
                     {field.label}
                   </label>
-                  <span className={`text-xs font-black ${field.color}`}>
-                    {field.val}%
-                  </span>
                 </div>
                 <Input
                   type="number"
@@ -321,7 +311,6 @@ export function ProfileTab() {
                   onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                     field.set(parseInt(e.target.value) || 0)
                   }
-                  className="w-full h-9 bg-white dark:bg-slate-900 border-slate-200 dark:border-white/10 text-slate-900 dark:text-white font-bold text-xs rounded-lg"
                 />
               </div>
             ))}

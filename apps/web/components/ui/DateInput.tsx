@@ -14,7 +14,7 @@ export const DateInput = React.forwardRef<HTMLInputElement, DateInputProps>(
     return (
       <div className="space-y-1 w-full">
         {label && (
-          <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest ml-1">
+          <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
             {label}
           </label>
         )}
@@ -23,7 +23,7 @@ export const DateInput = React.forwardRef<HTMLInputElement, DateInputProps>(
             ref={ref}
             type="date"
             className={cn(
-              "w-full h-9 sm:h-10 pl-10 sm:pl-10 pr-3 sm:pr-4 bg-slate-50 dark:bg-[#0b0d12] border border-slate-200 dark:border-border-dark rounded-xl focus:ring-2 focus:ring-primary focus:border-transparent transition-all outline-none text-xs sm:text-sm font-medium text-slate-900 dark:text-white disabled:opacity-50 appearance-none",
+              "h-11 w-full appearance-none rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-medium text-slate-900 transition-colors focus-visible:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/10 dark:bg-slate-950 dark:text-white pl-10",
               error && "border-rose-500 focus:ring-rose-500",
               className,
             )}
@@ -32,9 +32,7 @@ export const DateInput = React.forwardRef<HTMLInputElement, DateInputProps>(
           <Calendar className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 group-focus-within:text-primary transition-colors pointer-events-none" />
         </div>
         {error && (
-          <p className="text-[10px] font-bold text-rose-500 uppercase tracking-widest ml-1">
-            {error}
-          </p>
+          <p className="text-xs font-bold text-rose-500 ml-1">{error}</p>
         )}
       </div>
     );

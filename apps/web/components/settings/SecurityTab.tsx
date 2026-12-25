@@ -3,13 +3,12 @@ import {
   Shield,
   Fingerprint,
   ScanFace,
-  KeyRound,
   ArrowLeft,
   Delete,
   Bell,
-  X,
 } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
+import { Modal } from "@/components/ui/Modal";
 import toast from "react-hot-toast";
 import { useSecurity } from "@/components/providers/SecurityProvider";
 import { useNotifications } from "@/components/providers/NotificationProvider";
@@ -37,8 +36,8 @@ export function SecurityTab() {
     sublabel: string;
     isFace: boolean;
   }>({
-    label: "Biometric Lock",
-    sublabel: "Touch ID / Face ID / Sensor",
+    label: "Fingerprint or face",
+    sublabel: "Uses this device",
     isFace: false,
   });
 
@@ -52,32 +51,32 @@ export function SecurityTab() {
 
       if (isIOS) {
         setDeviceBiometric({
-          label: "Face ID / Touch ID",
-          sublabel: "Apple Hardware Authentication",
+          label: "Face / Touch ID",
+          sublabel: "Uses this device",
           isFace: true,
         });
       } else if (isMac) {
         setDeviceBiometric({
-          label: "Touch ID / Sensor",
-          sublabel: "macOS Biometric Sensor",
+          label: "Touch ID",
+          sublabel: "Fingerprint",
           isFace: false,
         });
       } else if (isWindows) {
         setDeviceBiometric({
           label: "Windows Hello",
-          sublabel: "Facial / Fingerprint Sensor",
+          sublabel: "Uses this device",
           isFace: false,
         });
       } else if (isAndroid) {
         setDeviceBiometric({
-          label: "Fingerprint / Face Lock",
-          sublabel: "Physical Device Biometrics",
+          label: "Fingerprint",
+          sublabel: "Or face unlock",
           isFace: false,
         });
       } else {
         setDeviceBiometric({
-          label: "Biometric Hardware",
-          sublabel: "Device Sensor Authentication",
+          label: "Fingerprint or face",
+          sublabel: "Uses this device",
           isFace: false,
         });
       }
@@ -187,25 +186,25 @@ export function SecurityTab() {
 
   return (
     <div className="space-y-4 animate-in fade-in duration-200">
-      {/* 1. App Vault Lock Card */}
+      {/* 1. App lock */}
       <SettingsCard
         icon={Shield}
-        title="Application Vault Lock"
-        subtitle="Biometrics and PIN protection"
+        title="App lock"
+        subtitle="Ask for your fingerprint, face or a PIN"
         headerAction={
           isLockEnabled ? (
             <Button
               onClick={() => toggleLock(false)}
               variant="outline"
-              className="h-8 sm:h-9 px-3 sm:px-4 rounded-xl font-bold text-[10px] sm:text-xs uppercase tracking-wider border-rose-500/20 text-rose-500 hover:bg-rose-500 hover:text-white transition-all shadow-none"
+              className="px-3 border-rose-500/20 text-rose-500 hover:bg-rose-500 hover:text-white"
             >
-              Deactivate
+              Turn off
             </Button>
           ) : undefined
         }
       >
         {/* Exactly 2 Cards: Dynamic Biometric Card & PIN Card in 2-Column Mobile Grid */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+        <div className="grid grid-cols-2 gap-2.5 sm:gap-4">
           <SettingsOptionCard
             icon={deviceBiometric.isFace ? ScanFace : Fingerprint}
             title={deviceBiometric.label}
@@ -222,8 +221,8 @@ export function SecurityTab() {
 
           <SettingsOptionCard
             icon={Shield}
-            title="Security PIN"
-            subtitle="4-Digit Master Code"
+            title="PIN"
+            subtitle="4 digits"
             selected={isPinActive}
             onClick={() => {
               if (isPinActive) {
@@ -242,18 +241,18 @@ export function SecurityTab() {
       {/* 2. Push Notifications Card */}
       <SettingsCard
         icon={Bell}
-        title="Push Notifications"
-        subtitle="Expiry alerts and reminders"
+        title="Notifications"
+        subtitle="Reminders for bills and renewals"
         headerAction={
           permission === "granted" ? (
             <Button
               onClick={sendTestNotification}
               variant="outline"
               size="sm"
-              className="h-8 px-3 rounded-xl font-bold text-[10px] sm:text-xs uppercase tracking-wider border-emerald-500/30 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 gap-1.5"
+              className="px-3 border-emerald-500/30 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 gap-1.5"
             >
               <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              Test Alert
+              Send a test
             </Button>
           ) : (
             <Button
@@ -261,14 +260,14 @@ export function SecurityTab() {
               disabled={permission === "denied"}
               variant="primary"
               size="sm"
-              className="h-8 px-3.5 rounded-xl font-bold text-[10px] sm:text-xs uppercase tracking-wider shadow-xs"
+              className="px-3 "
             >
               Enable
             </Button>
           )
         }
       >
-        <div className="flex items-center gap-2 text-[10px] sm:text-[11px] font-medium text-slate-500 dark:text-slate-400">
+        <div className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
           <span
             className={`size-2 rounded-full shrink-0 ${
               permission === "granted"
@@ -280,10 +279,10 @@ export function SecurityTab() {
           />
           <span>
             {permission === "granted"
-              ? "Active: Device synchronized to receive reminders and alerts."
+              ? "This device receives reminders."
               : permission === "denied"
-                ? "Notifications blocked in browser permissions."
-                : "Enable notifications to receive bill and expiry reminders."}
+                ? "Notifications are blocked. Allow them for FinEase in your device settings."
+                : "Turn on to get reminders in time."}
           </span>
         </div>
       </SettingsCard>
@@ -292,149 +291,101 @@ export function SecurityTab() {
       <SessionList />
 
       {/* 2-Step PIN Setup Modal */}
-      <AnimatePresence>
-        {showPinSetup && (
+      <Modal
+        isOpen={showPinSetup}
+        onClose={handleClosePinSetup}
+        title={setupStep === 1 ? "Choose a PIN" : "Type it again"}
+        maxWidth="max-w-xs"
+      >
+        <div className="space-y-4 text-center select-none">
+          <p className="text-[13px] text-slate-500 dark:text-slate-400">
+            {setupStep === 1
+              ? "4 digits, to open the app"
+              : "The same 4 digits"}{" "}
+            · Step {setupStep} of 2
+          </p>
+
+          {/* 4 Animated PIN Dots */}
           <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[100] flex items-center justify-center p-4"
+            animate={setupError ? { x: [-10, 10, -8, 8, -4, 4, 0] } : {}}
+            transition={{ duration: 0.4 }}
+            className="flex justify-center gap-4 sm:gap-5"
           >
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="absolute inset-0 bg-slate-950/70 backdrop-blur-md"
-            />
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 15 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 15 }}
-              className="relative w-full max-w-sm bg-white dark:bg-slate-900 rounded-[2.5rem] shadow-2xl border border-slate-200/80 dark:border-white/10 p-6 sm:p-8 overflow-hidden select-none"
-            >
-              <button
-                type="button"
-                onClick={handleClosePinSetup}
-                aria-label="Close modal"
-                className="absolute top-4 right-4 p-2 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-              >
-                <X size={18} />
-              </button>
-
-              <div className="relative space-y-6 text-center">
-                {/* Header Icon & Step Badge */}
-                <div className="space-y-2">
-                  <div className="size-14 rounded-2xl bg-primary/10 border border-primary/20 text-primary flex items-center justify-center mx-auto shadow-lg shadow-primary/10">
-                    <KeyRound size={26} />
-                  </div>
-                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary/10 text-primary text-[9px] font-black uppercase tracking-widest">
-                    Step {setupStep} of 2:{" "}
-                    {setupStep === 1 ? "Create PIN" : "Confirm PIN"}
-                  </div>
-                  <h5 className="text-base font-black uppercase tracking-tight text-slate-900 dark:text-white">
-                    {setupStep === 1 ? "Set Security PIN" : "Confirm Your PIN"}
-                  </h5>
-                  <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">
-                    {setupStep === 1
-                      ? "Choose a 4-digit code to protect your vault"
-                      : "Re-enter the 4-digit code to verify"}
-                  </p>
-                </div>
-
-                {/* 4 Animated PIN Dots */}
-                <motion.div
-                  animate={setupError ? { x: [-10, 10, -8, 8, -4, 4, 0] } : {}}
-                  transition={{ duration: 0.4 }}
-                  className="flex justify-center gap-4 sm:gap-5"
-                >
-                  {[0, 1, 2, 3].map((i) => {
-                    const currentLength =
-                      setupStep === 1 ? setupPin.length : confirmPin.length;
-                    return (
-                      <div
-                        key={i}
-                        className={`size-4 rounded-full border-2 transition-all duration-200 ${
-                          setupError
-                            ? "border-rose-500 bg-rose-500 shadow-lg shadow-rose-500/40"
-                            : currentLength > i
-                              ? "bg-primary border-primary scale-110 shadow-lg shadow-primary/30"
-                              : "border-slate-300 dark:border-white/20"
-                        }`}
-                      />
-                    );
-                  })}
-                </motion.div>
-
-                {/* 3x4 Responsive Grid Keypad */}
-                <div className="grid grid-cols-3 gap-2.5 sm:gap-3 max-w-[260px] mx-auto">
-                  {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((num) => (
-                    <button
-                      key={num}
-                      type="button"
-                      onClick={() => void handleSetupPinInput(num)}
-                      className="h-13 rounded-2xl font-black text-lg bg-slate-100 dark:bg-white/5 text-slate-800 dark:text-white hover:bg-slate-200 dark:hover:bg-white/10 active:bg-primary/20 active:text-primary active:scale-95 transition-all cursor-pointer select-none"
-                    >
-                      {num}
-                    </button>
-                  ))}
-
-                  {/* Bottom Row: Back to step 1 (if in step 2) or Clear, 0, Delete */}
-                  <div className="flex items-center justify-center">
-                    {setupStep === 2 ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSetupStep(1);
-                          setConfirmPin("");
-                        }}
-                        className="size-12 rounded-2xl flex items-center justify-center text-slate-400 hover:text-primary hover:bg-primary/10 active:scale-95 transition-all cursor-pointer"
-                        title="Back to Step 1"
-                      >
-                        <ArrowLeft size={18} />
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setSetupPin("")}
-                        className="text-[9px] font-bold uppercase tracking-widest text-slate-400 hover:text-rose-500 transition-colors cursor-pointer"
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => void handleSetupPinInput("0")}
-                    className="h-13 rounded-2xl font-black text-lg bg-slate-100 dark:bg-white/5 text-slate-800 dark:text-white hover:bg-slate-200 dark:hover:bg-white/10 active:bg-primary/20 active:text-primary active:scale-95 transition-all cursor-pointer select-none"
-                  >
-                    0
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleSetupPinDelete}
-                    className="h-13 rounded-2xl flex items-center justify-center text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 active:scale-90 transition-all cursor-pointer select-none"
-                    aria-label="Delete digit"
-                  >
-                    <Delete size={20} />
-                  </button>
-                </div>
-
-                <div className="pt-2">
-                  <button
-                    type="button"
-                    onClick={handleClosePinSetup}
-                    className="text-[10px] font-bold uppercase tracking-widest text-slate-400 hover:text-rose-500 transition-colors cursor-pointer"
-                  >
-                    Cancel Operation
-                  </button>
-                </div>
-              </div>
-            </motion.div>
+            {[0, 1, 2, 3].map((i) => {
+              const currentLength =
+                setupStep === 1 ? setupPin.length : confirmPin.length;
+              return (
+                <div
+                  key={i}
+                  className={`size-4 rounded-full border-2 transition-all duration-200 ${
+                    setupError
+                      ? "border-rose-500 bg-rose-500 shadow-lg shadow-rose-500/40"
+                      : currentLength > i
+                        ? "bg-primary border-primary scale-110 shadow-lg shadow-primary/30"
+                        : "border-slate-300 dark:border-white/20"
+                  }`}
+                />
+              );
+            })}
           </motion.div>
-        )}
-      </AnimatePresence>
+
+          {/* 3x4 Responsive Grid Keypad */}
+          <div className="grid grid-cols-3 gap-2.5 sm:gap-3 max-w-[260px] mx-auto">
+            {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((num) => (
+              <button
+                key={num}
+                type="button"
+                onClick={() => void handleSetupPinInput(num)}
+                className="h-13 rounded-2xl font-bold text-lg bg-slate-100 dark:bg-white/5 text-slate-800 dark:text-white hover:bg-slate-200 dark:hover:bg-white/10 active:bg-primary/20 active:text-primary active:scale-95 transition-all cursor-pointer select-none"
+              >
+                {num}
+              </button>
+            ))}
+
+            {/* Bottom Row: Back to step 1 (if in step 2) or Clear, 0, Delete */}
+            <div className="flex items-center justify-center">
+              {setupStep === 2 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSetupStep(1);
+                    setConfirmPin("");
+                  }}
+                  className="size-12 rounded-2xl flex items-center justify-center text-slate-400 hover:text-primary hover:bg-primary/10 active:scale-95 transition-all cursor-pointer"
+                  title="Back"
+                >
+                  <ArrowLeft size={18} />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setSetupPin("")}
+                  className="min-h-8 px-3 text-xs font-bold text-slate-400 hover:text-rose-500 transition-colors cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleSetupPinInput("0")}
+              className="h-13 rounded-2xl font-bold text-lg bg-slate-100 dark:bg-white/5 text-slate-800 dark:text-white hover:bg-slate-200 dark:hover:bg-white/10 active:bg-primary/20 active:text-primary active:scale-95 transition-all cursor-pointer select-none"
+            >
+              0
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSetupPinDelete}
+              className="h-13 rounded-2xl flex items-center justify-center text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 active:scale-90 transition-all cursor-pointer select-none"
+              aria-label="Delete digit"
+            >
+              <Delete size={20} />
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

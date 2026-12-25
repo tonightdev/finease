@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import api from "@/lib/api";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { PageContainer } from "@/components/ui/PageContainer";
-import { Card } from "@/components/ui/Card";
+import { ListCard, ListGrid } from "@/components/ui/ListCard";
+import { formatDate } from "@/lib/utils";
 import { Input } from "@/components/ui/Input";
 import { NativeSelect } from "@/components/ui/NativeSelect";
 import {
@@ -14,12 +15,12 @@ import {
   Search,
   Loader2,
   AlertTriangle,
-  History,
   UserPlus,
   RefreshCw,
   ShieldCheck,
   UserCog,
   ShieldHalf,
+  Trash2,
   Mail,
   Zap,
   CheckCircle2,
@@ -78,7 +79,7 @@ export default function AdminPurgePage() {
       const res = await api.get<User[]>("/admin/users");
       setUsers(res.data);
     } catch {
-      toast.error("Failed to fetch user list");
+      toast.error("Could not load the users");
     } finally {
       setLoading(false);
     }
@@ -96,7 +97,7 @@ export default function AdminPurgePage() {
       );
       setDeletedItems(res.data);
     } catch {
-      toast.error("Failed to fetch deleted items for user");
+      toast.error("Could not load the deleted items");
     } finally {
       setItemsLoading(false);
     }
@@ -122,9 +123,9 @@ export default function AdminPurgePage() {
     try {
       await api.delete(`/admin/purge/${collection}/${id}`);
       setDeletedItems((prev) => prev.filter((item) => item.id !== id));
-      toast.success("Item permanently removed from ledger");
+      toast.success("Deleted for good");
     } catch {
-      toast.error("Failed to purge item");
+      toast.error("Could not delete it");
     } finally {
       setPurgingId(null);
       setConfirmModal({ isOpen: false, item: null });
@@ -135,9 +136,9 @@ export default function AdminPurgePage() {
     setAuthorizingId(uid);
     try {
       await authorizeSubNode(uid);
-      toast.success("Sub-Node Authorization Protocol Complete");
+      toast.success("Account added to this device");
     } catch {
-      toast.error("Authorization sync failed");
+      toast.error("Could not add the account");
     } finally {
       setAuthorizingId(null);
     }
@@ -148,7 +149,7 @@ export default function AdminPurgePage() {
     if (!targetId) return;
 
     const confirmed = window.confirm(
-      "Execute NUCLEAR PURGE? All financial data for this user will be destroyed, but the account will remain. Proceed?",
+      "Delete all data of this user for good? The user stays and can start again.",
     );
     if (!confirmed) return;
 
@@ -158,9 +159,9 @@ export default function AdminPurgePage() {
       if (targetId === selectedUserId) {
         setDeletedItems([]);
       }
-      toast.success("Nuclear Purge Complete: Sector Reset");
+      toast.success("Data deleted");
     } catch {
-      toast.error("Protocol failure: Reset aborted");
+      toast.error("Could not delete the data");
     } finally {
       setItemsLoading(false);
     }
@@ -171,7 +172,7 @@ export default function AdminPurgePage() {
     if (!targetId) return;
 
     const confirmed = window.confirm(
-      "WARNING: This will permanently destroy the identity and all associated data. This action is irreversible. Proceed?",
+      "Delete this user and all their data for good? This cannot be undone.",
     );
     if (!confirmed) return;
 
@@ -183,9 +184,9 @@ export default function AdminPurgePage() {
         setSelectedUserId("");
         setDeletedItems([]);
       }
-      toast.success("Identity Neutralized: Total Erasure");
+      toast.success("User deleted");
     } catch {
-      toast.error("Erasure failure: Identity remains active");
+      toast.error("Could not delete the user");
     } finally {
       setItemsLoading(false);
     }
@@ -226,8 +227,8 @@ export default function AdminPurgePage() {
   return (
     <PageContainer>
       <PageHeader
-        title="Protocol Purge"
-        subtitle="Command terminal for permanent ledger sanitation"
+        title="Deleted items"
+        subtitle="Erase what users have deleted, for good"
         backHref="/admin/dashboard"
       />
 
@@ -239,9 +240,8 @@ export default function AdminPurgePage() {
             <NativeSelect
               value={selectedUserId}
               onChange={(e) => setSelectedUserId(e.target.value)}
-              className="h-14 text-sm"
             >
-              <option value="">Select Identity Cluster...</option>
+              <option value="">Choose a user</option>
               {filteredUsers.map((u) => (
                 <option key={u.id} value={u.id}>
                   {u.displayName} ({u.email})
@@ -250,32 +250,32 @@ export default function AdminPurgePage() {
             </NativeSelect>
           </div>
 
-          <div className="bg-white dark:bg-slate-900 rounded-[2.5rem] border border-slate-200 dark:border-white/5 overflow-hidden shadow-2xl shadow-slate-200/50 dark:shadow-none flex flex-col lg:h-[calc(100dvh-12rem)] hidden lg:flex">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-white/5 overflow-hidden shadow-sm shadow-slate-200/50 dark:shadow-none flex flex-col lg:h-[calc(100dvh-12rem)] hidden lg:flex">
             <div className="p-6 border-b border-slate-100 dark:border-white/5 space-y-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <div className="size-8 rounded-xl bg-primary/10 flex items-center justify-center text-primary">
                     <UsersIcon className="size-4" />
                   </div>
-                  <h3 className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-widest">
-                    Identity Clusters
+                  <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                    Users
                   </h3>
                 </div>
                 <button
                   onClick={fetchUsers}
-                  className="text-slate-400 hover:text-primary transition-colors"
+                  className="text-slate-500 dark:text-slate-400 hover:text-primary transition-colors"
                 >
                   <RefreshCw className="size-3.5" />
                 </button>
               </div>
 
               <div className="relative">
-                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-slate-400 z-10 pointer-events-none" />
+                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-slate-500 dark:text-slate-400 z-10 pointer-events-none" />
                 <Input
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  className="pl-11 h-11 text-xs"
-                  placeholder="Scan Identities..."
+                  className="pl-11"
+                  placeholder="Search users"
                 />
               </div>
             </div>
@@ -292,7 +292,7 @@ export default function AdminPurgePage() {
                     className={`w-full group rounded-2xl p-3 flex items-center gap-4 transition-all relative overflow-hidden ${isActive ? "bg-primary text-white shadow-lg shadow-primary/20" : "hover:bg-slate-50 dark:hover:bg-white/5 text-slate-600 dark:text-slate-400"}`}
                   >
                     <div
-                      className={`size-10 rounded-xl flex items-center justify-center font-black text-xs shrink-0 ${isActive ? "bg-white/20" : "bg-slate-100 dark:bg-white/5"}`}
+                      className={`size-10 rounded-xl flex items-center justify-center font-bold text-xs shrink-0 ${isActive ? "bg-white/20" : "bg-slate-100 dark:bg-white/5"}`}
                     >
                       {u.photoURL ? (
                         /* eslint-disable-next-line @next/next/no-img-element */
@@ -309,7 +309,7 @@ export default function AdminPurgePage() {
                     <div className="flex flex-col items-start min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 w-full">
                         <span
-                          className={`text-[11px] font-black uppercase truncate ${isActive ? "text-white" : "text-slate-900 dark:text-white"}`}
+                          className={`text-xs font-bold truncate ${isActive ? "text-white" : "text-slate-900 dark:text-white"}`}
                         >
                           {u.displayName}
                         </span>
@@ -321,12 +321,12 @@ export default function AdminPurgePage() {
                         {isLocal && (
                           <div
                             className={`size-1.5 rounded-full shrink-0 ${isActive ? "bg-white" : "bg-primary"}`}
-                            title="Authorized locally"
+                            title="Signed in on this device"
                           />
                         )}
                       </div>
                       <span
-                        className={`text-[9px] font-bold truncate opacity-70 ${isActive ? "text-white" : "text-slate-400"}`}
+                        className={`text-xs font-bold truncate opacity-70 ${isActive ? "text-white" : "text-slate-500 dark:text-slate-400"}`}
                       >
                         {u.email}
                       </span>
@@ -334,9 +334,9 @@ export default function AdminPurgePage() {
 
                     {u.id === currentUser?.uid && (
                       <div
-                        className={`text-[7px] font-black uppercase tracking-tighter px-1.5 py-0.5 rounded ${isActive ? "bg-white/20 text-white" : "bg-primary/10 text-primary"}`}
+                        className={`text-xs font-bold tracking-tighter px-1.5 py-0.5 rounded ${isActive ? "bg-white/20 text-white" : "bg-primary/10 text-primary"}`}
                       >
-                        Current
+                        You
                       </div>
                     )}
 
@@ -354,10 +354,10 @@ export default function AdminPurgePage() {
             <div className="p-4 bg-slate-50 dark:bg-slate-950 border-t border-slate-100 dark:border-white/5 mt-auto">
               <button
                 onClick={() => router.push("/login?mode=add")}
-                className="w-full h-11 bg-white dark:bg-slate-900 rounded-2xl flex items-center justify-center gap-2 text-[10px] font-black uppercase tracking-widest text-slate-400 border border-slate-100 dark:border-white/5 hover:border-primary/50 hover:text-primary transition-all font-sans"
+                className="w-full h-11 bg-white dark:bg-slate-900 rounded-2xl flex items-center justify-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400 border border-slate-100 dark:border-white/5 hover:border-primary/50 hover:text-primary transition-all font-sans"
               >
                 <UserPlus className="size-4" />
-                Authorize Sub-Node
+                Add account to this device
               </button>
             </div>
           </div>
@@ -373,15 +373,14 @@ export default function AdminPurgePage() {
                 exit={{ opacity: 0, scale: 0.95 }}
               >
                 <div className="lg:h-[calc(100dvh-12rem)] bg-slate-50/50 dark:bg-slate-900/20 border-2 border-dashed border-slate-200 dark:border-white/5 rounded-[3rem] flex flex-col items-center justify-center p-8 lg:p-12 text-center min-h-[400px]">
-                  <div className="size-24 rounded-[2.5rem] bg-slate-100 dark:bg-white/5 flex items-center justify-center text-slate-300 dark:text-slate-700 mb-8 border border-white/10 shadow-2xl">
+                  <div className="size-24 rounded-2xl bg-slate-100 dark:bg-white/5 flex items-center justify-center text-slate-300 dark:text-slate-700 mb-8 border border-white/10 shadow-sm">
                     <Zap className="size-12 fill-current" />
                   </div>
-                  <h3 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-[0.3em] mb-3">
-                    Terminal Standby
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-3">
+                    Choose a user
                   </h3>
-                  <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest max-w-[280px] leading-relaxed">
-                    Interface ready for identity synchronization. Select a
-                    target cluster from the matrix to begin fragmentation scan.
+                  <p className="text-xs text-slate-500 dark:text-slate-400 font-bold max-w-[280px] leading-relaxed">
+                    Their deleted items are shown here.
                   </p>
                 </div>
               </motion.div>
@@ -393,25 +392,27 @@ export default function AdminPurgePage() {
                 className="space-y-6"
               >
                 {/* Active Selection Hero */}
-                <div className="relative p-3 sm:p-8 rounded-[2rem] sm:rounded-[3rem] bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/5 overflow-hidden shadow-2xl">
+                <div className="relative p-3 sm:p-8 rounded-2xl  bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/5 overflow-hidden shadow-sm">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
                     <div className="flex items-center gap-4 sm:gap-6">
-                      <div className="size-16 sm:size-20 rounded-2xl sm:rounded-[2rem] bg-primary/10 flex items-center justify-center text-primary text-xl sm:text-2xl font-black border-2 border-primary/20 shadow-xl shadow-primary/20 shrink-0">
+                      <div className="size-16 sm:size-20 rounded-2xl  bg-primary/10 flex items-center justify-center text-primary text-xl sm:text-2xl font-bold border-2 border-primary/20 shadow-xl shadow-primary/20 shrink-0">
                         {users
                           .find((u) => u.id === selectedUserId)
                           ?.displayName.charAt(0)}
                       </div>
                       <div className="space-y-0.5 sm:space-y-1 min-w-0">
-                        <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight truncate">
+                        <h2 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white tracking-tight truncate">
                           {
                             users.find((u) => u.id === selectedUserId)
                               ?.displayName
                           }
                         </h2>
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[9px] sm:text-[10px] font-black uppercase tracking-widest text-slate-400">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
                           <span className="flex items-center gap-1 text-primary">
                             <UserCog className="size-3" />
-                            {users.find((u) => u.id === selectedUserId)?.role}
+                            <span className="capitalize">
+                              {users.find((u) => u.id === selectedUserId)?.role}
+                            </span>
                           </span>
                           <span className="flex items-center gap-1">
                             <Mail className="size-3" />
@@ -425,7 +426,7 @@ export default function AdminPurgePage() {
                       {localAccounts.some((a) => a.uid === selectedUserId) ? (
                         <button
                           onClick={() => switchAccount(selectedUserId)}
-                          className="flex-1 sm:flex-initial px-4 h-9 bg-primary/10 text-primary rounded-xl text-[9px] font-black uppercase tracking-widest flex items-center justify-center gap-2 hover:bg-primary hover:text-white transition-all border border-primary/20"
+                          className="flex-1 sm:flex-initial px-4 h-9 bg-primary/10 text-primary rounded-xl text-xs font-bold flex items-center justify-center gap-2 hover:bg-primary hover:text-white transition-all border border-primary/20"
                         >
                           <Zap className="size-3" />
                           Switch
@@ -434,14 +435,14 @@ export default function AdminPurgePage() {
                         <button
                           onClick={() => handleAuthorizeNode(selectedUserId)}
                           disabled={authorizingId === selectedUserId}
-                          className="flex-1 sm:flex-initial px-4 h-9 bg-slate-100 dark:bg-white/5 text-slate-400 rounded-xl text-[9px] font-black uppercase tracking-widest flex items-center justify-center gap-2 border border-slate-100 dark:border-white/10 hover:border-primary/50 hover:text-primary transition-all disabled:opacity-50"
+                          className="flex-1 sm:flex-initial px-4 h-9 bg-slate-100 dark:bg-white/5 text-slate-500 dark:text-slate-400 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 border border-slate-100 dark:border-white/10 hover:border-primary/50 hover:text-primary transition-all disabled:opacity-50"
                         >
                           {authorizingId === selectedUserId ? (
                             <Loader2 className="size-3 animate-spin" />
                           ) : (
                             <ShieldHalf className="size-3" />
                           )}
-                          Authorize
+                          Add to device
                         </button>
                       )}
                     </div>
@@ -449,36 +450,23 @@ export default function AdminPurgePage() {
 
                   <div className="flex gap-2 mt-6 w-full">
                     <StatItem
-                      label="Fragment Count"
+                      label="Deleted items"
                       value={deletedItems.length}
-                      color="text-rose-500"
+                      color="text-rose-600 dark:text-rose-400"
                     />
                     <StatItem
-                      label="Auth Status"
+                      label="On this device"
                       value={
                         localAccounts.some((a) => a.uid === selectedUserId)
-                          ? "RECOGNIZED"
-                          : "UNAUTHORIZED"
+                          ? "Yes"
+                          : "No"
                       }
                       color={
                         localAccounts.some((a) => a.uid === selectedUserId)
-                          ? "text-emerald-500"
-                          : "text-amber-500"
+                          ? "text-emerald-700 dark:text-emerald-400"
+                          : "text-amber-700 dark:text-amber-400"
                       }
                     />
-                    <StatItem
-                      label="Sector Safety"
-                      value={deletedItems.length > 10 ? "CRITICAL" : "STABLE"}
-                      color={
-                        deletedItems.length > 10
-                          ? "text-rose-500"
-                          : "text-emerald-500"
-                      }
-                    />
-                  </div>
-
-                  <div className="absolute bottom-0 right-0 p-12 opacity-5 pointer-events-none">
-                    <Database className="size-64" />
                   </div>
                 </div>
 
@@ -486,10 +474,10 @@ export default function AdminPurgePage() {
                 <div className="space-y-4">
                   <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 px-2">
                     <div className="flex items-center gap-2">
-                      <Database className="size-4 shrink-0 text-rose-500" />
-                      <h3 className="text-[9px] sm:text-[10px] font-black text-slate-900 dark:text-white uppercase tracking-widest leading-none">
-                        Data Cleanup Queue
-                        <span className="ml-1 sm:ml-2 text-slate-400">
+                      <Database className="size-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                      <h3 className="text-xs font-bold text-slate-900 dark:text-white leading-none">
+                        Deleted items
+                        <span className="ml-1 sm:ml-2 text-slate-500 dark:text-slate-400">
                           ({filteredItems.length})
                         </span>
                       </h3>
@@ -498,119 +486,76 @@ export default function AdminPurgePage() {
                       <button
                         onClick={() => handleNuclearPurge()}
                         disabled={itemsLoading}
-                        className="text-[8px] sm:text-[10px] font-black text-amber-500 uppercase tracking-widest hover:text-amber-600 disabled:opacity-30 flex items-center gap-1 whitespace-nowrap"
-                        title="Delete all data but keep user account"
+                        className="text-xs font-bold text-amber-700 dark:text-amber-400 hover:text-amber-600 disabled:opacity-30 flex items-center gap-1 whitespace-nowrap"
+                        title="Delete all data, keep the user"
                       >
                         <Zap className="size-3 fill-current shrink-0" />
-                        Nuclear Reset
+                        Delete all data
                       </button>
                       <button
                         onClick={() => handleHardDelete()}
                         disabled={itemsLoading}
-                        className="text-[8px] sm:text-[10px] font-black text-rose-500 uppercase tracking-widest hover:text-rose-600 disabled:opacity-30 flex items-center gap-1 whitespace-nowrap"
-                        title="Delete everything including user account"
+                        className="text-xs font-bold text-rose-600 dark:text-rose-400 hover:text-rose-600 disabled:opacity-30 flex items-center gap-1 whitespace-nowrap"
+                        title="Delete the user and all data"
                       >
                         <AlertTriangle className="size-3 fill-current shrink-0" />
-                        Hard Delete
+                        Delete user
                       </button>
                     </div>
                   </div>
 
-                  <div className="min-h-[300px] space-y-3 relative">
+                  <div className="space-y-3 relative">
                     {itemsLoading ? (
                       <div className="flex items-center justify-center p-20">
                         <Loader2 className="size-8 text-primary animate-spin" />
                       </div>
                     ) : filteredItems.length === 0 ? (
                       <div className="flex flex-col items-center justify-center p-20 text-center space-y-4 bg-emerald-500/[0.02] border-2 border-dashed border-emerald-500/10 rounded-[3rem]">
-                        <div className="size-16 rounded-3xl bg-emerald-500/10 flex items-center justify-center text-emerald-500">
+                        <div className="size-16 rounded-3xl bg-emerald-500/10 flex items-center justify-center text-emerald-700 dark:text-emerald-400">
                           <CheckCircle2 className="size-8" />
                         </div>
                         <div className="space-y-1">
-                          <h4 className="text-xs font-black text-emerald-500 uppercase tracking-widest">
-                            Ledger Synchronized
+                          <h4 className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                            Nothing to erase
                           </h4>
-                          <p className="text-[9px] text-slate-400 font-bold uppercase tracking-widest">
-                            No soft-deleted artifacts found in this sector
+                          <p className="text-xs text-slate-500 dark:text-slate-400 font-bold">
+                            This user has no deleted items.
                           </p>
                         </div>
                       </div>
                     ) : (
-                      <div className="flex flex-col gap-3">
-                        <AnimatePresence mode="popLayout">
-                          {filteredItems.map((item) => (
-                            <motion.div
-                              key={item.id}
-                              initial={{ opacity: 0, scale: 0.95 }}
-                              animate={{ opacity: 1, scale: 1 }}
-                              exit={{ opacity: 0, scale: 0.9 }}
-                              layout
-                            >
-                              <div className="flex-1 min-w-[200px]">
-                                <Card className="border-slate-100 dark:border-white/5 hover:border-rose-500/20 transition-all group relative overflow-hidden bg-white dark:bg-slate-900 shadow-sm">
-                                  <div className="flex items-center justify-between gap-6">
-                                    <div className="flex items-center gap-5 min-w-0">
-                                      <div className="size-12 rounded-2xl bg-slate-50 dark:bg-slate-800 flex flex-col items-center justify-center text-[8px] font-black uppercase text-slate-400 shrink-0 border border-slate-100 dark:border-white/5 group-hover:bg-rose-500/5 group-hover:border-rose-500/10 transition-colors">
-                                        <span className="text-[7px]">TYP</span>
-                                        <span className="text-primary group-hover:text-rose-500">
-                                          {item.collection
-                                            .charAt(0)
-                                            .toUpperCase()}
-                                        </span>
-                                      </div>
-                                      <div className="flex flex-col min-w-0">
-                                        <div className="flex items-center gap-2 mb-0.5">
-                                          <span className="text-[9px] font-black text-primary group-hover:text-rose-500 transition-colors uppercase tracking-[0.2em]">
-                                            {item.collection}
-                                          </span>
-                                          <span className="text-[8px] text-slate-400 font-bold opacity-50">
-                                            •
-                                          </span>
-                                          <span className="text-[8px] text-slate-400 font-bold uppercase">
-                                            ID: {item.id.slice(0, 8)}
-                                          </span>
-                                        </div>
-                                        <span className="text-sm font-black text-slate-900 dark:text-white tracking-tight truncate">
-                                          {item.description ||
-                                            item.name ||
-                                            "Untitled Fragment"}
-                                        </span>
-                                        <div className="flex items-center gap-3 mt-1.5">
-                                          <div className="flex items-center gap-1.5 text-[8px] text-slate-400 font-black uppercase tracking-widest">
-                                            <History className="size-2.5" />
-                                            {new Date(
-                                              item.deletedAt,
-                                            ).toLocaleDateString()}
-                                          </div>
-                                          {item.amount !== undefined && (
-                                            <div className="px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-500 text-[8px] font-black uppercase">
-                                              ₹{item.amount.toLocaleString()}
-                                            </div>
-                                          )}
-                                        </div>
-                                      </div>
-                                    </div>
-
-                                    <button
-                                      onClick={() =>
-                                        setConfirmModal({ isOpen: true, item })
-                                      }
-                                      disabled={purgingId === item.id}
-                                      className="px-5 h-10 rounded-xl bg-slate-50 dark:bg-white/5 text-rose-500 hover:bg-rose-500 hover:text-white transition-all border border-slate-100 dark:border-white/5 active:scale-95 disabled:opacity-50 text-[10px] font-black uppercase tracking-widest shrink-0 shadow-sm"
-                                    >
-                                      {purgingId === item.id ? (
-                                        <Loader2 className="size-4 animate-spin mx-auto" />
-                                      ) : (
-                                        "Sanitize"
-                                      )}
-                                    </button>
-                                  </div>
-                                </Card>
-                              </div>
-                            </motion.div>
-                          ))}
-                        </AnimatePresence>
-                      </div>
+                      <ListGrid>
+                        {filteredItems.map((item) => (
+                          <ListCard
+                            key={item.id}
+                            letter={item.collection.charAt(0)}
+                            tone="slate"
+                            title={item.description || item.name || "No name"}
+                            subtitle={
+                              <span className="capitalize">
+                                {item.collection}
+                              </span>
+                            }
+                            value={
+                              item.amount === undefined
+                                ? undefined
+                                : `₹${item.amount.toLocaleString("en-IN")}`
+                            }
+                            note={`Deleted ${formatDate(item.deletedAt)}`}
+                            actions={[
+                              {
+                                label: "Erase",
+                                icon: Trash2,
+                                danger: true,
+                                quick: true,
+                                busy: purgingId === item.id,
+                                onClick: () =>
+                                  setConfirmModal({ isOpen: true, item }),
+                              },
+                            ]}
+                          />
+                        ))}
+                      </ListGrid>
                     )}
                   </div>
                 </div>
@@ -622,32 +567,30 @@ export default function AdminPurgePage() {
 
       <ConfirmModal
         isOpen={confirmModal.isOpen}
-        title="Sanitize Protocol"
+        title="Erase for good?"
         message={
           <div className="space-y-4">
             <div className="p-4 bg-rose-500/10 border border-rose-500/20 rounded-2xl flex gap-3">
-              <AlertTriangle className="size-5 text-rose-500 shrink-0" />
-              <p className="text-xs font-bold text-rose-500/80 leading-relaxed uppercase tracking-widest italic">
-                Attention: Executing this command will result in permanent
-                binary destruction of the fragment. Data is not recoverable
-                after sanitation.
+              <AlertTriangle className="size-5 text-rose-600 dark:text-rose-400 shrink-0" />
+              <p className="text-xs font-bold text-rose-500/80 leading-relaxed ">
+                This cannot be undone.
               </p>
             </div>
             {confirmModal.item && (
-              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-white/5 border border-slate-100 dark:border-white/10 text-[10px] space-y-2">
+              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-white/5 border border-slate-100 dark:border-white/10 text-xs space-y-2">
                 <div className="flex justify-between items-center px-1">
-                  <span className="text-slate-400 uppercase font-black tracking-widest">
-                    Source Cluster
+                  <span className="text-slate-500 dark:text-slate-400 font-semibold">
+                    Type
                   </span>
-                  <span className="text-primary font-black uppercase bg-primary/10 px-2 py-1 rounded-lg">
+                  <span className="text-primary font-bold bg-primary/10 px-2 py-1 rounded-lg">
                     {confirmModal.item.collection}
                   </span>
                 </div>
                 <div className="flex justify-between items-center px-1">
-                  <span className="text-slate-400 uppercase font-black tracking-widest">
-                    Unique Address
+                  <span className="text-slate-500 dark:text-slate-400 font-semibold">
+                    ID
                   </span>
-                  <span className="dark:text-white font-black bg-slate-200 dark:bg-white/10 px-2 py-1 rounded-lg truncate max-w-[150px]">
+                  <span className="dark:text-white font-bold bg-slate-200 dark:bg-white/10 px-2 py-1 rounded-lg truncate max-w-[150px]">
                     {confirmModal.item.id}
                   </span>
                 </div>
@@ -673,12 +616,10 @@ function StatItem({
 }) {
   return (
     <div className="flex-1 p-2.5 sm:p-4 rounded-2xl bg-slate-50 dark:bg-white/5 border border-slate-100 dark:border-white/10 flex flex-col gap-1 items-center justify-center text-center">
-      <span className="text-[7px] sm:text-[8px] font-black text-slate-400 uppercase tracking-widest leading-tight">
+      <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight">
         {label}
       </span>
-      <span
-        className={`text-[10px] sm:text-xs font-black uppercase truncate w-full ${color}`}
-      >
+      <span className={`text-xs font-bold truncate w-full ${color}`}>
         {value}
       </span>
     </div>

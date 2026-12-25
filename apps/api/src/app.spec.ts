@@ -1,0 +1,413 @@
+import type { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import type { Server } from 'node:http';
+import request from 'supertest';
+import { AppModule } from './app.module';
+import { configureApp } from './app.setup';
+import { FirebaseAdminService } from './common/services/firebase-admin.service';
+import { FakeFirestore } from './testing/fake-firestore';
+
+// Starts the whole API on an in-memory database and calls it over HTTP.
+describe('API', () => {
+  let app: INestApplication<Server>;
+  let db: FakeFirestore;
+  let visitor = 0;
+
+  beforeAll(async () => {
+    process.env.JWT_SECRET = 'test-secret';
+    process.env.CRON_SECRET = 'cron-secret';
+    process.env.VAPID_PUBLIC_KEY = '';
+    db = new FakeFirestore();
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(FirebaseAdminService)
+      .useValue({ getFirestore: () => db })
+      .compile();
+    app = moduleRef.createNestApplication<INestApplication<Server>>();
+    configureApp(app);
+    await app.init();
+  });
+
+  afterAll(() => app.close());
+
+  type Method = 'get' | 'post' | 'put' | 'delete';
+  const call = async (
+    method: Method,
+    path: string,
+    options: { token?: string; body?: object; ip?: string } = {},
+  ) => {
+    const req = request(app.getHttpServer())
+      [method](path)
+      .set('x-forwarded-for', options.ip ?? '10.0.0.1');
+    if (options.token) req.set('Authorization', `Bearer ${options.token}`);
+    const res = await req.send(options.body);
+    return { status: res.status, body: res.body as Record<string, any> };
+  };
+
+  async function newUser(role = 'user') {
+    const ip = `10.1.0.${++visitor}`;
+    const email = `person${visitor}@example.com`;
+    const password = 'correct-horse';
+    const { body } = await call('post', '/auth/signup', {
+      body: { name: 'Person', email, password },
+      ip,
+    });
+    const uid = (body.user as { id: string }).id;
+    let token = body.token as string;
+    if (role === 'admin') {
+      await db.collection('users').doc(uid).update({ role });
+      const login = await call('post', '/auth/login', {
+        body: { email, password },
+        ip,
+      });
+      token = login.body.token as string;
+    }
+    return { uid, token, email, password, ip };
+  }
+
+  it.each([
+    ['get', '/finance/accounts'],
+    ['get', '/finance/snapshots'],
+    ['get', '/vault/items'],
+    ['get', '/admin/users'],
+    ['post', '/auth/notifications/dispatch-daily'],
+  ] as const)('%s %s needs a login', async (method, path) => {
+    expect((await call(method, path)).status).toBe(401);
+  });
+
+  it('no longer serves the open analytics route', async () => {
+    const { uid } = await newUser();
+    expect((await call('get', `/analytics/dashboard/${uid}`)).status).toBe(404);
+  });
+
+  describe('sign up and sign in', () => {
+    it.each([
+      ['a missing name', { name: ' ' }],
+      ['a bad email', { email: 'nope' }],
+      ['a short password', { password: 'short' }],
+      ['no password', { password: undefined }],
+    ])('rejects %s', async (_label, change) => {
+      const res = await call('post', '/auth/signup', {
+        body: {
+          name: 'A',
+          email: 'a@example.com',
+          password: 'long-enough',
+          ...change,
+        },
+        ip: '10.2.0.1',
+      });
+      expect(res.status).toBe(400);
+    });
+
+    it('treats email capitals as the same address', async () => {
+      const { email, password, ip } = await newUser();
+      const upper = email.toUpperCase();
+      const login = await call('post', '/auth/login', {
+        body: { email: ` ${upper} `, password },
+        ip,
+      });
+      expect(login.status).toBe(201);
+      expect(login.body.user).not.toHaveProperty('password');
+      const again = await call('post', '/auth/signup', {
+        body: { name: 'B', email: upper, password },
+        ip,
+      });
+      expect(again.status).toBe(409);
+    });
+
+    it('still accepts an older account saved with capitals', async () => {
+      const { uid, password } = await newUser();
+      await db.collection('users').doc(uid).update({ email: 'Old@Mail.com' });
+      const login = await call('post', '/auth/login', {
+        body: { email: 'Old@Mail.com', password },
+        ip: '10.2.0.2',
+      });
+      expect(login.status).toBe(201);
+    });
+
+    it('stops repeated password guesses', async () => {
+      const { email } = await newUser();
+      const statuses: number[] = [];
+      for (let i = 0; i < 11; i++) {
+        const res = await call('post', '/auth/login', {
+          body: { email, password: 'wrong' },
+          ip: '10.2.0.3',
+        });
+        statuses.push(res.status);
+      }
+      expect(statuses.slice(0, 10)).toEqual(Array(10).fill(401));
+      expect(statuses[10]).toBe(429);
+    });
+
+    it('signs out every device after a password change', async () => {
+      const { email, password, token, ip } = await newUser();
+      expect((await call('get', '/finance/accounts', { token })).status).toBe(
+        200,
+      );
+      const reset = await call('post', '/auth/reset-password', {
+        body: { email, currentPassword: password, newPassword: 'new-password' },
+        ip,
+      });
+      expect(reset.status).toBe(201);
+      expect((await call('get', '/finance/accounts', { token })).status).toBe(
+        401,
+      );
+    });
+  });
+
+  describe('sessions', () => {
+    it('lists sessions without their tokens and can end one', async () => {
+      const { email, password, token, ip } = await newUser();
+      const other = await call('post', '/auth/login', {
+        body: { email, password },
+        ip,
+      });
+      const otherToken = other.body.token as string;
+      const list = await call('get', '/auth/sessions', { token });
+      const sessions = list.body as unknown as {
+        id: string;
+        isCurrent: boolean;
+      }[];
+      expect(JSON.stringify(sessions)).not.toContain(token);
+      expect(sessions.filter((s) => s.isCurrent)).toHaveLength(1);
+
+      const target = sessions.find((s) => !s.isCurrent);
+      await call('post', '/auth/sessions/revoke', {
+        token,
+        body: { id: target?.id },
+      });
+      const after = await call('get', '/auth/sessions', { token: otherToken });
+      expect(after.status).toBe(401);
+      expect((await call('get', '/auth/sessions', { token })).status).toBe(200);
+    });
+
+    it('refreshes a session and retires the old token', async () => {
+      const { token } = await newUser();
+      const res = await call('post', '/auth/refresh', { body: { token } });
+      expect(res.status).toBe(201);
+      const fresh = res.body.token as string;
+      expect(
+        (await call('get', '/finance/accounts', { token: fresh })).status,
+      ).toBe(200);
+    });
+  });
+
+  it('keeps protected profile fields unchanged', async () => {
+    const { token } = await newUser();
+    const res = await call('put', '/finance/profile', {
+      token,
+      body: { displayName: 'New', role: 'admin', status: 'x', junk: 1 },
+    });
+    expect(res.body).toMatchObject({ displayName: 'New', role: 'user' });
+    expect(res.body).not.toHaveProperty('junk');
+    expect(res.body).not.toHaveProperty('password');
+  });
+
+  it('saves the widgets on Home and refuses broken ones', async () => {
+    const { token } = await newUser();
+    const save = (homeWidgets: unknown) =>
+      call('put', '/finance/profile', {
+        token,
+        body: { preferences: { theme: 'dark', homeWidgets } },
+      });
+    const good = { order: ['split', 'milestone'], hidden: ['health'] };
+    expect((await save(good)).status).toBe(200);
+    const { body } = await call('get', '/finance/profile', { token });
+    expect(body.preferences).toEqual({ theme: 'dark', homeWidgets: good });
+    expect((await save({ order: 'split', hidden: [] })).status).toBe(400);
+    expect((await save({ order: ['<b>'], hidden: [] })).status).toBe(400);
+    expect((await save(null)).status).toBe(400);
+  });
+
+  it('saves an icon with a category and a goal, and checks it', async () => {
+    const { token } = await newUser();
+    const category = { name: 'Food', color: '#fff', icon: 'food' };
+    const goal = {
+      name: 'Car',
+      targetAmount: 10,
+      targetDate: '2030-01-01',
+      icon: 'car',
+    };
+    for (const [path, item] of [
+      ['/finance/categories', category],
+      ['/finance/goals', goal],
+    ] as const) {
+      const made = await call('post', path, { token, body: item });
+      expect(made.body.icon).toBe(item.icon);
+      const id = made.body.id as string;
+      const edit = (icon: string) =>
+        call('put', `${path}/${id}`, { token, body: { icon } });
+      expect((await edit('home')).body.icon).toBe('home');
+      expect((await edit('<script>')).status).toBe(400);
+      // Without an icon the name decides, so it stays optional.
+      const plain = await call('post', path, {
+        token,
+        body: { ...item, icon: undefined },
+      });
+      expect(plain.status).toBe(201);
+    }
+  });
+
+  describe('money routes', () => {
+    it('runs a full account, pulse and undo cycle', async () => {
+      const { token } = await newUser();
+      const post = (path: string, body: object) =>
+        call('post', path, { token, body });
+      const account = await post('/finance/accounts', {
+        name: 'Bank',
+        type: 'bank',
+        balance: 1000,
+      });
+      expect(account.status).toBe(201);
+      const accountId = account.body.id as string;
+      const pulse = await post('/finance/accounts/batch-sync', {
+        accounts: [{ accountId, balance: 1500 }],
+      });
+      expect(pulse.body.snapshot).toMatchObject({
+        netWorth: 1500,
+        netWorthDelta: 500,
+      });
+      const id = (pulse.body.snapshot as { id: string }).id;
+      await call('delete', `/finance/snapshots/${id}`, { token });
+      const list = await call('get', '/finance/accounts', { token });
+      expect(list.body).toMatchObject([{ balance: 1000 }]);
+      expect((await call('get', '/finance/debrief', { token })).status).toBe(
+        200,
+      );
+    });
+
+    it.each([
+      ['/finance/accounts', { name: '', type: 'bank' }],
+      ['/finance/accounts', { name: 'A', type: 'rocket' }],
+      ['/finance/accounts', { name: 'A', type: 'bank', balance: 'abc' }],
+      [
+        '/finance/goals',
+        { name: 'A', targetAmount: 0, targetDate: '2027-01-01' },
+      ],
+      ['/finance/goals', { name: 'A', targetAmount: 5, targetDate: '' }],
+      ['/finance/expiries', { name: 'A', expiryDate: 'soon' }],
+      ['/finance/yearly-expenses', { title: 'A', yearlyAmount: -1 }],
+      ['/finance/categories', { name: ' ' }],
+      ['/finance/asset-classes', { color: '#fff' }],
+      ['/finance/simulations', {}],
+      ['/finance/accounts/batch-sync', { accounts: [] }],
+      ['/vault/items', { title: 'A', encryptedPassword: 5, iv: 'x' }],
+    ])('rejects bad data sent to %s: %j', async (path, body) => {
+      const { token } = await newUser();
+      expect((await call('post', path, { token, body })).status).toBe(400);
+    });
+
+    it("cannot read or change another user's records", async () => {
+      const owner = await newUser();
+      const other = await newUser();
+      const make = async (path: string, body: object) =>
+        (await call('post', path, { token: owner.token, body })).body
+          .id as string;
+      const account = await make('/finance/accounts', {
+        name: 'Secret bank',
+        type: 'bank',
+        balance: 1,
+      });
+      const expiry = await make('/finance/expiries', {
+        name: 'Policy',
+        expiryDate: '2027-01-01',
+      });
+      const attempts = await Promise.all([
+        call('put', `/finance/accounts/${account}`, {
+          token: other.token,
+          body: { name: 'x' },
+        }),
+        call('put', `/finance/expiries/${expiry}`, {
+          token: other.token,
+          body: { name: 'x' },
+        }),
+      ]);
+      expect(attempts.map((a) => a.status)).toEqual([403, 404]);
+
+      const linked = await call('post', '/finance/yearly-expenses', {
+        token: other.token,
+        body: { title: 'A', yearlyAmount: 5, accountId: account },
+      });
+      expect(JSON.stringify(linked.body)).not.toContain('Secret bank');
+    });
+
+    it('cannot move an expiry to another user', async () => {
+      const { token, uid } = await newUser();
+      const { body } = await call('post', '/finance/expiries', {
+        token,
+        body: { name: 'Policy', expiryDate: '2027-01-01' },
+      });
+      const res = await call('put', `/finance/expiries/${body.id as string}`, {
+        token,
+        body: { name: 'Policy 2', userId: 'someone-else' },
+      });
+      expect(res.body).toMatchObject({ name: 'Policy 2', userId: uid });
+    });
+  });
+
+  it('does not overwrite an existing vault', async () => {
+    const { token } = await newUser();
+    const body = { vaultSalt: 's', passwordVerifier: 'p', verifierIv: 'i' };
+    expect((await call('post', '/vault/setup', { token, body })).status).toBe(
+      201,
+    );
+    expect((await call('post', '/vault/setup', { token, body })).status).toBe(
+      409,
+    );
+  });
+
+  describe('admin and scheduled jobs', () => {
+    it('keeps ordinary users out', async () => {
+      const { token } = await newUser();
+      for (const [method, path] of [
+        ['get', '/admin/users'],
+        ['post', '/auth/notifications/dispatch-daily'],
+      ] as const) {
+        expect((await call(method, path, { token })).status).toBe(403);
+      }
+    });
+
+    it('only purges deleted items from known collections', async () => {
+      const { token } = await newUser('admin');
+      const user = await newUser();
+      const { body } = await call('post', '/finance/accounts', {
+        token: user.token,
+        body: { name: 'Live', type: 'bank' },
+      });
+      const id = body.id as string;
+      const purge = (path: string) =>
+        call('delete', `/admin/purge/${path}`, { token });
+      expect((await purge(`users/${user.uid}`)).status).toBe(400);
+      expect((await purge(`accounts/${id}`)).status).toBe(400);
+      await call('delete', `/finance/accounts/${id}`, { token: user.token });
+      expect((await purge(`accounts/${id}`)).status).toBe(200);
+    });
+
+    it('signs out a deactivated user and blocks new logins', async () => {
+      const { token } = await newUser('admin');
+      const user = await newUser();
+      await call('put', `/admin/users/${user.uid}`, {
+        token,
+        body: { status: 'inactive' },
+      });
+      const old = await call('get', '/finance/accounts', { token: user.token });
+      expect(old.status).toBe(401);
+      const login = await call('post', '/auth/login', {
+        body: user,
+        ip: user.ip,
+      });
+      expect(login.status).toBe(401);
+    });
+
+    it('runs the daily job only with the secret', async () => {
+      const run = async (name: string, value: string) =>
+        (
+          await request(app.getHttpServer())
+            .get('/auth/notifications/cron/daily')
+            .set(name, value)
+        ).status;
+      expect(await run('x-cron-secret', 'pwa-sync')).toBe(401);
+      expect(await run('x-vercel-cron', '1')).toBe(401);
+      expect(await run('authorization', 'Bearer cron-secret')).toBe(200);
+    });
+  });
+});

@@ -1,9 +1,16 @@
-import { Compass } from "lucide-react";
+import { Wallet } from "lucide-react";
+import { cn } from "@/lib/utils";
 
-export function Logo({ className = "w-6 h-6" }: { className?: string }) {
+/** The same mark as in the header and on the home screen. */
+export function Logo({ className }: { className?: string }) {
   return (
-    <div className={`flex items-center justify-center shrink-0 ${className}`}>
-      <Compass strokeWidth={2.5} className="w-full h-full text-primary" />
+    <div
+      className={cn(
+        "flex size-12 shrink-0 items-center justify-center rounded-2xl bg-primary text-white shadow-lg shadow-primary/20",
+        className,
+      )}
+    >
+      <Wallet className="size-1/2" />
     </div>
   );
 }

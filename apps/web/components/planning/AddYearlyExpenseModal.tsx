@@ -3,12 +3,14 @@
 import { useState, useEffect, useMemo } from "react";
 import { useSelector } from "react-redux";
 import { RootState } from "@/store";
+import toast from "react-hot-toast";
+import { getErrorMessage } from "@/lib/validation";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { AmountInput } from "@/components/ui/AmountInput";
 import { Input } from "@/components/ui/Input";
 import { NativeSelect } from "@/components/ui/NativeSelect";
-import { Target, ShieldCheck, Calendar } from "lucide-react";
+import { Target, ShieldCheck } from "lucide-react";
 import { YearlyExpense } from "@/store/slices/yearlySlice";
 
 const MONTH_OPTIONS = [
@@ -97,14 +99,24 @@ export function AddYearlyExpenseModal({
   }, [accounts, isOpen, formData.accountId]);
 
   const handleSave = async () => {
-    if (!formData.title || formData.yearlyAmount <= 0 || !formData.accountId)
+    if (!formData.title.trim()) {
+      toast.error("Please enter a name");
       return;
+    }
+    if (!(formData.yearlyAmount > 0)) {
+      toast.error("Please enter a yearly amount above 0");
+      return;
+    }
+    if (!formData.accountId) {
+      toast.error("Please add a bank or cash account first");
+      return;
+    }
     setIsSaving(true);
     try {
       await onSave(formData);
       onClose();
     } catch (error) {
-      console.error("Save failure:", error);
+      toast.error(getErrorMessage(error, "Could not save the bill"));
     } finally {
       setIsSaving(false);
     }
@@ -114,7 +126,7 @@ export function AddYearlyExpenseModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={editingExpense ? "Update Expenditure" : "New Yearly Commitment"}
+      title={editingExpense ? "Edit yearly bill" : "Add yearly bill"}
       maxWidth="max-w-sm"
       footer={
         <div className="flex gap-3 w-full">
@@ -124,7 +136,7 @@ export function AddYearlyExpenseModal({
             className="flex-1"
             disabled={isSaving}
           >
-            Abort
+            Cancel
           </Button>
           <Button
             onClick={handleSave}
@@ -132,15 +144,15 @@ export function AddYearlyExpenseModal({
             className="flex-[2]"
             leftIcon={<ShieldCheck className="w-4 h-4" />}
           >
-            Commit
+            Save
           </Button>
         </div>
       }
     >
       <div className="space-y-5">
         <div className="space-y-2">
-          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-            Commitment Title
+          <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+            Name
           </label>
           <div className="relative group">
             <Input
@@ -149,8 +161,8 @@ export function AddYearlyExpenseModal({
               onChange={(e) =>
                 setFormData({ ...formData, title: e.target.value })
               }
-              placeholder="e.g. Life Insurance"
-              className="h-12 pl-11 sm:pl-11 pr-3 text-[11px]"
+              placeholder="e.g. Life insurance"
+              className="pl-11 sm:pl-11 pr-3"
             />
             <Target className="absolute left-4 top-1/2 -translate-y-1/2 size-4 text-slate-400 group-focus-within:text-primary transition-colors pointer-events-none" />
           </div>
@@ -158,15 +170,14 @@ export function AddYearlyExpenseModal({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="space-y-2">
-            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-              Target Account (Node)
+            <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+              Paid from
             </label>
             <NativeSelect
               value={formData.accountId}
               onChange={(e) =>
                 setFormData({ ...formData, accountId: e.target.value })
               }
-              className="h-12 text-[11px]"
             >
               {accounts.map((acc) => (
                 <option key={acc.id} value={acc.id}>
@@ -177,9 +188,8 @@ export function AddYearlyExpenseModal({
           </div>
 
           <div className="space-y-2">
-            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1 flex items-center gap-1">
-              <Calendar className="size-3 text-primary" />
-              <span>Due Month</span>
+            <label className="flex items-center gap-1 text-[13px] font-medium text-slate-600 dark:text-slate-300">
+              <span>Due month</span>
             </label>
             <NativeSelect
               value={formData.month ?? ""}
@@ -189,9 +199,8 @@ export function AddYearlyExpenseModal({
                   month: e.target.value ? Number(e.target.value) : null,
                 })
               }
-              className="h-12 text-[11px]"
             >
-              <option value="">Unspecified</option>
+              <option value="">Not set</option>
               {MONTH_OPTIONS.map((m) => (
                 <option key={m.value} value={m.value}>
                   {m.label}
@@ -202,8 +211,8 @@ export function AddYearlyExpenseModal({
         </div>
 
         <div className="space-y-2">
-          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-            Yearly Magnitude (₹)
+          <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+            Amount per year (₹)
           </label>
           <AmountInput
             value={
@@ -212,12 +221,12 @@ export function AddYearlyExpenseModal({
             onChange={(val) =>
               setFormData({ ...formData, yearlyAmount: Number(val) })
             }
-            placeholder="0.00"
+            placeholder="0"
             disabled={isSaving}
           />
           <div className="pt-2 px-1">
-            <p className="text-[9px] font-black text-primary uppercase tracking-[0.2em]">
-              Estimated Monthly Burden: ₹
+            <p className="text-[13px] font-semibold text-primary dark:text-blue-400">
+              Set aside each month: ₹
               {(formData.yearlyAmount / 12).toLocaleString("en-IN", {
                 maximumFractionDigits: 0,
               })}

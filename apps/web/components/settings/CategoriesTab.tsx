@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
-import { Tag, Plus, Trash2, Pencil } from "lucide-react";
+import { Tag, Plus } from "lucide-react";
 import { useSelector, useDispatch } from "react-redux";
 import toast from "react-hot-toast";
 import { RootState, AppDispatch } from "@/store";
@@ -13,20 +13,11 @@ import {
 } from "@/store/slices/categoriesSlice";
 import { Category, CategoryParentType } from "@repo/types";
 import { Button } from "@/components/ui/Button";
-import { Skeleton } from "@/components/ui/Skeleton";
+import { iconFor } from "@/lib/icons";
+import { PLAN_COLORS } from "@/lib/colors";
+import { ListCard, ListGrid, ListSkeleton } from "@/components/ui/ListCard";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { AddCategoryModal } from "@/components/categories/AddCategoryModal";
-
-const PARENT_TYPES: {
-  value: CategoryParentType;
-  label: string;
-  color: string;
-}[] = [
-  { value: "income", label: "Income", color: "#6366f1" },
-  { value: "needs", label: "Needs", color: "#3b82f6" },
-  { value: "savings", label: "Savings", color: "#10b981" },
-  { value: "wants", label: "Wants", color: "#f97316" },
-];
 
 export function CategoriesTab() {
   const dispatch = useDispatch<AppDispatch>();
@@ -64,14 +55,14 @@ export function CategoriesTab() {
       groupDefs = [
         {
           key: "income",
-          label: "Incomes",
-          color: "#6366f1",
+          label: "Income",
+          color: PLAN_COLORS.income.color,
           matcher: (c) => c.type === "income" || c.parentType === "income",
         },
         {
           key: "needs",
           label: "Needs",
-          color: "#3b82f6",
+          color: PLAN_COLORS.needs.color,
           matcher: (c) =>
             c.type !== "income" &&
             c.parentType !== "income" &&
@@ -80,7 +71,7 @@ export function CategoriesTab() {
         {
           key: "savings",
           label: "Savings",
-          color: "#10b981",
+          color: PLAN_COLORS.savings.color,
           matcher: (c) =>
             c.type !== "income" &&
             c.parentType !== "income" &&
@@ -89,7 +80,7 @@ export function CategoriesTab() {
         {
           key: "wants",
           label: "Wants",
-          color: "#f97316",
+          color: PLAN_COLORS.wants.color,
           matcher: (c) =>
             c.type !== "income" &&
             c.parentType !== "income" &&
@@ -98,7 +89,7 @@ export function CategoriesTab() {
         {
           key: "other",
           label: "Other",
-          color: "#64748b",
+          color: PLAN_COLORS.other.color,
           matcher: (c) =>
             c.type !== "income" &&
             c.parentType !== "income" &&
@@ -112,26 +103,26 @@ export function CategoriesTab() {
         {
           key: "needs",
           label: "Needs",
-          color: "#3b82f6",
+          color: PLAN_COLORS.needs.color,
           matcher: (c) =>
             c.type !== "income" && (c.parentType === "needs" || !c.parentType),
         },
         {
           key: "savings",
           label: "Savings",
-          color: "#10b981",
+          color: PLAN_COLORS.savings.color,
           matcher: (c) => c.type !== "income" && c.parentType === "savings",
         },
         {
           key: "wants",
           label: "Wants",
-          color: "#f97316",
+          color: PLAN_COLORS.wants.color,
           matcher: (c) => c.type !== "income" && c.parentType === "wants",
         },
         {
           key: "other",
           label: "Other",
-          color: "#64748b",
+          color: PLAN_COLORS.other.color,
           matcher: (c) =>
             c.type !== "income" &&
             c.parentType !== "needs" &&
@@ -144,8 +135,8 @@ export function CategoriesTab() {
       groupDefs = [
         {
           key: "income",
-          label: "Incomes",
-          color: "#6366f1",
+          label: "Income",
+          color: PLAN_COLORS.income.color,
           matcher: (c) => c.type === "income" || c.parentType === "income",
         },
       ];
@@ -171,21 +162,13 @@ export function CategoriesTab() {
     [groupedCategories],
   );
 
-  const getParentBadge = (pt?: CategoryParentType) => {
-    return (
-      PARENT_TYPES.find((p) => p.value === pt) ?? {
-        label: "Other",
-        color: "#64748b",
-      }
-    );
-  };
-
   const handleSaveCategory = async (data: {
     id?: string;
     name: string;
     color: string;
     parentType?: CategoryParentType;
     type?: "expense" | "income";
+    icon?: string;
   }) => {
     try {
       if (editingCategory) {
@@ -197,6 +180,7 @@ export function CategoriesTab() {
               color: data.color,
               type: data.type,
               parentType: data.parentType,
+              icon: data.icon,
             },
           }),
         ).unwrap();
@@ -206,6 +190,7 @@ export function CategoriesTab() {
           addCategoryAction({
             name: data.name,
             color: data.color,
+            icon: data.icon,
             type: data.type || (filterType === "income" ? "income" : "expense"),
             parentType:
               data.parentType || (filterType === "income" ? "income" : "needs"),
@@ -254,7 +239,7 @@ export function CategoriesTab() {
               onClick={() => {
                 setFilterType(t);
               }}
-              className={`flex-1 sm:flex-none px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all cursor-pointer ${
+              className={`flex-1 sm:flex-none px-3 min-h-9 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
                 filterType === t
                   ? "bg-white dark:bg-slate-800 text-primary shadow-xs"
                   : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
@@ -270,29 +255,25 @@ export function CategoriesTab() {
             setEditingCategory(null);
             setIsCategoryModalOpen(true);
           }}
-          className="h-10 px-4 rounded-xl font-black text-[10px] uppercase tracking-widest gap-2 shadow-xs"
+          className="h-10 px-4 rounded-xl font-bold text-xs gap-2 shadow-xs"
         >
-          <Plus size={14} /> Add Category
+          <Plus size={14} /> Add category
         </Button>
       </div>
 
       {/* Category Groups */}
       {loading ? (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
-          {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
-            <Skeleton key={i} className="h-28 rounded-2xl" />
-          ))}
-        </div>
+        <ListSkeleton count={8} layout="pair" />
       ) : totalFilteredCount === 0 ? (
         <div className="py-16 text-center bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-200 dark:border-white/10">
           <div className="size-16 rounded-2xl bg-slate-50 dark:bg-white/5 border border-slate-100 dark:border-white/5 flex items-center justify-center mx-auto mb-4">
             <Tag className="size-8 text-primary/40" />
           </div>
-          <h5 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-widest mb-1.5">
+          <h5 className="text-sm font-bold text-slate-900 dark:text-white mb-1.5">
             No categories found
           </h5>
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest max-w-[240px] mx-auto leading-relaxed">
-            Create categories to organise transactions and strategies.
+          <p className="text-xs font-bold text-slate-400 max-w-[240px] mx-auto leading-relaxed">
+            Create categories to sort your income and spending.
           </p>
         </div>
       ) : (
@@ -306,97 +287,31 @@ export function CategoriesTab() {
                     className="size-2.5 rounded-full shadow-xs"
                     style={{ backgroundColor: group.color }}
                   />
-                  <h3 className="text-xs font-black uppercase tracking-widest text-slate-800 dark:text-slate-200">
+                  <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200">
                     {group.label}
                   </h3>
-                  <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-slate-100 dark:bg-white/5 text-slate-500 dark:text-slate-400">
+                  <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-white/5 text-slate-500 dark:text-slate-400">
                     {group.items.length}
                   </span>
                 </div>
               </div>
 
               {/* Grid of categories in this group */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
-                {group.items.map((cat) => {
-                  const parentBadge = getParentBadge(cat.parentType);
-
-                  return (
-                    <div
-                      key={cat.id}
-                      className="rounded-2xl overflow-hidden border border-slate-200/80 dark:border-white/10 bg-white dark:bg-slate-900 shadow-xs group hover:border-primary/40 transition-all flex flex-col"
-                    >
-                      {/* Colour accent bar */}
-                      <div
-                        className="h-1 w-full shrink-0"
-                        style={{ backgroundColor: cat.color }}
-                      />
-
-                      <div className="p-3 sm:p-4 space-y-2.5 flex-1 flex flex-col">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-                            <div
-                              className="size-8 sm:size-9 rounded-xl flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform"
-                              style={{
-                                backgroundColor: `${cat.color}20`,
-                                color: cat.color,
-                              }}
-                            >
-                              <Tag className="size-4 sm:size-4.5" />
-                            </div>
-                            <div className="min-w-0">
-                              <h4 className="font-black text-xs sm:text-sm text-slate-900 dark:text-white uppercase tracking-tight break-words leading-snug">
-                                {cat.name}
-                              </h4>
-                              <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                                <span
-                                  className="text-[9px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded-md"
-                                  style={{
-                                    backgroundColor: `${parentBadge.color}20`,
-                                    color: parentBadge.color,
-                                  }}
-                                >
-                                  {parentBadge.label}
-                                </span>
-                                <span
-                                  className={`text-[9px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded-md ${
-                                    cat.type === "income"
-                                      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                                      : "bg-rose-500/10 text-rose-600 dark:text-rose-400"
-                                  }`}
-                                >
-                                  {cat.type ?? "expense"}
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 mt-auto pt-3 border-t border-slate-100 dark:border-white/5">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                              setEditingCategory(cat);
-                              setIsCategoryModalOpen(true);
-                            }}
-                            className="flex-1 h-8 rounded-lg font-black text-[8px] uppercase tracking-widest border-slate-200 dark:border-white/10 gap-1"
-                          >
-                            <Pencil size={11} /> Edit
-                          </Button>
-                          <button
-                            type="button"
-                            onClick={() => setCategoryToDelete(cat)}
-                            className="size-8 rounded-lg bg-rose-500/10 text-rose-500 hover:bg-rose-500 hover:text-white transition-all border border-rose-500/20 flex items-center justify-center shrink-0 cursor-pointer"
-                            title="Delete Category"
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+              <ListGrid layout="pair">
+                {group.items.map((cat) => (
+                  <ListCard
+                    key={cat.id}
+                    icon={iconFor(cat.icon, [cat.name], Tag)}
+                    color={cat.color}
+                    title={cat.name}
+                    onEdit={() => {
+                      setEditingCategory(cat);
+                      setIsCategoryModalOpen(true);
+                    }}
+                    onDelete={() => setCategoryToDelete(cat)}
+                  />
+                ))}
+              </ListGrid>
             </div>
           ))}
         </div>

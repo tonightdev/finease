@@ -6,6 +6,7 @@ import { useSelector } from "react-redux";
 import { RootState } from "@/store";
 import { Account } from "@repo/types";
 import toast from "react-hot-toast";
+import { getErrorMessage, parseMoney } from "@/lib/validation";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { AmountInput } from "@/components/ui/AmountInput";
@@ -57,7 +58,7 @@ export function AddInvestmentModal({
           assetName: investment.name,
           assetType: investment.assetType || assetTypes[0]?.id || "",
           investedAmount: String(
-            investment.investedAmount || investment.balance,
+            investment.investedAmount ?? investment.balance,
           ),
           currentAmount: String(investment.balance),
           excludeFromAnalytics: investment.excludeFromAnalytics ?? false,
@@ -75,34 +76,30 @@ export function AddInvestmentModal({
   }, [investment, isOpen, assetTypes]);
 
   const handleSave = async () => {
-    if (!formData.assetName) {
-      toast.error("Please enter an asset name");
+    if (!formData.assetName.trim()) {
+      toast.error("Please enter a name");
       return;
     }
     if (!formData.assetType) {
-      toast.error("Please select an asset class");
+      toast.error("Please choose a type");
       return;
     }
-    if (!formData.investedAmount) {
-      toast.error("Please enter capital invested");
+    if ((parseMoney(formData.investedAmount) ?? -1) < 0) {
+      toast.error("Please enter the invested amount (0 or more)");
       return;
     }
-    if (!formData.currentAmount) {
-      toast.error("Please enter current value");
+    if ((parseMoney(formData.currentAmount) ?? -1) < 0) {
+      toast.error("Please enter today's value (0 or more)");
       return;
     }
 
     setIsSaving(true);
     try {
       await onSave(formData);
-      toast.success(
-        investment
-          ? "Investment updated successfully"
-          : "Investment logged successfully",
-      );
+      toast.success(investment ? "Investment saved" : "Investment added");
       onClose();
-    } catch {
-      // toast.error("Failed to save investment");
+    } catch (error) {
+      toast.error(getErrorMessage(error, "Could not save the investment"));
     } finally {
       setIsSaving(false);
     }
@@ -112,7 +109,7 @@ export function AddInvestmentModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={investment ? "Asset Strategy" : "New Investment"}
+      title={investment ? "Edit investment" : "Add investment"}
       maxWidth="max-w-sm"
       footer={
         <div className="flex gap-3 w-full">
@@ -130,15 +127,15 @@ export function AddInvestmentModal({
             className="flex-[2]"
             leftIcon={<TrendingUp className="w-4 h-4" />}
           >
-            Save Investment
+            Save
           </Button>
         </div>
       }
     >
       <div className="space-y-4">
         <div className="space-y-1.5">
-          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-            Investment Name / Ticker
+          <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+            Name
           </label>
           <Input
             type="text"
@@ -146,24 +143,22 @@ export function AddInvestmentModal({
             onChange={(e) =>
               setFormData({ ...formData, assetName: e.target.value })
             }
-            placeholder="e.g. Apple, Bitcoin, NIFTY 50"
-            className="h-10 text-xs"
+            placeholder="e.g. Nifty 50 index fund"
           />
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-            Category
+          <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+            Type
           </label>
           <NativeSelect
             value={formData.assetType}
             onChange={(e) =>
               setFormData({ ...formData, assetType: e.target.value })
             }
-            className="h-10 text-xs"
           >
             <option value="" disabled>
-              Select Category
+              Choose a type
             </option>
             {assetTypes.map((type) => (
               <option key={type.id} value={type.id}>
@@ -175,29 +170,28 @@ export function AddInvestmentModal({
 
         <div className="flex flex-wrap gap-3">
           <div className="flex-1 min-w-[120px] space-y-1.5">
-            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-              Invested Amount (Basis)
+            <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+              Invested (₹)
             </label>
             <AmountInput
               value={formData.investedAmount}
               onChange={(val) =>
                 setFormData({ ...formData, investedAmount: val })
               }
-              placeholder="0.00"
+              placeholder="0"
               disabled={isSaving}
             />
           </div>
           <div className="flex-1 min-w-[120px] space-y-1.5">
-            <label className="text-[10px] font-black text-emerald-500 uppercase tracking-widest pl-1">
-              Current Value
+            <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+              Value today (₹)
             </label>
             <AmountInput
               value={formData.currentAmount}
               onChange={(val) =>
                 setFormData({ ...formData, currentAmount: val })
               }
-              placeholder="0.00"
-              className="bg-emerald-50 dark:bg-emerald-500/10 text-emerald-500 ring-emerald-500/20 focus:ring-emerald-500"
+              placeholder="0"
             />
           </div>
         </div>
@@ -228,11 +222,11 @@ export function AddInvestmentModal({
             />
           </button>
           <div className="flex flex-col">
-            <label className="text-[10px] font-black text-slate-700 dark:text-slate-300 uppercase tracking-widest leading-none">
-              Exclude from Analytics
+            <label className="block leading-none text-[13px] font-medium text-slate-600 dark:text-slate-300">
+              Leave out of totals
             </label>
-            <span className="text-[8px] text-slate-400 font-medium">
-              Hides investment from net worth & dashboard
+            <span className="text-xs text-slate-400 font-medium">
+              Not counted in net worth, totals or past charts
             </span>
           </div>
         </div>

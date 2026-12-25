@@ -66,15 +66,15 @@ export function ConfirmModal({
         </div>
       }
     >
-      <div className="flex flex-col items-center text-center p-2">
-        <div
-          className={`w-12 h-12 rounded-full flex items-center justify-center mb-4 ${isDestructive ? "bg-rose-500/10 text-rose-500" : "bg-primary/10 text-primary"}`}
+      <div className="flex items-start gap-3">
+        <span
+          className={`flex size-10 shrink-0 items-center justify-center rounded-full ${isDestructive ? "bg-rose-500/10 text-rose-500" : "bg-primary/10 text-primary"}`}
         >
-          <AlertTriangle className="w-6 h-6" />
-        </div>
-        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest leading-loose">
+          <AlertTriangle className="size-5" />
+        </span>
+        <div className="min-w-0 pt-2 text-sm leading-relaxed break-words text-slate-600 dark:text-slate-300">
           {message}
-        </p>
+        </div>
       </div>
     </Modal>
   );

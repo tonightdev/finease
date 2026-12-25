@@ -9,6 +9,23 @@ import { FinancialGoal } from '@repo/types';
 import { FirebaseAdminService } from '../common/services/firebase-admin.service';
 import { ActivityLogService } from '../common/services/activity-log.service';
 import { TransactionsService } from './transactions.service';
+import {
+  parseAmount,
+  parseDate,
+  parseId,
+  parseText,
+  pick,
+} from '../common/validation';
+
+const EDITABLE_FIELDS = [
+  'name',
+  'targetAmount',
+  'currentAmount',
+  'targetDate',
+  'startDate',
+  'category',
+  'icon',
+] as const;
 
 @Injectable()
 export class GoalService {
@@ -39,9 +56,43 @@ export class GoalService {
       .filter((goal) => !goal.deletedAt);
   }
 
-  async create(goal: Partial<FinancialGoal>): Promise<FinancialGoal> {
+  /** Keeps only editable fields and checks every value that is present. */
+  private sanitize(goal: Partial<FinancialGoal>): Partial<FinancialGoal> {
+    const clean = pick(goal, EDITABLE_FIELDS);
+    if (clean.name !== undefined) {
+      clean.name = parseText(clean.name, 'Goal name', 100);
+    }
+    if (clean.targetAmount !== undefined) {
+      clean.targetAmount = parseAmount(clean.targetAmount, 'Target amount', {
+        min: 1,
+      });
+    }
+    if (clean.currentAmount !== undefined) {
+      clean.currentAmount = parseAmount(clean.currentAmount, 'Saved amount', {
+        min: 0,
+      });
+    }
+    if (clean.icon !== undefined) clean.icon = parseId(clean.icon, 'Icon');
+    if (clean.targetDate !== undefined) {
+      parseDate(clean.targetDate, 'Target date');
+    }
+    if (clean.startDate !== undefined) parseDate(clean.startDate, 'Start date');
+    return clean;
+  }
+
+  async create(input: Partial<FinancialGoal>): Promise<FinancialGoal> {
+    // A new goal needs these three; the checks explain what is missing.
+    parseText(input.name, 'Goal name', 100);
+    parseAmount(input.targetAmount, 'Target amount', { min: 1 });
+    parseDate(input.targetDate, 'Target date');
+    const goal = this.sanitize(input);
+    const currentAmount = goal.currentAmount ?? 0;
     const docRef = await this.collection.add({
       ...goal,
+      userId: input.userId,
+      currentAmount,
+      // Progress entered by hand is the opening amount for later transfers.
+      initialAmount: currentAmount,
       deletedAt: null,
       startDate: goal.startDate || new Date().toISOString(),
     });
@@ -67,7 +118,7 @@ export class GoalService {
     userId?: string,
   ): Promise<FinancialGoal> {
     const doc = await this.collection.doc(id).get();
-    if (!doc.exists) {
+    if (!doc.exists || doc.data()?.deletedAt) {
       throw new NotFoundException(`Goal with ID ${id} not found`);
     }
 
@@ -76,10 +127,7 @@ export class GoalService {
       throw new ForbiddenException('Access denied to this goal');
     }
 
-    const sanitizedGoal = { ...goal };
-    delete sanitizedGoal.id;
-    delete sanitizedGoal.userId;
-    delete (sanitizedGoal as Record<string, unknown>).createdAt;
+    const sanitizedGoal = this.sanitize(goal);
 
     if (
       sanitizedGoal.currentAmount !== undefined &&
@@ -152,44 +200,5 @@ export class GoalService {
         description: `Deleted goal: ${goalData.name}`,
       });
     }
-  }
-
-  calculateMonthlyRequirement(goal: FinancialGoal): number {
-    const now = new Date();
-    const targetDate = new Date(goal.targetDate);
-
-    // Calculate months remaining
-    const monthsDiff =
-      (targetDate.getFullYear() - now.getFullYear()) * 12 +
-      (targetDate.getMonth() - now.getMonth());
-
-    if (monthsDiff <= 0) return 0;
-
-    const remainingAmount = goal.targetAmount - goal.currentAmount;
-    if (remainingAmount <= 0) return 0;
-
-    return Math.ceil(remainingAmount / monthsDiff);
-  }
-
-  getGoalHealth(goal: FinancialGoal): 'ahead' | 'behind' | 'ontrack' {
-    const now = new Date();
-    const startDate = new Date(goal.startDate);
-    const targetDate = new Date(goal.targetDate);
-
-    if (!startDate || !targetDate) return 'ontrack';
-
-    const totalDuration = targetDate.getTime() - startDate.getTime();
-    const elapsed = now.getTime() - startDate.getTime();
-
-    if (totalDuration <= 0) return 'ontrack';
-
-    const expectedPercentage = (elapsed / totalDuration) * 100;
-    const actualPercentage = (goal.currentAmount / goal.targetAmount) * 100;
-
-    const diff = actualPercentage - expectedPercentage;
-
-    if (diff > 5) return 'ahead';
-    if (diff < -5) return 'behind';
-    return 'ontrack';
   }
 }

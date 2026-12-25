@@ -2,16 +2,18 @@
 
 import React, { useState, useRef, useCallback } from "react";
 import { Loader2, ArrowDown } from "lucide-react";
+import { useDispatch, useStore } from "react-redux";
+import toast from "react-hot-toast";
+import type { AppDispatch, RootState } from "@/store";
 import { haptics } from "@/lib/haptics";
-
-interface PullToRefreshProps {
-  onRefresh: () => Promise<void>;
-  children: React.ReactNode;
-}
+import { refreshData } from "@/lib/refresh";
 
 const PULL_THRESHOLD = 64;
 
-export function PullToRefresh({ onRefresh, children }: PullToRefreshProps) {
+/** Pull down at the top of a page to load the latest figures. */
+export function PullToRefresh({ children }: { children: React.ReactNode }) {
+  const dispatch = useDispatch<AppDispatch>();
+  const store = useStore<RootState>();
   const [pullY, setPullY] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const startYRef = useRef(0);
@@ -20,6 +22,9 @@ export function PullToRefresh({ onRefresh, children }: PullToRefreshProps) {
 
   const handleTouchStart = useCallback(
     (e: React.TouchEvent) => {
+      const target = e.target as HTMLElement;
+      // Swiping a dialog down closes the dialog, nothing else.
+      if (target.closest('[role="dialog"]')) return;
       if (window.scrollY === 0 && !isRefreshing) {
         startYRef.current = e.touches[0]?.clientY || 0;
         isPullingRef.current = true;
@@ -63,8 +68,13 @@ export function PullToRefresh({ onRefresh, children }: PullToRefreshProps) {
       setPullY(48); // lock height while refreshing
 
       try {
-        await onRefresh();
-        haptics.success();
+        const complete = await refreshData(dispatch, store.getState);
+        if (complete) haptics.success();
+        else {
+          toast.error("Could not refresh everything. Try again.", {
+            id: "refresh",
+          });
+        }
       } finally {
         setTimeout(() => {
           setIsRefreshing(false);
@@ -74,7 +84,7 @@ export function PullToRefresh({ onRefresh, children }: PullToRefreshProps) {
     } else {
       setPullY(0);
     }
-  }, [pullY, isRefreshing, onRefresh]);
+  }, [pullY, isRefreshing, dispatch, store]);
 
   return (
     <div

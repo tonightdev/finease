@@ -7,7 +7,6 @@ import {
   ShieldAlert,
   FileText,
   Activity,
-  Calendar,
   CheckCircle2,
 } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
@@ -15,7 +14,9 @@ import { Expiry } from "@repo/types";
 import { Button } from "@/components/ui/Button";
 import { AmountInput } from "@/components/ui/AmountInput";
 import { Input } from "@/components/ui/Input";
+import { DateInput } from "@/components/ui/DateInput";
 import toast from "react-hot-toast";
+import { getErrorMessage } from "@/lib/validation";
 
 interface AddExpiryModalProps {
   isOpen: boolean;
@@ -93,8 +94,8 @@ export function AddExpiryModal({
         metadata: expiry?.metadata || {},
       });
       onClose();
-    } catch {
-      // Error handled by parent toast
+    } catch (error) {
+      toast.error(getErrorMessage(error, "Could not save the expiry"));
     } finally {
       setIsSaving(false);
     }
@@ -104,7 +105,7 @@ export function AddExpiryModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={expiry ? "Edit Expiry" : "New Expiry"}
+      title={expiry ? "Edit expiry" : "Add expiry"}
       maxWidth="max-w-sm sm:max-w-md"
       footer={
         <div className="flex gap-2.5 w-full">
@@ -112,7 +113,7 @@ export function AddExpiryModal({
             type="button"
             variant="secondary"
             onClick={onClose}
-            className="flex-1 h-11 sm:h-10 rounded-xl font-bold text-xs uppercase tracking-wider"
+            className="flex-1"
             disabled={isSaving}
           >
             Cancel
@@ -121,10 +122,10 @@ export function AddExpiryModal({
             type="button"
             onClick={() => handleSave()}
             isLoading={isSaving}
-            className="flex-[2] h-11 sm:h-10 rounded-xl font-bold text-xs uppercase tracking-wider"
+            className="flex-[2]"
             leftIcon={<CheckCircle2 className="w-4 h-4" />}
           >
-            {expiry ? "Update Expiry" : "Save Expiry"}
+            {expiry ? "Save changes" : "Add expiry"}
           </Button>
         </div>
       }
@@ -132,8 +133,8 @@ export function AddExpiryModal({
       <form onSubmit={handleSave} className="space-y-3.5 sm:space-y-4">
         {/* Expiry Name */}
         <div className="space-y-1.5">
-          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-            Expiry Name
+          <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+            Name
           </label>
           <div className="relative group">
             <Input
@@ -142,8 +143,8 @@ export function AddExpiryModal({
               onChange={(e) =>
                 setFormData({ ...formData, name: e.target.value })
               }
-              placeholder="e.g. Life Insurance, Passport, Driving License"
-              className="h-11 sm:h-10 pl-10 sm:pl-10 pr-3 text-xs sm:text-sm font-bold bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-xl focus:ring-2 focus:ring-primary focus:border-transparent placeholder:text-slate-400 placeholder:text-xs placeholder:font-normal"
+              placeholder="e.g. Life insurance, passport"
+              className="pl-10 sm:pl-10 pr-3"
               autoFocus
             />
             <Bell className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-slate-400 group-focus-within:text-primary transition-colors pointer-events-none" />
@@ -152,8 +153,8 @@ export function AddExpiryModal({
 
         {/* Category (Interactive Pills) */}
         <div className="space-y-1.5">
-          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-            Category
+          <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+            Type
           </label>
           <div className="grid grid-cols-3 gap-2">
             {[
@@ -172,14 +173,14 @@ export function AddExpiryModal({
                       type: cat.id as Expiry["type"],
                     })
                   }
-                  className={`h-11 sm:h-10 rounded-xl border flex items-center justify-center gap-1.5 transition-all cursor-pointer font-bold select-none ${
+                  className={`h-11 rounded-xl border flex items-center justify-center gap-1 sm:gap-1.5 px-1 transition-all cursor-pointer font-semibold select-none ${
                     isSelected
                       ? "bg-primary text-white border-primary shadow-sm shadow-primary/25"
                       : "bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-white/10 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-white/20"
                   }`}
                 >
                   <cat.icon className="size-3.5 shrink-0" />
-                  <span className="text-[10px] uppercase tracking-wider">
+                  <span className="text-[13px] whitespace-nowrap">
                     {cat.label}
                   </span>
                 </button>
@@ -191,11 +192,11 @@ export function AddExpiryModal({
         {/* Renewal Amount */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between px-1">
-            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-              Renewal Amount (₹)
+            <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+              Renewal cost (₹)
             </label>
-            <span className="text-[8px] font-bold text-slate-400 uppercase tracking-wider">
-              Optional (0 if none)
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              Optional
             </span>
           </div>
           <div className="relative group">
@@ -204,9 +205,9 @@ export function AddExpiryModal({
               onChange={(val) =>
                 setFormData({ ...formData, renewalAmount: val })
               }
-              placeholder="0.00"
+              placeholder="0"
               disabled={isSaving}
-              className="h-11 sm:h-10 pl-10 sm:pl-10 pr-3 text-xs sm:text-sm font-bold bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 ring-0 focus:ring-2 focus:ring-primary focus:border-transparent rounded-xl placeholder:text-slate-400 placeholder:text-xs placeholder:font-normal"
+              className="pl-10 sm:pl-10 pr-3"
             />
             <IndianRupee className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-slate-400 group-focus-within:text-primary transition-colors pointer-events-none" />
           </div>
@@ -214,21 +215,16 @@ export function AddExpiryModal({
 
         {/* Expiry Date */}
         <div className="space-y-1.5">
-          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-            Expiry Date
+          <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+            Expiry date
           </label>
-          <div className="relative group">
-            <input
-              type="date"
-              value={formData.expiryDate}
-              onChange={(e) =>
-                setFormData({ ...formData, expiryDate: e.target.value })
-              }
-              disabled={isSaving}
-              className="w-full h-11 sm:h-10 pl-10 sm:pl-10 pr-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-xl focus:ring-2 focus:ring-primary focus:border-transparent transition-all outline-none text-xs sm:text-sm font-bold text-slate-900 dark:text-white disabled:opacity-50 appearance-none"
-            />
-            <Calendar className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-slate-400 group-focus-within:text-primary transition-colors pointer-events-none" />
-          </div>
+          <DateInput
+            value={formData.expiryDate}
+            onChange={(e) =>
+              setFormData({ ...formData, expiryDate: e.target.value })
+            }
+            disabled={isSaving}
+          />
         </div>
       </form>
     </Modal>

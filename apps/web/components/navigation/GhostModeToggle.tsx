@@ -5,6 +5,8 @@ import { useSelector, useDispatch } from "react-redux";
 import { RootState, AppDispatch } from "@/store";
 import { toggleGhostMode } from "@/store/slices/uiSlice";
 import { Eye, EyeOff } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { HEADER_ICON } from "@/components/navigation/headerIcon";
 
 const CURRENCY_REGEX =
   /([+-]?\s*₹\s*[\d,]+(\.\d+)?(\s*[kKmMbB])?(\s*\/mo|\s*\/yr)?)/g;
@@ -146,22 +148,18 @@ export function GhostModeToggle() {
     <button
       type="button"
       onClick={() => dispatch(toggleGhostMode())}
-      className={`flex items-center justify-center size-9 rounded-xl transition-colors cursor-pointer ${
-        ghostMode
-          ? "bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 shadow-sm shadow-emerald-500/10"
-          : "bg-slate-100 dark:bg-white/5 text-slate-500 hover:text-slate-900 dark:hover:text-white"
-      }`}
-      title={
-        ghostMode
-          ? "Ghost Mode Active: All figures cloaked (⌘+Shift+H)"
-          : "Ghost Mode: Cloak balances in public (⌘+Shift+H)"
-      }
-      aria-label="Toggle Ghost Mode"
+      className={cn(
+        HEADER_ICON,
+        ghostMode && "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
+      )}
+      title={ghostMode ? "Show amounts" : "Hide amounts"}
+      aria-label={ghostMode ? "Show amounts" : "Hide amounts"}
+      aria-pressed={ghostMode}
     >
       {ghostMode ? (
-        <EyeOff className="w-4 h-4 text-emerald-500" />
+        <EyeOff className="size-[18px]" />
       ) : (
-        <Eye className="w-4 h-4" />
+        <Eye className="size-[18px]" />
       )}
     </button>
   );

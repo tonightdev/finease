@@ -1,6 +1,6 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  transpilePackages: ["@repo/ui", "@repo/types"],
+  transpilePackages: ["@repo/types"],
   experimental: {
     optimizePackageImports: [
       "lucide-react",
@@ -8,6 +8,16 @@ const nextConfig = {
       "framer-motion",
       "recharts",
     ],
+  },
+  async redirects() {
+    // The transactions pages were removed; old bookmarks land on the dashboard.
+    return [
+      {
+        source: "/transactions/:path*",
+        destination: "/dashboard",
+        permanent: false,
+      },
+    ];
   },
   async headers() {
     return [

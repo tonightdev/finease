@@ -1,8 +1,13 @@
 import * as admin from 'firebase-admin';
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { FirebaseAdminService } from '../common/services/firebase-admin.service';
 import { YearlyExpense, ActivityType } from '@repo/types';
 import { ActivityLogService } from '../common/services/activity-log.service';
+import { parseAmount, parseText } from '../common/validation';
 import { AccountsService } from './accounts.service';
 import { StrategyService } from './strategy.service';
 
@@ -63,24 +68,45 @@ export class YearlyExpensesService {
 
     // Hydrate account name
     try {
-      const account = await this.accountsService.findOne(item.accountId);
+      const account = await this.accountsService.findOne(
+        item.accountId,
+        userId,
+      );
       return { ...item, accountName: account.name };
     } catch {
       return { ...item, accountName: 'Unlinked Node' };
     }
   }
 
+  /** Months are saved as 0 to 12 because older entries used both styles. */
+  private parseMonth(month: unknown): number | null {
+    if (month === undefined || month === null) return null;
+    const value = Number(month);
+    if (!Number.isInteger(value) || value < 0 || value > 12) {
+      throw new BadRequestException('Month is not valid');
+    }
+    return value;
+  }
+
   async create(
     userId: string,
     data: Partial<YearlyExpense>,
   ): Promise<YearlyExpense> {
+    const title = parseText(data.title, 'Title');
+    const yearlyAmount = parseAmount(data.yearlyAmount, 'Yearly amount', {
+      min: 0.01,
+    });
+    const month = this.parseMonth(data.month);
     const docRef = this.collection.doc();
     const now = new Date().toISOString();
 
     let accountName = data.accountName;
     if (!accountName && data.accountId) {
       try {
-        const account = await this.accountsService.findOne(data.accountId);
+        const account = await this.accountsService.findOne(
+          data.accountId,
+          userId,
+        );
         accountName = account.name;
       } catch {
         accountName = 'Unlinked Node';
@@ -90,12 +116,9 @@ export class YearlyExpensesService {
     const newExpense: YearlyExpense = {
       id: docRef.id,
       userId,
-      title: data.title || '',
-      yearlyAmount: Number(data.yearlyAmount || 0),
-      month:
-        data.month !== undefined && data.month !== null
-          ? Number(data.month)
-          : null,
+      title,
+      yearlyAmount,
+      month,
       accountId: data.accountId || '',
       ...(accountName ? { accountName } : {}),
       createdAt: now,
@@ -133,15 +156,24 @@ export class YearlyExpensesService {
 
     const prevState = { id: doc.id, ...doc.data() } as YearlyExpense;
     const finalUpdate: admin.firestore.UpdateData<YearlyExpense> = {};
-    if (data.title !== undefined) finalUpdate.title = data.title;
+    if (data.title !== undefined)
+      finalUpdate.title = parseText(data.title, 'Title');
     if (data.yearlyAmount !== undefined)
-      finalUpdate.yearlyAmount = Number(data.yearlyAmount);
-    if (data.month !== undefined)
-      finalUpdate.month = data.month !== null ? Number(data.month) : null;
+      finalUpdate.yearlyAmount = parseAmount(
+        data.yearlyAmount,
+        'Yearly amount',
+        { min: 0.01 },
+      );
+    if (data.month !== undefined) {
+      finalUpdate.month = this.parseMonth(data.month);
+    }
     if (data.accountId !== undefined) {
       finalUpdate.accountId = data.accountId;
       try {
-        const account = await this.accountsService.findOne(data.accountId);
+        const account = await this.accountsService.findOne(
+          data.accountId,
+          userId,
+        );
         finalUpdate.accountName = account.name;
       } catch {
         finalUpdate.accountName = 'Unlinked Node';

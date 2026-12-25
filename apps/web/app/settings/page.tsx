@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, Suspense } from "react";
+import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -39,55 +39,55 @@ const SETTINGS_TABS: SettingsTabItem[] = [
     id: "profile",
     label: "Profile",
     icon: User,
-    subtitle: "Manage your primary account credentials",
+    subtitle: "Your name, contact details and budget targets",
   },
   {
     id: "accounts",
     label: "Accounts",
     icon: Wallet,
-    subtitle: "Manage your bank, cash, and card accounts",
+    subtitle: "Your bank, cash and card accounts",
   },
   {
     id: "categories",
     label: "Categories",
     icon: Tag,
-    subtitle: "Manage spending and income categories",
+    subtitle: "Groups for your income and spending",
   },
   {
     id: "vault",
-    label: "Password Protector",
+    label: "Passwords",
     icon: KeyRound,
-    subtitle: "Store encrypted IDs, passwords, and logins",
+    subtitle: "Your logins and passwords, encrypted",
   },
   {
     id: "preferences",
     label: "Preferences",
     icon: SettingsIcon,
-    subtitle: "Configure appearance and system preferences",
+    subtitle: "How the app looks",
   },
   {
     id: "security",
     label: "Security",
     icon: Shield,
-    subtitle: "Manage active sessions and security credentials",
+    subtitle: "App lock, notifications and signed-in devices",
   },
   {
     id: "identities",
-    label: "Switch Account",
+    label: "Switch account",
     icon: UserPlus,
-    subtitle: "Switch between linked user accounts",
+    subtitle: "Use more than one login on this device",
   },
   {
     id: "data",
-    label: "Data & Export",
+    label: "Export data",
     icon: Database,
-    subtitle: "Export and backup your financial data",
+    subtitle: "Download a copy of your data",
   },
   {
     id: "mobile",
-    label: "Widgets & Shortcuts",
+    label: "Widgets",
     icon: Smartphone,
-    subtitle: "Configure iOS Shortcuts, Siri, and Home Screen widgets",
+    subtitle: "Siri, phone shortcuts and home screen widgets",
   },
 ];
 
@@ -99,50 +99,30 @@ const ADMIN_RESTRICTED_TABS: SettingsTabId[] = [
 ];
 
 function SettingsPageContent() {
-  const [activeTab, setActiveTab] = useState<SettingsTabId>("profile");
   const searchParams = useSearchParams();
   const { user, loading: authLoading } = useAuth();
-
   const isAdmin = user?.role === "admin";
-
-  // Filter tabs for admin users
   const availableTabs = isAdmin
     ? SETTINGS_TABS.filter((tab) => !ADMIN_RESTRICTED_TABS.includes(tab.id))
     : SETTINGS_TABS;
 
-  // Synchronize active tab with URL ?tab= parameter and enforce role restrictions
-  useEffect(() => {
-    const rawTabParam = searchParams.get("tab");
-    const tabParam = rawTabParam
-      ? (rawTabParam.toLowerCase() as SettingsTabId)
-      : null;
-    const allowedTabIds = availableTabs.map((t) => t.id);
+  // The address decides the tab, so links, back and reload all agree.
+  const param = searchParams.get("tab")?.toLowerCase();
+  const activeTab =
+    availableTabs.find((tab) => tab.id === param)?.id ?? "profile";
+  const openTab = (id: SettingsTabId) => {
+    window.history.replaceState(null, "", `/settings?tab=${id}`);
+    window.scrollTo({ top: 0, behavior: "instant" });
+  };
 
-    if (tabParam && allowedTabIds.includes(tabParam)) {
-      setActiveTab(tabParam);
-    } else if (isAdmin && ADMIN_RESTRICTED_TABS.includes(activeTab)) {
-      setActiveTab("profile");
-    }
-  }, [searchParams, availableTabs, isAdmin, activeTab]);
-
+  const move = (step: number) => {
+    const next =
+      availableTabs[availableTabs.findIndex((t) => t.id === activeTab) + step];
+    if (next) openTab(next.id);
+  };
   const swipeHandlers = useSwipe({
-    onSwipeLeft: () => {
-      const allowedTabIds = availableTabs.map((t) => t.id);
-      const currentIndex = allowedTabIds.indexOf(activeTab);
-      if (
-        currentIndex < allowedTabIds.length - 1 &&
-        allowedTabIds[currentIndex + 1]
-      ) {
-        setActiveTab(allowedTabIds[currentIndex + 1]!);
-      }
-    },
-    onSwipeRight: () => {
-      const allowedTabIds = availableTabs.map((t) => t.id);
-      const currentIndex = allowedTabIds.indexOf(activeTab);
-      if (currentIndex > 0 && allowedTabIds[currentIndex - 1]) {
-        setActiveTab(allowedTabIds[currentIndex - 1]!);
-      }
-    },
+    onSwipeLeft: () => move(1),
+    onSwipeRight: () => move(-1),
   });
 
   if (authLoading) {
@@ -179,15 +159,17 @@ function SettingsPageContent() {
     <PageContainer>
       <PageHeader
         title="Settings"
-        subtitle="Account Preferences, Security & Data Management"
+        subtitle={
+          availableTabs.find((tab) => tab.id === activeTab)?.subtitle ?? ""
+        }
       />
 
-      <div className="flex flex-col lg:flex-row items-start gap-2 mt-0">
+      <div className="flex flex-col lg:flex-row items-start gap-3 lg:gap-5">
         {/* Reusable Sidebar Navigation (Desktop list + Mobile select) */}
         <SettingsSidebar
           tabs={availableTabs}
           activeTab={activeTab}
-          onTabChange={setActiveTab}
+          onTabChange={openTab}
         />
 
         {/* Dynamic Sub-Page Content Area with Mobile Horizontal Swipe Gesture */}

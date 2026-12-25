@@ -38,7 +38,6 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
     // User route protection: Kicking admins out of regular user routes
     const USER_ONLY_ROUTES = [
       "/dashboard",
-      "/transactions",
       "/accounts",
       "/portfolio",
       "/goals",
@@ -92,7 +91,6 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
     }
     const USER_ONLY_ROUTES = [
       "/dashboard",
-      "/transactions",
       "/accounts",
       "/portfolio",
       "/goals",

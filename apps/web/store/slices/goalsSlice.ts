@@ -87,16 +87,7 @@ export const goalsSlice = createSlice({
       })
       .addCase(deleteGoalAction.fulfilled, (state, action) => {
         state.items = state.items.filter((g) => g.id !== action.payload);
-      })
-      .addMatcher(
-        (action) =>
-          action.type.startsWith("transactions/") &&
-          action.type.endsWith("/fulfilled") &&
-          action.type !== "transactions/fetchAll/fulfilled",
-        (state) => {
-          state.lastFetched = null;
-        },
-      );
+      });
   },
 });
 

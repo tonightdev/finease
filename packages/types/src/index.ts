@@ -9,6 +9,7 @@ export interface User {
   phone?: string;
   monthStartDate?: number;
   role: UserRole;
+  status?: "active" | "inactive";
   createdAt: string;
   budgetTargets?: {
     needs: number;
@@ -22,6 +23,8 @@ export interface User {
     theme?: "light" | "dark" | "system";
     language?: string;
     currency?: string;
+    /** The widgets on Home, by id: their order and which are hidden. */
+    homeWidgets?: { order: string[]; hidden: string[] };
   };
 }
 
@@ -44,6 +47,10 @@ export interface Account {
   initialAmount?: number;
   repaidCapital?: number;
   burnedInterest?: number;
+  /** Opening totals before any transaction. Managed by the API only. */
+  investedBase?: number | null;
+  repaidBase?: number | null;
+  interestBase?: number | null;
   minimumBalance?: number;
   maxLimit?: number;
   currency: string;
@@ -79,6 +86,8 @@ export interface Category {
   color: string;
   type?: "expense" | "income";
   parentType?: CategoryParentType;
+  /** One of the icon ids in the web app; without it the name decides. */
+  icon?: string;
   deletedAt?: string | null;
 }
 
@@ -123,40 +132,6 @@ export interface Transaction {
   balanceAfter?: number;
   toBalanceAfter?: number;
   deletedAt?: string | null;
-}
-
-export interface DashboardStats {
-  netWorth: number;
-  totalAssets: number;
-  totalLiabilities: number;
-  netWorthHistory: { month: string; value: number }[];
-  assetAllocation: { name: string; value: number; color: string }[];
-  goalPacing: {
-    goalId: string;
-    goalName: string;
-    actualPercentage: number;
-    expectedPercentage: number;
-    status: "ahead" | "behind" | "ontrack";
-  }[];
-}
-export interface TransactionImportMapping {
-  date: string;
-  description: string;
-  amount_single?: string;
-  amount_debit?: string;
-  amount_credit?: string;
-  category?: string;
-  type?: string;
-}
-
-export type TransactionImportStage =
-  | "upload"
-  | "password"
-  | "mapping"
-  | "review";
-
-export interface RawTransactionData {
-  [key: string]: string;
 }
 
 export interface AdminStats {
@@ -218,9 +193,11 @@ export interface YearlyExpense {
 }
 
 export interface UserSession {
-  id: string; // Document ID (usually same as token or random ID)
+  id: string; // Public session id, not the token
   userId: string;
-  token: string;
+  /** Only stored on the server; never sent to the app. */
+  token?: string;
+  isCurrent?: boolean;
   expiresAt: string;
   createdAt: string;
   lastActiveAt: string;

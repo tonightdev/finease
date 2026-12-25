@@ -59,11 +59,9 @@ function loadPreloadedState() {
     if (parsed.accounts) {
       parsed.accounts.loading = false;
       parsed.accounts.error = null;
-      parsed.accounts.debriefLoading = false;
       parsed.accounts.snapshotsLoading = false;
       parsed.accounts.lastFetched = null;
       parsed.accounts.snapshotsLastFetched = null;
-      parsed.accounts.debriefLastFetched = null;
     }
     if (parsed.transactions) {
       parsed.transactions.loading = false;
@@ -145,6 +143,8 @@ if (typeof window !== "undefined") {
     if (saveTimeout) clearTimeout(saveTimeout);
     saveTimeout = setTimeout(() => {
       try {
+        // Signed out: saving now would leave figures behind on the device.
+        if (!localStorage.getItem("finease_token")) return;
         const state = store.getState();
         const cache = {
           accounts: state.accounts,

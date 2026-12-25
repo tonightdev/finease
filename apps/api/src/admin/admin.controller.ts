@@ -7,6 +7,8 @@ import {
   Param,
   UseGuards,
   Delete,
+  BadRequestException,
+  NotFoundException,
 } from '@nestjs/common';
 import { AuthGuard } from '../common/guards/auth.guard';
 import { AdminGuard } from '../common/guards/admin.guard';
@@ -17,6 +19,31 @@ import { User, AdminStats, ActivityType } from '@repo/types';
 import type { RequestWithUser } from '../common/interfaces/request.interface';
 import { ActivityLogService } from '../common/services/activity-log.service';
 import { Req } from '@nestjs/common';
+
+/** Collections whose deleted items an admin can view and erase. */
+const PURGEABLE_COLLECTIONS = [
+  'accounts',
+  'transactions',
+  'goals',
+  'categories',
+  'asset_classes',
+  'reminders',
+  'yearly_expenses',
+  'expiries',
+  'simulations',
+];
+
+/** Everything stored per user, for complete removal. */
+const USER_COLLECTIONS = [
+  ...PURGEABLE_COLLECTIONS,
+  'wealth_snapshots',
+  'vault_items',
+  'activity_logs',
+  'sessions',
+];
+
+/** Collections holding one document per user, named after the user. */
+const USER_DOCUMENTS = ['strategies', 'vault_settings'];
 
 @Controller('admin')
 @UseGuards(AuthGuard, AdminGuard)
@@ -41,9 +68,35 @@ export class AdminController {
   @Put('users/:uid')
   async updateUser(
     @Param('uid') uid: string,
-    @Body() data: Partial<User>,
+    @Body() data: { role?: string; status?: string },
+    @Req() req: RequestWithUser,
   ): Promise<User> {
-    return this.usersService.update(uid, data);
+    const updates: Pick<Partial<User>, 'role' | 'status'> = {};
+    if (data.role !== undefined) {
+      if (data.role !== 'user' && data.role !== 'admin') {
+        throw new BadRequestException('Unknown role');
+      }
+      updates.role = data.role;
+    }
+    if (data.status !== undefined) {
+      if (data.status !== 'active' && data.status !== 'inactive') {
+        throw new BadRequestException('Unknown status');
+      }
+      updates.status = data.status;
+    }
+    if (Object.keys(updates).length === 0) {
+      throw new BadRequestException('Nothing to update');
+    }
+    const losesAccess =
+      updates.status === 'inactive' || updates.role === 'user';
+    if (losesAccess && uid === req.user.uid) {
+      throw new BadRequestException('You cannot remove your own access');
+    }
+
+    const user = await this.usersService.update(uid, updates);
+    // The role travels inside the token, so old tokens must stop working.
+    if (losesAccess) await this.authService.revokeAllSessions(uid);
+    return user;
   }
 
   @Get('stats')
@@ -61,14 +114,7 @@ export class AdminController {
     @Param('uid') uid: string,
   ): Promise<Record<string, any>[]> {
     const db = this.usersService.getFirestore();
-    const collections = [
-      'accounts',
-      'transactions',
-      'goals',
-      'categories',
-      'asset_classes',
-      'reminders',
-    ];
+    const collections = PURGEABLE_COLLECTIONS;
     const results: Record<string, any>[] = [];
 
     for (const collectionName of collections) {
@@ -92,44 +138,13 @@ export class AdminController {
     return results;
   }
 
-  @Delete('purge/:collection/:id')
-  async purgeItem(
-    @Param('collection') collection: string,
-    @Param('id') id: string,
-    @Req() req: RequestWithUser,
-  ) {
-    const db = this.usersService.getFirestore();
-    const doc = await db.collection(collection).doc(id).get();
-    const itemData = doc.exists ? doc.data() : null;
-
-    await db.collection(collection).doc(id).delete();
-
-    await this.activityLogService.logActivity({
-      userId: req.user.uid,
-      action: 'delete' as ActivityType,
-      entityType: collection,
-      entityId: id,
-      description: `Admin purged item ${id} from ${collection}`,
-      previousState: itemData,
-    });
-
-    return { message: `Item ${id} purged from ${collection}` };
-  }
-
   @Delete('purge/user/:uid')
   async purgeUserRecords(
     @Param('uid') uid: string,
     @Req() req: RequestWithUser,
   ) {
     const db = this.usersService.getFirestore();
-    const collections = [
-      'accounts',
-      'transactions',
-      'goals',
-      'categories',
-      'asset_classes',
-      'reminders',
-    ];
+    const collections = PURGEABLE_COLLECTIONS;
     let totalPurged = 0;
 
     for (const collectionName of collections) {
@@ -168,22 +183,41 @@ export class AdminController {
     };
   }
 
+  @Delete('purge/:collection/:id')
+  async purgeItem(
+    @Param('collection') collection: string,
+    @Param('id') id: string,
+    @Req() req: RequestWithUser,
+  ) {
+    if (!PURGEABLE_COLLECTIONS.includes(collection)) {
+      throw new BadRequestException('This collection cannot be purged');
+    }
+    const db = this.usersService.getFirestore();
+    const doc = await db.collection(collection).doc(id).get();
+    const itemData = doc.data();
+    if (!itemData) throw new NotFoundException('Item not found');
+    if (!itemData.deletedAt) {
+      throw new BadRequestException('Only deleted items can be purged');
+    }
+
+    await db.collection(collection).doc(id).delete();
+
+    await this.activityLogService.logActivity({
+      userId: req.user.uid,
+      action: 'delete' as ActivityType,
+      entityType: collection,
+      entityId: id,
+      description: `Admin purged item ${id} from ${collection}`,
+      previousState: itemData,
+    });
+
+    return { message: `Item ${id} purged from ${collection}` };
+  }
+
   @Delete('users/:uid')
   async hardDeleteUser(@Param('uid') uid: string, @Req() req: RequestWithUser) {
     const db = this.usersService.getFirestore();
-    const collections = [
-      'accounts',
-      'transactions',
-      'goals',
-      'categories',
-      'asset_classes',
-      'reminders',
-      'yearly_expenses',
-      'expiries',
-      'simulations',
-      'activity_logs',
-      'sessions',
-    ];
+    const collections = USER_COLLECTIONS;
     let totalPurged = 0;
 
     for (const collectionName of collections) {
@@ -202,9 +236,10 @@ export class AdminController {
       }
     }
 
-    // Delete strategy document
-    await db.collection('strategies').doc(uid).delete();
-    totalPurged++;
+    for (const name of USER_DOCUMENTS) {
+      await db.collection(name).doc(uid).delete();
+      totalPurged++;
+    }
 
     // Finally delete the user document
     await db.collection('users').doc(uid).delete();
@@ -227,19 +262,7 @@ export class AdminController {
   @Post('users/:uid/nuclear-purge')
   async nuclearPurge(@Param('uid') uid: string, @Req() req: RequestWithUser) {
     const db = this.usersService.getFirestore();
-    const collections = [
-      'accounts',
-      'transactions',
-      'goals',
-      'categories',
-      'asset_classes',
-      'reminders',
-      'yearly_expenses',
-      'expiries',
-      'simulations',
-      'activity_logs',
-      'sessions',
-    ];
+    const collections = USER_COLLECTIONS;
     let totalPurged = 0;
 
     for (const collectionName of collections) {
@@ -258,9 +281,10 @@ export class AdminController {
       }
     }
 
-    // Delete strategy document
-    await db.collection('strategies').doc(uid).delete();
-    totalPurged++;
+    for (const name of USER_DOCUMENTS) {
+      await db.collection(name).doc(uid).delete();
+      totalPurged++;
+    }
 
     // Reset user document instead of deleting it
     await db.collection('users').doc(uid).update({

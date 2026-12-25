@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { Building2, CreditCard, Wallet, CheckCircle2 } from "lucide-react";
 import { Account } from "@repo/types";
 import toast from "react-hot-toast";
+import { getErrorMessage, parseMoney } from "@/lib/validation";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { AmountInput } from "@/components/ui/AmountInput";
@@ -38,6 +39,10 @@ export function AddAccountModal({
     excludeFromAnalytics: false,
   });
   const [isSaving, setIsSaving] = useState(false);
+  const isCard = (account?.type ?? formData.type) === "card";
+  // Bank and cash balances change through the monthly update. Cards are not part of
+  // it, so what is owed on a card is edited here.
+  const isBalanceLocked = !!account && !isCard;
 
   useEffect(() => {
     if (isOpen) {
@@ -45,7 +50,11 @@ export function AddAccountModal({
         setFormData({
           name: account.name,
           type: account.type,
-          balance: String(account.balance),
+          balance: String(
+            account.type === "card"
+              ? Math.abs(account.balance)
+              : account.balance,
+          ),
           minimumBalance: account.minimumBalance?.toString() || "",
           maxLimit: account.maxLimit?.toString() || "",
           excludeFromAnalytics: account.excludeFromAnalytics ?? false,
@@ -64,24 +73,27 @@ export function AddAccountModal({
   }, [account, isOpen]);
 
   const handleSave = async () => {
-    if (!formData.name) {
+    if (!formData.name.trim()) {
       toast.error("Please enter an account name");
       return;
     }
-    if (!formData.balance) {
-      toast.error("Please enter an initial balance");
+    if (parseMoney(formData.balance) === null) {
+      toast.error("Please enter a valid balance");
+      return;
+    }
+    const limits = [formData.minimumBalance, formData.maxLimit];
+    if (limits.some((limit) => limit && (parseMoney(limit) ?? -1) < 0)) {
+      toast.error("Limits must be 0 or more");
       return;
     }
 
     setIsSaving(true);
     try {
       await onSave(formData);
-      toast.success(
-        account ? "Account updated successfully" : "Account added successfully",
-      );
+      toast.success(account ? "Account saved" : "Account added");
       onClose();
-    } catch {
-      // toast.error is usually handled by the caller or slice
+    } catch (error) {
+      toast.error(getErrorMessage(error, "Could not save the account"));
     } finally {
       setIsSaving(false);
     }
@@ -91,7 +103,7 @@ export function AddAccountModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={account ? "Edit Account" : "Add Account"}
+      title={account ? "Edit account" : "Add account"}
       maxWidth="max-w-sm"
       footer={
         <div className="flex gap-2 w-full">
@@ -109,28 +121,27 @@ export function AddAccountModal({
             className="flex-[2]"
             leftIcon={<CheckCircle2 className="w-4 h-4" />}
           >
-            Save Account
+            Save
           </Button>
         </div>
       }
     >
       <div className="space-y-4">
         <div className="space-y-1.5">
-          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-            Account Name
+          <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+            Name
           </label>
           <Input
             type="text"
             value={formData.name}
             onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-            placeholder="e.g. HDFC Salary, SBI Savings"
-            className="h-10 text-xs"
+            placeholder="e.g. Salary account"
           />
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-            Account Type
+          <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+            Type
           </label>
           <div className="flex flex-wrap gap-2">
             {[
@@ -145,16 +156,14 @@ export function AddAccountModal({
                   e.preventDefault();
                   setFormData({ ...formData, type: node.id });
                 }}
-                className={`flex-1 h-9 rounded-xl border-none ring-1 flex flex-col items-center justify-center gap-1 transition-all ${
+                className={`flex-1 h-11 rounded-xl border-none ring-1 flex items-center justify-center gap-1.5 transition-colors disabled:cursor-not-allowed ${
                   formData.type === node.id
-                    ? "bg-primary text-white ring-primary shadow-lg shadow-primary/20"
-                    : "bg-slate-50 dark:bg-slate-950 ring-slate-100 dark:ring-white/5 text-slate-400 hover:ring-slate-200 dark:hover:ring-white/10"
+                    ? "bg-primary text-white ring-primary"
+                    : "bg-slate-50 dark:bg-slate-950 ring-slate-200 dark:ring-white/10 text-slate-600 dark:text-slate-300 hover:ring-slate-200 dark:hover:ring-white/10"
                 }`}
               >
-                <node.icon className="w-3.5 h-3.5" />
-                <span className="text-[8px] font-black uppercase tracking-widest">
-                  {node.label}
-                </span>
+                <node.icon className="size-4" />
+                <span className="text-[13px] font-semibold">{node.label}</span>
               </button>
             ))}
           </div>
@@ -162,22 +171,22 @@ export function AddAccountModal({
 
         <div className="space-y-1.5">
           <div className="flex justify-between px-1">
-            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-              Current Balance (₹)
+            <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+              {isCard ? "Amount owed (₹)" : "Balance today (₹)"}
             </label>
-            {account && (
-              <span className="text-[7px] font-black text-amber-500 uppercase tracking-widest">
-                Read-Only
+            {isBalanceLocked && (
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                Change it in Monthly update
               </span>
             )}
           </div>
           <AmountInput
             value={formData.balance}
             onChange={(val) => setFormData({ ...formData, balance: val })}
-            placeholder="0.00"
-            disabled={!!account || isSaving}
+            placeholder="0"
+            disabled={isBalanceLocked || isSaving}
             className={
-              account
+              isBalanceLocked
                 ? "bg-slate-100 dark:bg-slate-800 text-slate-500 ring-slate-200 dark:ring-white/5 cursor-not-allowed"
                 : ""
             }
@@ -186,29 +195,28 @@ export function AddAccountModal({
 
         {formData.type === "bank" && (
           <div className="space-y-1.5">
-            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-              Minimum Balance (₹)
+            <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+              Minimum balance (₹)
             </label>
             <AmountInput
               value={formData.minimumBalance}
               onChange={(val) =>
                 setFormData({ ...formData, minimumBalance: val })
               }
-              placeholder="Minimum balance..."
+              placeholder="0"
             />
           </div>
         )}
 
         {formData.type === "card" && (
           <div className="space-y-1.5">
-            <label className="text-[10px] font-black text-primary uppercase tracking-widest pl-1">
-              Credit Limit (₹)
+            <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+              Credit limit (₹)
             </label>
             <AmountInput
               value={formData.maxLimit}
               onChange={(val) => setFormData({ ...formData, maxLimit: val })}
-              placeholder="Total credit limit..."
-              className="bg-primary/5 dark:bg-primary/10 text-primary ring-primary/20 focus:ring-primary"
+              placeholder="0"
             />
           </div>
         )}
@@ -239,11 +247,11 @@ export function AddAccountModal({
             />
           </button>
           <div className="flex flex-col">
-            <label className="text-[10px] font-black text-slate-700 dark:text-slate-300 uppercase tracking-widest leading-none">
-              Exclude from Analytics
+            <label className="block leading-none text-[13px] font-medium text-slate-600 dark:text-slate-300">
+              Leave out of totals
             </label>
-            <span className="text-[8px] text-slate-400 font-medium">
-              Hides account from net worth & dashboard
+            <span className="text-xs text-slate-400 font-medium">
+              Not counted in net worth, totals or past charts
             </span>
           </div>
         </div>

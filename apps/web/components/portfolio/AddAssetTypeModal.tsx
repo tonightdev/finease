@@ -6,6 +6,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import toast from "react-hot-toast";
+import { getErrorMessage } from "@/lib/validation";
 
 interface AddAssetTypeModalProps {
   isOpen: boolean;
@@ -57,7 +58,10 @@ export function AddAssetTypeModal({
   ];
 
   const handleSave = async () => {
-    if (!name.trim()) return;
+    if (!name.trim()) {
+      toast.error("Please enter a name");
+      return;
+    }
 
     const isDuplicate = existingClasses.some(
       (c) =>
@@ -67,7 +71,7 @@ export function AddAssetTypeModal({
     );
 
     if (isDuplicate) {
-      toast.error("This class name and color combination already exists.");
+      toast.error("You already have this name in this colour");
       return;
     }
 
@@ -75,8 +79,8 @@ export function AddAssetTypeModal({
     try {
       await onSave({ id: assetType?.id, name, color });
       onClose();
-    } catch {
-      // Error handled by parent
+    } catch (error) {
+      toast.error(getErrorMessage(error, "Could not save the asset type"));
     } finally {
       setIsSaving(false);
     }
@@ -88,8 +92,8 @@ export function AddAssetTypeModal({
     try {
       await onDelete(assetType.id);
       onClose();
-    } catch {
-      // Error handled by parent
+    } catch (error) {
+      toast.error(getErrorMessage(error, "Could not delete the asset type"));
     } finally {
       setIsDeleting(false);
     }
@@ -99,7 +103,7 @@ export function AddAssetTypeModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={assetType ? "Edit Category" : "New Category"}
+      title={assetType ? "Edit investment type" : "Add investment type"}
       maxWidth="max-w-sm"
       footer={
         <div className="flex gap-3 w-full">
@@ -121,29 +125,28 @@ export function AddAssetTypeModal({
             className="flex-[2]"
             leftIcon={<LayoutGrid className="w-4 h-4" />}
           >
-            {assetType ? "Save Changes" : "Create Category"}
+            {assetType ? "Save changes" : "Add type"}
           </Button>
         </div>
       }
     >
       <div className="space-y-4">
         <div className="space-y-1.5">
-          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-            Category Name
+          <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+            Name
           </label>
           <Input
             type="text"
             value={name}
             onChange={(e) => setName(e.target.value)}
             disabled={isSaving || isDeleting}
-            placeholder="e.g. Equity, Mutual Funds, Real Estate..."
-            className="h-10 text-xs"
+            placeholder="e.g. Stocks, mutual funds"
           />
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-            Color Tag
+          <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+            Colour
           </label>
           <div className="flex flex-wrap gap-2.5 px-1 py-1">
             {colors.map((c) => (
@@ -151,7 +154,7 @@ export function AddAssetTypeModal({
                 key={c}
                 disabled={isSaving || isDeleting}
                 onClick={() => setColor(c)}
-                className={`w-6 h-6 rounded-full ${c} transition-all active:scale-90 flex items-center justify-center ${
+                className={`size-8 rounded-full ${c} transition-all active:scale-90 flex items-center justify-center ${
                   color === c
                     ? "ring-2 ring-primary ring-offset-2 dark:ring-offset-slate-900 shadow-lg"
                     : ""

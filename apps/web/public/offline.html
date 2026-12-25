@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Offline | FinEase</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; font-family: system-ui, sans-serif; background: #f6f6f8; color: #0f172a; text-align: center; padding: 24px; box-sizing: border-box; }
+      img { width: 72px; height: 72px; border-radius: 18px; }
+      h1 { font-size: 20px; margin: 20px 0 8px; }
+      p { font-size: 15px; line-height: 1.5; margin: 0 auto 24px; max-width: 30ch; opacity: 0.75; }
+      button { font: inherit; font-weight: 700; min-height: 44px; padding: 0 24px; border: 0; border-radius: 12px; background: #135bec; color: #fff; }
+      @media (prefers-color-scheme: dark) { body { background: #020408; color: #f8fafc; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img src="/icon-192x192.png" alt="" />
+      <h1>You are offline</h1>
+      <p>This page has not been opened on this device yet. Connect to the internet and try again.</p>
+      <button type="button" onclick="location.reload()">Try again</button>
+    </main>
+  </body>
+</html>

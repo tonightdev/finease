@@ -1,7 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { FirebaseAdminService } from '../common/services/firebase-admin.service';
 import { BudgetStrategy, StrategyEntry } from '@repo/types';
 import { ActivityLogService } from '../common/services/activity-log.service';
+import { parseAmount, parseText, pick } from '../common/validation';
+
+const EDITABLE_FIELDS = ['basis', 'protocol', 'entries'] as const;
+const MAX_ENTRIES = 1000;
 
 @Injectable()
 export class StrategyService {
@@ -30,8 +34,15 @@ export class StrategyService {
   ): Promise<BudgetStrategy> {
     const docRef = this.collection.doc(userId);
 
+    if (
+      data.entries !== undefined &&
+      (!Array.isArray(data.entries) || data.entries.length > MAX_ENTRIES)
+    ) {
+      throw new BadRequestException('Strategy entries are not valid');
+    }
+
     const payload = {
-      ...data,
+      ...pick(data, EDITABLE_FIELDS),
       userId,
       updatedAt: new Date().toISOString(),
     };
@@ -55,6 +66,8 @@ export class StrategyService {
     userId: string,
     entry: StrategyEntry,
   ): Promise<BudgetStrategy> {
+    parseText(entry?.id, 'Entry id');
+    parseAmount(entry.amount, 'Amount', { min: 0 });
     const docRef = this.collection.doc(userId);
     const doc = await docRef.get();
     const currentData = doc.exists ? (doc.data() as BudgetStrategy) : null;
@@ -71,13 +84,16 @@ export class StrategyService {
     entryId: string,
     entryData: Partial<StrategyEntry>,
   ): Promise<BudgetStrategy> {
+    if (entryData.amount !== undefined) {
+      parseAmount(entryData.amount, 'Amount', { min: 0 });
+    }
     const docRef = this.collection.doc(userId);
     const doc = await docRef.get();
     const currentData = doc.exists ? (doc.data() as BudgetStrategy) : null;
     const entries = currentData?.entries || [];
 
     const newEntries = entries.map((e) =>
-      e.id === entryId ? { ...e, ...entryData } : e,
+      e.id === entryId ? { ...e, ...entryData, id: e.id } : e,
     );
     return this.saveStrategy(userId, { entries: newEntries });
   }

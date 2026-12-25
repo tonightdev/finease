@@ -48,6 +48,7 @@ export function NotificationProvider({
     useState<NotificationPermission>("default");
   const [isSubscribed, setIsSubscribed] = useState(false);
   const isSubscribingRef = useRef(false);
+  const isTestingRef = useRef(false);
 
   useEffect(() => {
     if (
@@ -195,7 +196,7 @@ export function NotificationProvider({
           },
         );
       } else {
-        toast.error("Push notifications are not supported on this browser.");
+        toast.error("This browser has no notifications.");
       }
       return;
     }
@@ -206,7 +207,7 @@ export function NotificationProvider({
       if (result === "granted") {
         await subscribeUser();
         toast.success(
-          "Notifications enabled. You will receive intelligent reminders.",
+          "Notifications enabled. You will get reminders for renewals and goals.",
         );
       } else if (result === "denied") {
         if (isIOS) {
@@ -241,7 +242,13 @@ export function NotificationProvider({
       return;
     }
 
+    // A second tap while the first test is on its way would send another one.
+    if (isTestingRef.current) return;
+    isTestingRef.current = true;
+
     try {
+      // The server keeps one device per user. Make sure it is this one.
+      await subscribeUser();
       const token = localStorage.getItem("finease_token");
       let backendDispatched = false;
 
@@ -262,22 +269,24 @@ export function NotificationProvider({
         }
       }
 
-      // 2. Local notification trigger: guaranteed delivery
+      // 2. Only when the server could not send it: show it from here. Doing both
+      // would show the same message twice.
       let localDispatched = false;
 
       // Try Service Worker showNotification with short race timeout so it NEVER hangs
-      if ("serviceWorker" in navigator) {
+      if (!backendDispatched && "serviceWorker" in navigator) {
         try {
           const reg = await Promise.race([
             navigator.serviceWorker.ready,
             new Promise<null>((r) => setTimeout(() => r(null), 1500)),
           ]);
           if (reg && "showNotification" in reg) {
-            await reg.showNotification("FinEase System Alert", {
-              body: "Notifications are operational and verified on this device.",
+            await reg.showNotification("Notifications work", {
+              body: "You will get reminders on this device.",
               icon: "/icon-192x192.png",
               badge: "/icon-192x192.png",
               data: { url: "/dashboard" },
+              tag: "finease-test",
             });
             localDispatched = true;
           }
@@ -293,8 +302,8 @@ export function NotificationProvider({
         typeof Notification !== "undefined"
       ) {
         try {
-          new Notification("FinEase System Alert", {
-            body: "Notifications are operational and verified on this device.",
+          new Notification("Notifications work", {
+            body: "You will get reminders on this device.",
             icon: "/icon-192x192.png",
           });
           localDispatched = true;
@@ -303,14 +312,16 @@ export function NotificationProvider({
         }
       }
 
-      toast.success("Test notification fired! Check your screen/center.");
+      toast.success("Test sent. Check your notifications.");
     } catch (error) {
       console.error("Failed to display test notification:", error);
       toast.error(
-        "Could not display notification. Check system alert permissions.",
+        "Could not show it. Check the notification settings of your device.",
       );
+    } finally {
+      isTestingRef.current = false;
     }
-  }, []);
+  }, [subscribeUser]);
 
   return (
     <NotificationContext.Provider

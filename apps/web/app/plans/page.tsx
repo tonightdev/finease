@@ -4,32 +4,33 @@ import { useState, useEffect, useMemo, useCallback } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import { RootState, AppDispatch } from "@/store";
 import { useRouter, useSearchParams } from "next/navigation";
-import { motion } from "framer-motion";
 import { useAuth } from "@/components/auth/AuthProvider";
 import toast from "react-hot-toast";
 
 import { PageContainer } from "@/components/ui/PageContainer";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { EmptyNote } from "@/components/wealth/Panel";
 import { formatCurrency } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
-import { LoadingOverlay } from "@/components/ui/LoadingOverlay";
 import { Modal } from "@/components/ui/Modal";
 import { NativeSelect } from "@/components/ui/NativeSelect";
 import { Input } from "@/components/ui/Input";
+import { Badge } from "@/components/ui/Badge";
+import { ListGrid, ListSkeleton } from "@/components/ui/ListCard";
+import { useMoney } from "@/lib/useMoney";
 
 // Icons
 import {
+  AlertTriangle,
+  CheckCircle2,
   TrendingUp,
   Loader2,
-  Zap,
+  X,
   Plus,
-  Trash2,
   Target,
   Bell,
-  CheckCircle2,
-  RefreshCw,
   Wallet,
   Layers,
   ArrowRightLeft,
@@ -73,18 +74,13 @@ import {
 } from "@/store/slices/strategiesSlice";
 
 // Shared Logic/Types
-import {
-  FinancialGoal,
-  Simulation,
-  SimAccount,
-  SimExpense,
-  Expiry,
-  StrategyEntry,
-} from "@repo/types";
+import { FinancialGoal, Simulation, Expiry, StrategyEntry } from "@repo/types";
 
 // Modal Components
 import { GoalCard } from "@/components/goals/GoalCard";
 import { EditGoalModal } from "@/components/goals/EditGoalModal";
+import { iconFor } from "@/lib/icons";
+import { PartyModal } from "@/components/ui/PartyModal";
 import { TopUpModal } from "@/components/goals/TopUpModal";
 import { AddExpiryModal } from "@/components/expiries/AddExpiryModal";
 import { ExpiryCountdown } from "@/components/expiries/ExpiryCountdown";
@@ -109,37 +105,46 @@ const YEARLY_MONTHS = [
 ];
 
 // Sub-components
+import { SimulationCard } from "@/components/planning/SimulationCard";
 import { YearlyExpenseCard } from "@/components/planning/YearlyExpenseCard";
 import { AddYearlyExpenseModal } from "@/components/planning/AddYearlyExpenseModal";
 
 function PlansDirectoryPageContent() {
   const dispatch = useDispatch<AppDispatch>();
+  const money = useMoney();
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user } = useAuth();
 
-  // Tab State
-  const [activeTab, setActiveTab] = useState<TabType>("Expiries");
+  // The address says which tab is open, so links and "back" always agree.
+  const wanted = searchParams.get("tab")?.toLowerCase();
+  const activeTab =
+    (wanted && PLAN_TABS.find((tab) => tab.toLowerCase().startsWith(wanted))) ||
+    "Expiries";
 
   const {
     items: plans,
     loading: plansLoading,
     lastFetched: plansFetched,
+    error: plansError,
   } = useSelector((state: RootState) => state.simulations);
   const {
     items: goals,
     loading: goalsLoading,
     lastFetched: goalsFetched,
+    error: goalsError,
   } = useSelector((state: RootState) => state.goals);
   const {
     items: expiries,
     loading: expiriesLoading,
     lastFetched: expiriesFetched,
+    error: expiriesError,
   } = useSelector((state: RootState) => state.expiries);
   const {
     items: yearlyExpenses,
     loading: yearlyLoading,
     lastFetched: yearlyFetched,
+    error: yearlyError,
   } = useSelector((state: RootState) => state.yearlyExpenses);
   const { items: accounts } = useSelector((state: RootState) => state.accounts);
   const strategyCurrent = useSelector(
@@ -154,8 +159,6 @@ function PlansDirectoryPageContent() {
     "ongoing",
   );
   const [isProcessing, setIsProcessing] = useState(false);
-  const [isNavigating, setIsNavigating] = useState(false);
-  const [navMessage, setNavMessage] = useState("");
 
   // Modals Local State
   const [isGoalModalOpen, setIsGoalModalOpen] = useState(false);
@@ -166,6 +169,7 @@ function PlansDirectoryPageContent() {
   const [selectedExpiry, setSelectedExpiry] = useState<Expiry | null>(null);
   const [editingGoal, setEditingGoal] = useState<FinancialGoal | null>(null);
   const [topUpGoal, setTopUpGoal] = useState<FinancialGoal | null>(null);
+  const [reachedGoal, setReachedGoal] = useState<FinancialGoal | null>(null);
   const [goalToDelete, setGoalToDelete] = useState<FinancialGoal | null>(null);
   const [isGoalDeleteModalOpen, setIsGoalDeleteModalOpen] = useState(false);
 
@@ -187,30 +191,14 @@ function PlansDirectoryPageContent() {
   const [transferDescription, setTransferDescription] = useState<string>("");
   const [isSyncingTransfer, setIsSyncingTransfer] = useState(false);
 
-  // Sync tab with URL parameter
   useEffect(() => {
-    const tabParam = searchParams.get("tab");
-    if (tabParam) {
-      const match = PLAN_TABS.find(
-        (t) =>
-          t.toLowerCase() === tabParam.toLowerCase() ||
-          t.toLowerCase().startsWith(tabParam.toLowerCase()),
-      );
-      if (match) {
-        setActiveTab(match);
-      }
-    }
-    const accParam = searchParams.get("account");
-    if (accParam) {
-      setYearlyAccountFilter(accParam);
-    }
+    const account = searchParams.get("account");
+    if (account) setYearlyAccountFilter(account);
   }, [searchParams]);
 
   const handleTabChange = useCallback((tab: TabType) => {
-    setActiveTab(tab);
-    if (typeof window !== "undefined") {
-      window.history.replaceState(null, "", `/plans?tab=${tab}`);
-    }
+    window.history.replaceState(null, "", `/plans?tab=${tab}`);
+    window.scrollTo({ top: 0 });
   }, []);
 
   const swipeHandlers = useSwipe({
@@ -228,17 +216,31 @@ function PlansDirectoryPageContent() {
     },
   });
 
+  const loadPlans = useCallback(() => {
+    void dispatch(fetchSimulations());
+    void dispatch(fetchGoals());
+    void dispatch(fetchExpiries());
+    void dispatch(fetchYearlyExpenses());
+    void dispatch(fetchAccounts());
+    void dispatch(fetchTransactions());
+    void dispatch(fetchStrategy());
+  }, [dispatch]);
+
   useEffect(() => {
-    if (user) {
-      dispatch(fetchSimulations());
-      dispatch(fetchGoals());
-      dispatch(fetchExpiries());
-      dispatch(fetchYearlyExpenses());
-      dispatch(fetchAccounts());
-      dispatch(fetchTransactions());
-      dispatch(fetchStrategy());
-    }
-  }, [user, dispatch]);
+    if (user) loadPlans();
+  }, [user, loadPlans]);
+
+  const loadFailed = (
+    <EmptyNote
+      action={
+        <Button size="sm" onClick={loadPlans}>
+          Try again
+        </Button>
+      }
+    >
+      This could not be loaded. Check your connection and try again.
+    </EmptyNote>
+  );
 
   // Calculations
   const calculateGap = useCallback((goal: FinancialGoal) => {
@@ -514,9 +516,9 @@ function PlansDirectoryPageContent() {
         setIsSyncingTransfer(true);
         try {
           await dispatch(removeStrategyEntry(existingEntry.id)).unwrap();
-          toast.success(`Strategy transfer removed for ${group.name}`);
+          toast.success(`Monthly transfer to ${group.name} removed`);
         } catch {
-          toast.error("Failed to remove strategy transfer");
+          toast.error("Could not remove the transfer");
         } finally {
           setIsSyncingTransfer(false);
         }
@@ -549,18 +551,18 @@ function PlansDirectoryPageContent() {
 
   const handleConfirmStrategyTransfer = async () => {
     if (!transferModalAccount || !selectedFromAccountId) {
-      toast.error("Please select a source account");
+      toast.error("Please choose the account to transfer from");
       return;
     }
     const fromAcc = accounts.find((a) => a.id === selectedFromAccountId);
     if (!fromAcc) {
-      toast.error("Invalid source account");
+      toast.error("Please choose the account to transfer from");
       return;
     }
 
     const monthlyAmt = Math.round(transferModalAccount.monthlyPlan);
     if (monthlyAmt <= 0) {
-      toast.error("Monthly transfer amount must be greater than 0");
+      toast.error("There is nothing to transfer yet");
       return;
     }
 
@@ -581,13 +583,13 @@ function PlansDirectoryPageContent() {
       };
       await dispatch(addStrategyEntry(entryData)).unwrap();
       toast.success(
-        `Strategy transfer added: ${fromAcc.name} → ${transferModalAccount.name}`,
+        `Monthly transfer added: ${fromAcc.name} → ${transferModalAccount.name}`,
       );
       setTransferModalAccount(null);
       setSelectedFromAccountId("");
       setTransferDescription("");
     } catch {
-      toast.error("Failed to create strategy transfer");
+      toast.error("Could not add the transfer");
     } finally {
       setIsSyncingTransfer(false);
     }
@@ -642,13 +644,11 @@ function PlansDirectoryPageContent() {
         expenses: [],
         status: "ongoing" as const,
       };
-      setNavMessage("Initializing Simulation...");
-      setIsNavigating(true);
       const created = await dispatch(createSimulationAction(newPlan)).unwrap();
-      toast.success("Simulation initialized");
+      toast.success("Simulation created");
       router.push(`/plans/${created.id}`);
     } catch {
-      toast.error("Failed to initialize simulation");
+      toast.error("Could not create the simulation");
     } finally {
       setIsProcessing(false);
     }
@@ -668,7 +668,7 @@ function PlansDirectoryPageContent() {
           : "Simulation reopened",
       );
     } catch {
-      toast.error("Failed to update status");
+      toast.error("Could not update the simulation");
     } finally {
       setIsProcessing(false);
     }
@@ -678,10 +678,10 @@ function PlansDirectoryPageContent() {
     setIsProcessing(true);
     try {
       await dispatch(deleteSimulationAction({ id, purge: true })).unwrap();
-      toast.success("Simulation purged from lattice");
+      toast.success("Simulation deleted");
       setPlanToDelete(null);
     } catch {
-      toast.error("Failed to purge simulation");
+      toast.error("Could not delete the simulation");
     } finally {
       setIsProcessing(false);
     }
@@ -714,39 +714,17 @@ function PlansDirectoryPageContent() {
     <div {...swipeHandlers} className="flex-1 flex flex-col min-h-0">
       <PageContainer>
         <PageHeader
-          title="Planning Hub"
+          title="Plans"
           subtitle={
-            activeTab === "Goals" ? (
-              <div className="flex items-center gap-1.5 transition-all">
-                Need{" "}
-                <span className="text-primary font-bold">
-                  {formatCurrency(Math.round(totalRequiredMonthly))}/mo
-                </span>{" "}
-                to meet all targets.
-              </div>
-            ) : activeTab === "Expiries" ? (
-              "Active triggers and financial expiries"
-            ) : activeTab === "Yearly" ? (
-              effectiveAccountFilter !== "all" && displayedAccountGroups[0] ? (
-                <div className="flex items-center gap-1.5 transition-all">
-                  Reserve for{" "}
-                  <span className="text-primary font-bold">
-                    {displayedAccountGroups[0].name}
-                  </span>
-                  :{" "}
-                  <span className="text-primary font-bold">
-                    {formatCurrency(
-                      Math.round(displayedAccountGroups[0].amount),
-                    )}
-                    /mo
-                  </span>
-                </div>
-              ) : (
-                `Monthly capital reserves: ${formatCurrency(Math.round(totalYearlyBurden))}/mo`
-              )
-            ) : (
-              "Tactical simulations for capital management and events"
-            )
+            activeTab === "Goals"
+              ? totalRequiredMonthly > 0
+                ? `Save ${formatCurrency(Math.round(totalRequiredMonthly))} a month to reach your goals`
+                : "What you are saving for"
+              : activeTab === "Yearly"
+                ? `Set aside ${formatCurrency(Math.round(totalYearlyBurden))} a month for your yearly bills`
+                : activeTab === "Expiries"
+                  ? "Policies and documents to renew"
+                  : "Try out a big expense before you spend"
           }
           className="space-y-2"
         >
@@ -762,7 +740,7 @@ function PlansDirectoryPageContent() {
                   type="button"
                   variant="ghost"
                   onClick={() => handleTabChange(tab)}
-                  className={`flex-1 sm:flex-none shrink-0 px-3 sm:px-4 h-full rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${
+                  className={`flex-1 sm:flex-none shrink-0 px-2 sm:px-4 h-full rounded-lg text-[13px] font-semibold tracking-normal transition-all ${
                     activeTab === tab
                       ? "bg-white dark:bg-slate-800 text-primary shadow-sm"
                       : "text-slate-500 hover:text-slate-900 dark:hover:text-white"
@@ -788,7 +766,7 @@ function PlansDirectoryPageContent() {
                     )
                   }
                 >
-                  {isProcessing ? "Initializing..." : "Initialize Simulation"}
+                  {isProcessing ? "Adding..." : "Add simulation"}
                 </Button>
               )}
               {activeTab === "Goals" && (
@@ -802,7 +780,7 @@ function PlansDirectoryPageContent() {
                   className="w-full sm:w-auto"
                   leftIcon={<Target className="w-3.5 h-3.5" />}
                 >
-                  Add Goal
+                  Add goal
                 </Button>
               )}
               {activeTab === "Expiries" && (
@@ -816,7 +794,7 @@ function PlansDirectoryPageContent() {
                   className="w-full sm:w-auto"
                   leftIcon={<Bell className="w-3.5 h-3.5" />}
                 >
-                  Add Expiry
+                  Add expiry
                 </Button>
               )}
               {activeTab === "Yearly" && (
@@ -830,67 +808,37 @@ function PlansDirectoryPageContent() {
                   className="w-full sm:w-auto"
                   leftIcon={<Plus className="w-3.5 h-3.5" />}
                 >
-                  Add Commitment
+                  Add yearly bill
                 </Button>
               )}
             </div>
           </div>
         </PageHeader>
 
-        <div className="mt-2 min-h-[500px] relative">
+        <div className="relative">
           {activeTab === "Simulations" && (
-            <div
-              key="simulations"
-              className="space-y-6 sm:space-y-3 animate-in fade-in duration-150"
-            >
-              <div
-                data-no-swipe
-                className="px-3 pb-3 sm:p-3 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-2xl rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-4 sm:space-y-3"
-              >
+            <div key="simulations" className="animate-in fade-in duration-150">
+              <div data-no-swipe className="space-y-3">
                 <div className="space-y-4">
                   <PlanningStatusFilter
                     activeStatus={simFilter}
                     onChange={setSimFilter}
                     options={[
-                      { value: "ongoing", label: "Active Simulations" },
-                      { value: "completed", label: "Historical Simulations" },
+                      { value: "ongoing", label: "Active" },
+                      { value: "completed", label: "Completed" },
                     ]}
                   />
 
-                  {plansLoading || !plansFetched ? (
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
-                      {Array.from({ length: 4 }).map((_, i) => (
-                        <div
-                          key={`plan-skeleton-${i}`}
-                          className="bg-white dark:bg-slate-900/50 border border-slate-100 dark:border-white/5 p-3 sm:p-4 rounded-xl space-y-3 h-full min-h-[130px]"
-                        >
-                          <div className="flex justify-between items-start">
-                            <Skeleton className="size-6 rounded-lg" />
-                            <Skeleton className="h-4 w-12 rounded" />
-                          </div>
-                          <div className="space-y-1.5">
-                            <Skeleton className="h-3.5 w-full" />
-                            <Skeleton className="h-2.5 w-2/3" />
-                          </div>
-                          <div className="pt-2 border-t border-slate-50 dark:border-white/5 flex justify-between items-end">
-                            <div className="space-y-1">
-                              <Skeleton className="h-2 w-10" />
-                              <Skeleton className="h-3 w-16" />
-                            </div>
-                            <div className="flex gap-1">
-                              <Skeleton className="size-5 rounded-lg" />
-                              <Skeleton className="size-5 rounded-lg" />
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                  {!plansFetched && !plansLoading && plansError ? (
+                    loadFailed
+                  ) : plansLoading || !plansFetched ? (
+                    <ListSkeleton />
                   ) : filteredPlans.length === 0 ? (
                     <div className="py-10 text-center border border-dashed border-slate-200 dark:border-white/10 rounded-xl bg-white/50 dark:bg-slate-900/50">
-                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                      <p className="text-xs font-bold text-slate-400">
                         {simFilter === "completed"
-                          ? "No historical simulations found"
-                          : "No active simulations configured"}
+                          ? "No completed simulations yet"
+                          : "Try a trip or a car here first."}
                       </p>
                       {simFilter === "ongoing" && (
                         <Button
@@ -900,136 +848,21 @@ function PlansDirectoryPageContent() {
                           leftIcon={<Plus className="w-3.5 h-3.5" />}
                           className="w-auto mt-4"
                         >
-                          Initialize Simulation
+                          Add simulation
                         </Button>
                       )}
                     </div>
                   ) : (
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
-                      {filteredPlans.map((plan: Simulation, planIdx) => (
-                        <motion.div
-                          key={plan.id || `sim-plan-${planIdx}`}
-                          initial={{ opacity: 0, y: 10 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0 }}
-                          onClick={() => {
-                            setNavMessage("Opening Environment...");
-                            setIsNavigating(true);
-                            router.push(`/plans/${plan.id}`);
-                          }}
-                          className={`group relative p-2.5 sm:p-3.5 rounded-xl sm:rounded-2xl border transition-all h-full flex flex-col justify-between cursor-pointer ${
-                            plan.status === "completed"
-                              ? "opacity-75 grayscale-[0.2]"
-                              : ""
-                          } bg-white/70 dark:bg-slate-900/60 backdrop-blur-xl border-slate-100 dark:border-white/5 hover:border-primary/40 hover:shadow-md overflow-hidden`}
-                        >
-                          {/* Animated Background Mesh Gradient (on hover) */}
-                          <div className="absolute inset-0 opacity-0 group-hover:opacity-10 transition-opacity duration-700 bg-[radial-gradient(circle_at_top_right,var(--primary-light),transparent),radial-gradient(circle_at_bottom_left,var(--secondary-light),transparent)]" />
-
-                          {/* Accent Edge */}
-                          <div
-                            className={`absolute top-0 left-0 w-full h-[2.5px] transition-all duration-300 ${plan.status === "completed" ? "bg-slate-300 dark:bg-slate-700" : "bg-gradient-to-r from-primary via-indigo-500 to-emerald-500"}`}
-                          />
-
-                          <div className="space-y-2.5 relative z-10">
-                            <div className="flex items-start justify-between gap-1.5">
-                              <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
-                                <div className="size-7 sm:size-8 rounded-lg sm:rounded-xl border bg-gradient-to-br from-indigo-50 to-indigo-100/30 dark:from-indigo-900/40 dark:to-indigo-500/10 text-primary border-indigo-100 dark:border-indigo-500/20 flex items-center justify-center shrink-0 shadow-xs">
-                                  <TrendingUp className="w-3.5 h-3.5" />
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                  <h4 className="text-[11px] sm:text-xs font-black tracking-tight text-slate-900 dark:text-white uppercase transition-colors group-hover:text-primary leading-tight line-clamp-1 break-words">
-                                    {plan.name}
-                                  </h4>
-                                  <p className="text-[7px] sm:text-[8px] font-bold text-slate-400 uppercase tracking-widest mt-0.5 leading-none">
-                                    {new Date(
-                                      plan.createdAt,
-                                    ).toLocaleDateString("en-IN", {
-                                      day: "2-digit",
-                                      month: "short",
-                                      year: "numeric",
-                                    })}
-                                  </p>
-                                </div>
-                              </div>
-
-                              <div className="flex items-center gap-0.5 bg-white/60 dark:bg-slate-800/60 backdrop-blur-sm p-0.5 rounded-lg border border-slate-100 dark:border-white/10 shrink-0">
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleTogglePlanStatus(plan);
-                                  }}
-                                  className="p-1 text-slate-400 hover:text-emerald-500 transition-all rounded hover:bg-emerald-500/10"
-                                  title={
-                                    plan.status === "completed"
-                                      ? "Reopen Strategy"
-                                      : "Complete Strategy"
-                                  }
-                                >
-                                  {plan.status === "completed" ? (
-                                    <RefreshCw className="size-3" />
-                                  ) : (
-                                    <CheckCircle2 className="size-3" />
-                                  )}
-                                </button>
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setPlanToDelete(plan.id);
-                                  }}
-                                  className={`p-1 transition-all rounded ${plan.status === "completed" ? "text-rose-500 hover:bg-rose-500/10" : "text-slate-400 hover:text-rose-500 hover:bg-rose-500/10"}`}
-                                  title={
-                                    plan.status === "completed"
-                                      ? "Purge Strategy"
-                                      : "Delete Strategy"
-                                  }
-                                >
-                                  {plan.status === "completed" ? (
-                                    <Zap className="size-3" />
-                                  ) : (
-                                    <Trash2 className="size-3" />
-                                  )}
-                                </button>
-                              </div>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-100 dark:border-white/5">
-                              {/* Stat Pill: Liquidity */}
-                              <div className="flex flex-col p-1.5 rounded-lg bg-emerald-50/40 dark:bg-emerald-500/5 border border-emerald-100/60 dark:border-emerald-500/10 group-hover:border-emerald-300 dark:group-hover:border-emerald-500/30 transition-colors">
-                                <span className="text-[6px] sm:text-[7px] font-black text-emerald-600 dark:text-emerald-400 uppercase tracking-widest leading-none mb-0.5">
-                                  Liquidity
-                                </span>
-                                <span className="text-kpi-sm text-slate-900 dark:text-white">
-                                  {formatCurrency(
-                                    (plan.accounts || []).reduce(
-                                      (acc: number, a: SimAccount) =>
-                                        acc + a.balance,
-                                      0,
-                                    ),
-                                  )}
-                                </span>
-                              </div>
-
-                              {/* Stat Pill: Burn Rate */}
-                              <div className="flex flex-col p-1.5 rounded-lg bg-rose-50/40 dark:bg-rose-500/5 border border-rose-100/60 dark:border-rose-500/10 group-hover:border-rose-300 dark:group-hover:border-rose-500/30 transition-colors">
-                                <span className="text-[6px] sm:text-[7px] font-black text-rose-600 dark:text-rose-400 uppercase tracking-widest leading-none mb-0.5">
-                                  Burn Rate
-                                </span>
-                                <span className="text-kpi-sm text-rose-600 dark:text-rose-400">
-                                  {formatCurrency(
-                                    (plan.expenses || []).reduce(
-                                      (acc: number, e: SimExpense) =>
-                                        acc + e.amount,
-                                      0,
-                                    ),
-                                  )}
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-                        </motion.div>
+                    <ListGrid>
+                      {filteredPlans.map((plan: Simulation) => (
+                        <SimulationCard
+                          key={plan.id}
+                          plan={plan}
+                          onToggle={() => handleTogglePlanStatus(plan)}
+                          onDelete={() => setPlanToDelete(plan.id)}
+                        />
                       ))}
-                    </div>
+                    </ListGrid>
                   )}
                 </div>
               </div>
@@ -1037,70 +870,37 @@ function PlansDirectoryPageContent() {
           )}
 
           {activeTab === "Goals" && (
-            <div
-              key="goals"
-              className="space-y-6 sm:space-y-3 animate-in fade-in duration-150"
-            >
-              <div
-                data-no-swipe
-                className="px-3 pb-3 sm:p-3 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-2xl rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-4 sm:space-y-3"
-              >
+            <div key="goals" className="animate-in fade-in duration-150">
+              <div data-no-swipe className="space-y-3">
                 <div className="space-y-4">
                   <PlanningStatusFilter
                     activeStatus={goalFilter}
                     onChange={setGoalFilter}
                     options={[
-                      { value: "ongoing", label: "Active Goals" },
-                      { value: "completed", label: "Completed Goals" },
+                      { value: "ongoing", label: "Active" },
+                      { value: "completed", label: "Completed" },
                     ]}
                   />
 
-                  {goalsLoading || !goalsFetched ? (
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
-                      {Array.from({ length: 4 }).map((_, i) => (
-                        <div
-                          key={`goal-skeleton-${i}`}
-                          className="bg-white dark:bg-slate-900/50 border border-slate-100 dark:border-white/5 p-3 sm:p-4 rounded-xl space-y-3"
-                        >
-                          <div className="flex justify-between items-start mb-2">
-                            <div className="space-y-1.5 flex-1">
-                              <Skeleton className="h-3 w-20" />
-                              <Skeleton className="h-2 w-14" />
-                            </div>
-                            <Skeleton className="h-4 w-9 rounded-lg" />
-                          </div>
-                          <div className="space-y-1.5">
-                            <div className="flex justify-between">
-                              <Skeleton className="h-2 w-10" />
-                              <Skeleton className="h-2 w-10" />
-                            </div>
-                            <Skeleton className="h-1 w-full rounded-full" />
-                          </div>
-                          <div className="flex gap-1.5 pt-2">
-                            <Skeleton className="h-7 flex-1 rounded-lg" />
-                            <Skeleton className="size-7 rounded-lg" />
-                            <Skeleton className="size-7 rounded-lg" />
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                  {!goalsFetched && !goalsLoading && goalsError ? (
+                    loadFailed
+                  ) : goalsLoading || !goalsFetched ? (
+                    <ListSkeleton />
                   ) : filteredGoals.length === 0 ? (
                     <EmptyState
                       icon={<Target className="size-8" />}
                       title={
                         goalFilter === "completed"
                           ? "No completed goals"
-                          : "No active goals set"
+                          : "No goals yet"
                       }
                       subtitle={
                         goalFilter === "completed"
-                          ? "Your achievements will be archived here."
-                          : "Define your first financial target to track progress with high precision."
+                          ? "Goals you reach are listed here."
+                          : "See how much to save each month."
                       }
                       actionText={
-                        goalFilter === "ongoing"
-                          ? "Add your first goal"
-                          : undefined
+                        goalFilter === "ongoing" ? "Add goal" : undefined
                       }
                       onAction={
                         goalFilter === "ongoing"
@@ -1113,7 +913,7 @@ function PlansDirectoryPageContent() {
                       actionIcon={<Plus className="w-3.5 h-3.5" />}
                     />
                   ) : (
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+                    <ListGrid>
                       {filteredGoals.map((goal: FinancialGoal) => (
                         <GoalCard
                           key={goal.id}
@@ -1132,7 +932,7 @@ function PlansDirectoryPageContent() {
                           }}
                         />
                       ))}
-                    </div>
+                    </ListGrid>
                   )}
                 </div>
               </div>
@@ -1140,42 +940,12 @@ function PlansDirectoryPageContent() {
           )}
 
           {activeTab === "Expiries" && (
-            <div
-              key="expiries"
-              className="space-y-6 sm:space-y-3 animate-in fade-in duration-150"
-            >
-              <div
-                data-no-swipe
-                className="px-3 pb-3 sm:p-3 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-2xl rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-4 sm:space-y-3"
-              >
-                {expiriesLoading || !expiriesFetched ? (
-                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
-                    {Array.from({ length: 4 }).map((_, i) => (
-                      <div
-                        key={`expiry-skeleton-${i}`}
-                        className="bg-white dark:bg-slate-900/50 border border-slate-100 dark:border-white/5 p-4 rounded-xl space-y-4 h-full min-h-[140px]"
-                      >
-                        <div className="flex justify-between items-start">
-                          <Skeleton className="size-6 rounded-lg" />
-                          <Skeleton className="h-4 w-12 rounded" />
-                        </div>
-                        <div className="space-y-2">
-                          <Skeleton className="h-4 w-full" />
-                          <Skeleton className="h-3 w-2/3" />
-                        </div>
-                        <div className="pt-2 border-t border-slate-50 dark:border-white/5 flex justify-between items-end">
-                          <div className="space-y-1">
-                            <Skeleton className="h-2 w-10" />
-                            <Skeleton className="h-3 w-16" />
-                          </div>
-                          <div className="flex gap-1">
-                            <Skeleton className="size-6 rounded-lg" />
-                            <Skeleton className="size-6 rounded-lg" />
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+            <div key="expiries" className="animate-in fade-in duration-150">
+              <div data-no-swipe className="space-y-3">
+                {!expiriesFetched && !expiriesLoading && expiriesError ? (
+                  loadFailed
+                ) : expiriesLoading || !expiriesFetched ? (
+                  <ListSkeleton />
                 ) : (
                   <div className="bg-transparent">
                     <ExpiryCountdown
@@ -1191,11 +961,8 @@ function PlansDirectoryPageContent() {
             </div>
           )}
           {activeTab === "Yearly" && (
-            <div
-              key="yearly"
-              className="space-y-6 sm:space-y-3 animate-in fade-in duration-150"
-            >
-              <div className="px-3 pb-3 sm:p-3 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-2xl rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-4 sm:space-y-3">
+            <div key="yearly" className="animate-in fade-in duration-150">
+              <div className="space-y-3">
                 {yearlyBurdenByAccount.length > 0 && (
                   <div
                     data-no-swipe
@@ -1206,7 +973,7 @@ function PlansDirectoryPageContent() {
                         <button
                           type="button"
                           onClick={() => setYearlyAccountFilter("all")}
-                          className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-[10px] sm:text-xs font-black uppercase tracking-wider transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
+                          className={`flex items-center gap-1.5 px-2.5 sm:px-3 min-h-8 whitespace-nowrap rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
                             effectiveAccountFilter === "all"
                               ? "bg-primary text-white shadow-xs shadow-primary/20"
                               : "bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
@@ -1215,7 +982,7 @@ function PlansDirectoryPageContent() {
                           <Layers className="size-3 shrink-0" />
                           <span>All</span>
                           <span
-                            className={`text-[8px] px-1.5 py-0.2 rounded-full font-bold ${
+                            className={`text-xs px-1.5 py-0.2 rounded-full font-bold ${
                               effectiveAccountFilter === "all"
                                 ? "bg-white/20 text-white"
                                 : "bg-slate-100 dark:bg-white/10 text-slate-500"
@@ -1244,7 +1011,7 @@ function PlansDirectoryPageContent() {
                                   : group.accountId,
                               );
                             }}
-                            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-[10px] sm:text-xs font-black uppercase tracking-wider transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
+                            className={`flex items-center gap-1.5 px-2.5 sm:px-3 min-h-8 whitespace-nowrap rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
                               isSelected
                                 ? "bg-primary text-white shadow-xs shadow-primary/20"
                                 : "bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
@@ -1253,7 +1020,7 @@ function PlansDirectoryPageContent() {
                             <Wallet className="size-3 shrink-0" />
                             <span>{group.name}</span>
                             <span
-                              className={`text-[8px] px-1.5 py-0.2 rounded-full font-bold ${
+                              className={`text-xs px-1.5 py-0.2 rounded-full font-bold ${
                                 isSelected
                                   ? "bg-white/20 text-white"
                                   : "bg-slate-100 dark:bg-white/10 text-slate-500"
@@ -1269,7 +1036,7 @@ function PlansDirectoryPageContent() {
                     {/* Total Monthly Allocation Pill */}
                     <div className="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-xl bg-primary/10 text-primary border border-primary/15 shrink-0 text-right">
                       <span className="text-badge text-slate-400">
-                        Reserve:
+                        Set aside:
                       </span>
                       <span className="text-kpi-sm text-primary">
                         {formatCurrency(Math.round(totalYearlyBurden))}/mo
@@ -1295,7 +1062,7 @@ function PlansDirectoryPageContent() {
                             key={m.value}
                             type="button"
                             onClick={() => handleYearlyMonthClick(m.value)}
-                            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
+                            className={`flex items-center gap-1 px-2.5 min-h-8 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
                               isSelected
                                 ? "bg-primary text-white shadow-xs shadow-primary/20"
                                 : "bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
@@ -1304,7 +1071,7 @@ function PlansDirectoryPageContent() {
                             <span>{m.short}</span>
                             {count > 0 && (
                               <span
-                                className={`text-[8px] px-1.5 py-0.2 rounded-full font-bold ${
+                                className={`text-xs px-1.5 py-0.2 rounded-full font-bold ${
                                   isSelected
                                     ? "bg-white/20 text-white"
                                     : "bg-primary/10 text-primary"
@@ -1319,153 +1086,64 @@ function PlansDirectoryPageContent() {
                     </div>
 
                     {selectedYearlyMonths.length === 0 && (
-                      <p className="text-[10px] sm:text-[11px] font-medium text-slate-400 px-1">
-                        Tap a month to filter, or tap two months for a range.
+                      <p className="text-xs font-medium text-slate-400 px-1">
+                        Tap one month, or two for a range.
                       </p>
                     )}
 
-                    {/* Summary Cards (visible when months are selected): Needed, Current & Projected */}
+                    {/* What the chosen months cost and whether the money is there. */}
                     {selectedYearlyMonths.length > 0 && (
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                        <div className="min-w-0 p-3 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/70 dark:border-white/10 flex flex-col justify-between space-y-1.5">
-                          <div className="flex items-center justify-between gap-1.5">
-                            <span className="text-label text-slate-400">
-                              Needed
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setSelectedYearlyMonths([])}
-                              title="Clear selected months"
-                              className="inline-flex items-center gap-1 text-badge font-mono px-1.5 py-0.5 rounded-md bg-primary/10 text-primary hover:bg-primary/20 transition-colors cursor-pointer"
-                            >
-                              <span>{yearlyRangeInfo.rangeLabel}</span>
-                              <span className="text-[10px] leading-none">
-                                ×
-                              </span>
-                            </button>
-                          </div>
-                          <div className="flex items-baseline justify-between gap-2">
-                            <span className="text-kpi text-slate-900 dark:text-white">
-                              {formatCurrency(
-                                Math.round(yearlySummaryMetrics.neededTotal),
-                              )}
-                            </span>
-                            <span className="text-[9px] sm:text-[10px] font-bold text-slate-400 shrink-0">
-                              {yearlySummaryMetrics.itemCount}{" "}
-                              {yearlySummaryMetrics.itemCount === 1
-                                ? "item"
-                                : "items"}
-                            </span>
-                          </div>
+                      <section className="rounded-2xl border border-slate-200/70 bg-white p-3.5 shadow-sm sm:p-4 dark:border-white/10 dark:bg-slate-900">
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedYearlyMonths([])}
+                            aria-label={`Clear ${yearlyRangeInfo.rangeLabel}`}
+                            className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-primary/10 px-2.5 text-xs font-semibold whitespace-nowrap text-primary"
+                          >
+                            {yearlyRangeInfo.rangeLabel}
+                            <X aria-hidden className="size-3.5" />
+                          </button>
+                          <CoverBadge gap={yearlySummaryMetrics.gap} />
                         </div>
-
-                        <div
-                          className={`min-w-0 p-3 rounded-2xl border flex flex-col justify-between space-y-1.5 ${
-                            yearlySummaryMetrics.gap === 0
-                              ? "bg-emerald-50/60 dark:bg-emerald-500/10 border-emerald-200/70 dark:border-emerald-500/20"
-                              : "bg-slate-50/80 dark:bg-slate-800/40 border-slate-200/70 dark:border-white/10"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1.5">
-                            <span className="text-label text-slate-400">
-                              Current
-                            </span>
-                            <span
-                              className={`text-badge px-1.5 py-0.5 rounded-md ${
-                                yearlySummaryMetrics.gap === 0
-                                  ? "bg-emerald-500/15 text-emerald-500"
-                                  : "bg-amber-500/15 text-amber-500"
-                              }`}
-                            >
-                              {yearlySummaryMetrics.gap === 0
-                                ? "Covered"
-                                : `Short ${formatCurrency(Math.round(yearlySummaryMetrics.gap))}`}
-                            </span>
-                          </div>
-                          <div className="space-y-1.5">
-                            <div
-                              className={`text-kpi ${
-                                yearlySummaryMetrics.gap === 0
-                                  ? "text-emerald-500"
-                                  : "text-slate-900 dark:text-white"
-                              }`}
-                            >
-                              {formatCurrency(
-                                Math.round(yearlySummaryMetrics.currentBalance),
-                              )}
-                            </div>
-                            <div className="w-full h-1.5 bg-slate-200/70 dark:bg-white/10 rounded-full overflow-hidden">
-                              <div
-                                style={{
-                                  width: `${Math.min(100, yearlySummaryMetrics.neededTotal > 0 ? (yearlySummaryMetrics.currentBalance / yearlySummaryMetrics.neededTotal) * 100 : 100)}%`,
-                                }}
-                                className={`h-full rounded-full transition-all duration-300 ${
-                                  yearlySummaryMetrics.gap === 0
-                                    ? "bg-emerald-500"
-                                    : "bg-primary"
-                                }`}
-                              />
-                            </div>
-                          </div>
+                        <CoverFigures
+                          className="mt-3"
+                          needed={yearlySummaryMetrics.neededTotal}
+                          balance={yearlySummaryMetrics.currentBalance}
+                          expected={yearlySummaryMetrics.projectedBalance}
+                        />
+                        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-[var(--chart-grid)]">
+                          <div
+                            className="h-full rounded-full bg-[var(--chart-3)]"
+                            style={{
+                              width: `${yearlySummaryMetrics.neededTotal > 0 ? Math.max(0, Math.min(100, (yearlySummaryMetrics.currentBalance / yearlySummaryMetrics.neededTotal) * 100)) : 100}%`,
+                            }}
+                          />
                         </div>
-
-                        <div
-                          className={`col-span-2 sm:col-span-1 min-w-0 p-3 rounded-2xl border flex flex-col justify-between space-y-1.5 ${
-                            yearlySummaryMetrics.projectedBalance >=
-                            yearlySummaryMetrics.neededTotal
-                              ? "bg-emerald-50/60 dark:bg-emerald-500/10 border-emerald-200/70 dark:border-emerald-500/20"
-                              : "bg-rose-50/60 dark:bg-rose-500/10 border-rose-200/70 dark:border-rose-500/20"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1.5">
-                            <span className="text-label text-slate-500 dark:text-slate-400">
-                              Projected
-                            </span>
-                            <span className="text-[9px] sm:text-[10px] font-mono font-bold text-slate-400">
-                              +
-                              {formatCurrency(
-                                Math.round(yearlySummaryMetrics.monthlyPlan),
-                              )}
-                              /mo
-                            </span>
-                          </div>
-                          <div className="flex items-baseline justify-between gap-2">
-                            <span
-                              className={`text-kpi ${
-                                yearlySummaryMetrics.projectedBalance >=
-                                yearlySummaryMetrics.neededTotal
-                                  ? "text-emerald-500"
-                                  : "text-rose-500"
-                              }`}
-                            >
-                              {formatCurrency(
-                                Math.round(
-                                  yearlySummaryMetrics.projectedBalance,
-                                ),
-                              )}
-                            </span>
-                            <span className="text-[9px] sm:text-[10px] font-bold text-slate-400">
-                              {yearlyRangeInfo.monthCount}m reserve
-                            </span>
-                          </div>
-                        </div>
-                      </div>
+                        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                          {yearlySummaryMetrics.itemCount}{" "}
+                          {yearlySummaryMetrics.itemCount === 1
+                            ? "bill"
+                            : "bills"}
+                          , saving{" "}
+                          {money.short(yearlySummaryMetrics.monthlyPlan)} a
+                          month
+                        </p>
+                      </section>
                     )}
                   </div>
                 )}
 
-                {yearlyLoading || !yearlyFetched ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
-                    {[1, 2, 3, 4].map((i) => (
-                      <Skeleton key={i} className="h-32 w-full rounded-2xl" />
-                    ))}
-                  </div>
+                {!yearlyFetched && !yearlyLoading && yearlyError ? (
+                  loadFailed
+                ) : yearlyLoading || !yearlyFetched ? (
+                  <ListSkeleton />
                 ) : yearlyExpenses.length === 0 ? (
                   <EmptyState
                     icon={<TrendingUp className="size-8" />}
-                    title="No yearly commitments"
-                    subtitle="Track large annual expenses like insurance or taxes and break them into monthly targets."
-                    actionText="Add Commitment"
+                    title="No yearly bills yet"
+                    subtitle="See how much to set aside each month."
+                    actionText="Add yearly bill"
                     onAction={() => {
                       setEditingYearly(null);
                       setIsYearlyModalOpen(true);
@@ -1474,8 +1152,8 @@ function PlansDirectoryPageContent() {
                   />
                 ) : displayedAccountGroups.length === 0 ? (
                   <div className="py-10 text-center border border-dashed border-slate-200 dark:border-white/10 rounded-xl bg-white/50 dark:bg-slate-900/50">
-                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-                      No commitments found for this filter
+                    <p className="text-xs font-bold text-slate-400">
+                      No yearly bills match this filter
                     </p>
                     <Button
                       onClick={() => {
@@ -1486,7 +1164,7 @@ function PlansDirectoryPageContent() {
                       size="sm"
                       className="w-auto mt-4"
                     >
-                      Reset Filters
+                      Clear filters
                     </Button>
                   </div>
                 ) : (
@@ -1518,15 +1196,18 @@ function PlansDirectoryPageContent() {
                                 <div className="size-7 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0 border border-primary/10">
                                   <Wallet className="size-3.5" />
                                 </div>
-                                <h3 className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider truncate">
+                                <h3 className="text-xs font-bold text-slate-900 dark:text-white truncate">
                                   {group.name}
                                 </h3>
-                                <span className="text-[9px] font-bold text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 px-2 py-0.5 rounded-full border border-slate-200/50 dark:border-white/10 shrink-0">
-                                  {group.expenses.length}
-                                </span>
+                                {selectedYearlyMonths.length > 0 &&
+                                displayedAccountGroups.length > 1 ? (
+                                  <CoverBadge gap={group.gap} />
+                                ) : (
+                                  <Badge>{group.expenses.length}</Badge>
+                                )}
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
-                                <span className="text-[9px] sm:text-[10px] font-mono font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-lg">
+                                <span className="text-xs tabular-nums font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-lg">
                                   {formatCurrency(
                                     Math.round(group.monthlyPlan),
                                   )}
@@ -1544,20 +1225,20 @@ function PlansDirectoryPageContent() {
                                     }
                                     title={
                                       existingTransferEntry
-                                        ? `Active in Strategies (${existingTransferEntry.accountName} → ${group.name}). Click to remove.`
+                                        ? `Active in Strategies (${existingTransferEntry.accountName} → ${group.name}). Tap to remove.`
                                         : `Create monthly transfer to ${group.name} in Strategies`
                                     }
-                                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[9px] font-black uppercase tracking-wider border transition-all cursor-pointer select-none active:scale-95 disabled:opacity-50 ${
+                                    className={`inline-flex items-center gap-1.5 px-2 min-h-8 whitespace-nowrap rounded-lg text-xs font-semibold border transition-all cursor-pointer select-none active:scale-95 disabled:opacity-50 ${
                                       existingTransferEntry
                                         ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
                                         : "bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 border-slate-200/70 dark:border-white/10 hover:border-primary/40 hover:text-primary"
                                     }`}
                                   >
                                     <ArrowRightLeft className="size-2.5 shrink-0" />
-                                    <span className="truncate max-w-[90px]">
+                                    <span className="truncate max-w-[120px]">
                                       {existingTransferEntry
                                         ? `From ${existingTransferEntry.accountName}`
-                                        : "Strategy"}
+                                        : "Monthly transfer"}
                                     </span>
                                     <span
                                       className={`w-5 h-3 rounded-full relative transition-colors shrink-0 ${
@@ -1579,62 +1260,20 @@ function PlansDirectoryPageContent() {
                               </div>
                             </div>
 
-                            {selectedYearlyMonths.length > 0 && (
-                              <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-5 pt-1 sm:pt-0 border-t sm:border-t-0 border-slate-200/50 dark:border-white/5 flex-wrap">
-                                <div className="flex flex-col">
-                                  <span className="text-badge text-slate-400 leading-none mb-0.5">
-                                    Current
-                                  </span>
-                                  <span className="text-kpi-sm text-slate-800 dark:text-slate-100">
-                                    {formatCurrency(
-                                      Math.round(group.currentBalance),
-                                    )}
-                                  </span>
+                            {selectedYearlyMonths.length > 0 &&
+                              displayedAccountGroups.length > 1 && (
+                                <div className="flex items-center gap-3 border-t border-slate-200/60 pt-2.5 sm:border-t-0 sm:pt-0 dark:border-white/5">
+                                  <CoverFigures
+                                    className="flex-1"
+                                    needed={group.neededTotal}
+                                    balance={group.currentBalance}
+                                    expected={group.projectedBalance}
+                                  />
                                 </div>
-                                <div className="flex flex-col">
-                                  <span className="text-badge text-slate-400 leading-none mb-0.5">
-                                    Needed
-                                  </span>
-                                  <span className="text-kpi-sm text-slate-900 dark:text-white">
-                                    {formatCurrency(
-                                      Math.round(group.neededTotal),
-                                    )}
-                                  </span>
-                                </div>
-                                <div className="flex flex-col">
-                                  <span className="text-badge text-slate-400 leading-none mb-0.5">
-                                    Projected
-                                  </span>
-                                  <span
-                                    className={`text-kpi-sm ${
-                                      group.projectedBalance >=
-                                      group.neededTotal
-                                        ? "text-emerald-500"
-                                        : "text-rose-500"
-                                    }`}
-                                  >
-                                    {formatCurrency(
-                                      Math.round(group.projectedBalance),
-                                    )}
-                                  </span>
-                                </div>
-                                <span
-                                  className={`text-badge px-2 py-1 rounded-lg shrink-0 ${
-                                    group.gap === 0
-                                      ? "bg-emerald-500/15 text-emerald-500"
-                                      : "bg-amber-500/15 text-amber-500"
-                                  }`}
-                                >
-                                  {group.gap === 0
-                                    ? "Covered"
-                                    : `Short ${formatCurrency(Math.round(group.gap))}`}
-                                </span>
-                              </div>
-                            )}
+                              )}
                           </div>
 
-                          {/* Account Commitments Grid - 2 cards in a row on mobile */}
-                          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+                          <ListGrid>
                             {group.expenses.map(
                               (exp: YearlyExpense, expIdx) => (
                                 <YearlyExpenseCard
@@ -1651,7 +1290,7 @@ function PlansDirectoryPageContent() {
                                 />
                               ),
                             )}
-                          </div>
+                          </ListGrid>
                         </div>
                       );
                     })}
@@ -1671,24 +1310,9 @@ function PlansDirectoryPageContent() {
               handlePurgeSimulation(planToDelete);
             }
           }}
-          title={
-            plans.find((p: Simulation) => p.id === planToDelete)?.status ===
-            "completed"
-              ? "Purge Simulation"
-              : "Destroy Simulation"
-          }
-          message={
-            plans.find((p: Simulation) => p.id === planToDelete)?.status ===
-            "completed"
-              ? "This will permanently sanitize this simulation node from the ledger. This action is irreversible."
-              : "This will completely remove this simulation environment and all child nodes."
-          }
-          confirmText={
-            plans.find((p: Simulation) => p.id === planToDelete)?.status ===
-            "completed"
-              ? "Purge Node"
-              : "Confirm Destruction"
-          }
+          title="Delete simulation?"
+          message="Your real accounts do not change."
+          confirmText="Delete"
           isDestructive={true}
         />
 
@@ -1716,21 +1340,30 @@ function PlansDirectoryPageContent() {
                     targetAmount: data.targetAmount,
                     currentAmount: 0,
                     targetDate: data.targetDate,
+                    icon: data.icon,
                     startDate: new Date().toISOString(),
                     category: "General",
                   }),
                 ).unwrap();
-                toast.success("Goal synchronized");
+                toast.success("Goal added");
               }
               setIsGoalModalOpen(false);
             } catch {
-              toast.error("Failed to sync goal");
+              toast.error("Could not save the goal");
             } finally {
               setIsProcessing(false);
             }
           }}
         />
 
+        <PartyModal
+          isOpen={!!reachedGoal}
+          onClose={() => setReachedGoal(null)}
+          icon={iconFor(reachedGoal?.icon, [reachedGoal?.name], Target)}
+          title="Goal reached!"
+        >
+          You saved everything for {reachedGoal?.name}.
+        </PartyModal>
         <TopUpModal
           isOpen={isTopUpModalOpen}
           onClose={() => setIsTopUpModalOpen(false)}
@@ -1745,12 +1378,20 @@ function PlansDirectoryPageContent() {
                     data: { currentAmount: topUpGoal.currentAmount + amount },
                   }),
                 ).unwrap();
-                toast.success(
-                  `Invested ₹${amount.toLocaleString("en-IN")} in ${topUpGoal.name}`,
-                );
                 setIsTopUpModalOpen(false);
+                const { currentAmount, targetAmount } = topUpGoal;
+                if (
+                  currentAmount < targetAmount &&
+                  currentAmount + amount >= targetAmount
+                ) {
+                  setReachedGoal(topUpGoal);
+                } else {
+                  toast.success(
+                    `₹${amount.toLocaleString("en-IN")} added to ${topUpGoal.name}`,
+                  );
+                }
               } catch {
-                toast.error("Failed to process top-up");
+                toast.error("Could not add the money");
               } finally {
                 setIsProcessing(false);
               }
@@ -1772,44 +1413,19 @@ function PlansDirectoryPageContent() {
                       goalToDelete.currentAmount >= goalToDelete.targetAmount,
                   }),
                 ).unwrap();
-                toast.success(
-                  goalToDelete.currentAmount >= goalToDelete.targetAmount
-                    ? "Goal purged"
-                    : "Goal removed",
-                );
+                toast.success("Goal deleted");
                 setIsGoalDeleteModalOpen(false);
               } catch {
-                toast.error("Failed to remove goal");
+                toast.error("Could not delete the goal");
               } finally {
                 setIsProcessing(false);
               }
             }
           }}
-          title={
-            goalToDelete &&
-            goalToDelete.currentAmount >= goalToDelete.targetAmount
-              ? "Purge Goal"
-              : "Remove Goal"
-          }
-          message={
-            goalToDelete &&
-            goalToDelete.currentAmount >= goalToDelete.targetAmount
-              ? "This will permanently sanitize this goal artifact from your trajectory. This operation cannot be undone."
-              : "Permanently remove this financial target from your trajectory?"
-          }
-          confirmText={
-            goalToDelete &&
-            goalToDelete.currentAmount >= goalToDelete.targetAmount
-              ? "Purge Artifact"
-              : "Confirm Removal"
-          }
+          title="Delete goal?"
+          message={`"${goalToDelete?.name ?? ""}" is deleted. The money in your accounts does not change.`}
+          confirmText="Delete"
           isDestructive={true}
-        />
-
-        <LoadingOverlay
-          isOpen={isNavigating}
-          message={navMessage}
-          subMessage="Parsing Lattice Fragments..."
         />
 
         <AddExpiryModal
@@ -1825,14 +1441,14 @@ function PlansDirectoryPageContent() {
                 await dispatch(
                   updateExpiryAction({ id: selectedExpiry.id, data }),
                 ).unwrap();
-                toast.success("Expiry updated.");
+                toast.success("Expiry saved");
               } else {
                 await dispatch(createExpiryAction(data)).unwrap();
-                toast.success("Expiry synchronized.");
+                toast.success("Expiry added");
               }
               setIsExpiryModalOpen(false);
             } catch {
-              toast.error("Failed to synchronize expiry");
+              toast.error("Could not save the expiry");
             } finally {
               setIsProcessing(false);
             }
@@ -1862,7 +1478,7 @@ function PlansDirectoryPageContent() {
                   [editingYearly.accountId, data.accountId],
                   nextExpenses,
                 );
-                toast.success("Commitment updated");
+                toast.success("Yearly bill saved");
               } else {
                 const created = await dispatch(
                   createYearlyExpense(data),
@@ -1872,12 +1488,12 @@ function PlansDirectoryPageContent() {
                   [created.accountId || data.accountId],
                   nextExpenses,
                 );
-                toast.success("Annual expenditure synchronized");
+                toast.success("Yearly bill added");
               }
               setIsYearlyModalOpen(false);
               setEditingYearly(null);
             } catch {
-              toast.error("Failed to sync expenditure node");
+              toast.error("Could not save the yearly bill");
             } finally {
               setIsProcessing(false);
             }
@@ -1904,19 +1520,19 @@ function PlansDirectoryPageContent() {
                     nextExpenses,
                   );
                 }
-                toast.success("Commitment sanitized from ledger");
+                toast.success("Yearly bill deleted");
                 setYearlyToDelete(null);
               } catch {
-                toast.error("Failed to sanitize commitment");
+                toast.error("Could not delete the yearly bill");
               } finally {
                 setIsProcessing(false);
               }
             }
           }}
           isDestructive={true}
-          title="Sanitize Commitment"
-          message="Permanently remove this annual expenditure node? This will clear all historical allocation tracking for this item."
-          confirmText="Confirm Sanitization"
+          title="Delete yearly bill?"
+          message="It no longer counts towards your monthly amount."
+          confirmText="Delete"
         />
 
         {/* Strategy Transfer Source Account Modal */}
@@ -1928,7 +1544,7 @@ function PlansDirectoryPageContent() {
               setSelectedFromAccountId("");
             }
           }}
-          title="Add Strategy Transfer"
+          title="Add a monthly transfer"
           maxWidth="max-w-sm"
           footer={
             <div className="flex gap-2.5 w-full">
@@ -1939,7 +1555,7 @@ function PlansDirectoryPageContent() {
                   setTransferModalAccount(null);
                   setSelectedFromAccountId("");
                 }}
-                className="flex-1 h-11 sm:h-10 rounded-xl font-bold text-xs uppercase tracking-wider"
+                className="flex-1"
                 disabled={isSyncingTransfer}
               >
                 Cancel
@@ -1951,10 +1567,10 @@ function PlansDirectoryPageContent() {
                 disabled={
                   !selectedFromAccountId || liquidSourceAccounts.length === 0
                 }
-                className="flex-[2] h-11 sm:h-10 rounded-xl font-bold text-xs uppercase tracking-wider"
+                className="flex-[2]"
                 leftIcon={<ArrowRightLeft className="w-4 h-4" />}
               >
-                Create Transfer
+                Add transfer
               </Button>
             </div>
           }
@@ -1962,15 +1578,15 @@ function PlansDirectoryPageContent() {
           <div className="space-y-4">
             <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/70 dark:border-white/10 flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 block">
-                  To Account
+                <span className="text-xs font-semibold text-slate-400 block">
+                  To account
                 </span>
-                <span className="text-xs font-black text-slate-900 dark:text-white truncate block">
+                <span className="text-xs font-bold text-slate-900 dark:text-white truncate block">
                   {transferModalAccount?.name}
                 </span>
               </div>
               <div className="text-right shrink-0">
-                <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 block">
+                <span className="text-xs font-semibold text-slate-400 block">
                   Monthly
                 </span>
                 <span className="text-kpi-sm text-primary">
@@ -1983,18 +1599,17 @@ function PlansDirectoryPageContent() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-                From Account
+              <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+                From account
               </label>
               {liquidSourceAccounts.length === 0 ? (
                 <p className="text-xs font-bold text-rose-500 p-2 rounded-xl bg-rose-500/10 border border-rose-500/20">
-                  No other active bank or cash accounts available.
+                  Add another bank or cash account first.
                 </p>
               ) : (
                 <NativeSelect
                   value={selectedFromAccountId}
                   onChange={(e) => setSelectedFromAccountId(e.target.value)}
-                  className="h-11 sm:h-10 text-xs font-bold"
                 >
                   {liquidSourceAccounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
@@ -2006,15 +1621,14 @@ function PlansDirectoryPageContent() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-                Description
+              <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+                Note (optional)
               </label>
               <Input
                 type="text"
                 value={transferDescription}
                 onChange={(e) => setTransferDescription(e.target.value)}
-                placeholder="Enter description..."
-                className="h-11 sm:h-10 text-xs font-bold"
+                placeholder="e.g. For yearly bills"
               />
             </div>
           </div>
@@ -2042,14 +1656,12 @@ function EmptyState({
   actionIcon,
 }: EmptyStateProps) {
   return (
-    <div className="py-20 text-center border border-dashed border-slate-200 dark:border-white/10 rounded-[2rem] bg-white/50 dark:bg-slate-900/50">
+    <div className="px-4 py-12 text-center border border-dashed border-slate-200 dark:border-white/10 rounded-2xl bg-white/50 dark:bg-slate-900/50">
       <div className="size-16 mx-auto rounded-2xl bg-primary/10 text-primary flex items-center justify-center mb-4">
         {icon}
       </div>
-      <h3 className="text-sm font-black uppercase tracking-widest mb-1">
-        {title}
-      </h3>
-      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest max-w-xs mx-auto mb-6">
+      <h3 className="text-base font-bold mb-1">{title}</h3>
+      <p className="text-sm text-slate-500 dark:text-slate-400 max-w-xs mx-auto mb-5">
         {subtitle}
       </p>
       {actionText && onAction && (
@@ -2078,7 +1690,7 @@ export default function PlansDirectoryPage() {
             <Skeleton className="h-8 w-48" />
             <Skeleton className="h-4 w-64" />
           </div>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
             {[1, 2, 3, 4].map((i) => (
               <Skeleton key={i} className="h-32 w-full rounded-2xl" />
             ))}
@@ -2088,5 +1700,59 @@ export default function PlansDirectoryPage() {
     >
       <PlansDirectoryPageContent />
     </Suspense>
+  );
+}
+
+function CoverBadge({ gap }: { gap: number }) {
+  const money = useMoney();
+  return gap <= 0 ? (
+    <Badge tone="green" icon={CheckCircle2}>
+      Covered
+    </Badge>
+  ) : (
+    <Badge tone="amber" icon={AlertTriangle}>
+      Short {money.short(gap)}
+    </Badge>
+  );
+}
+
+/** Three equal columns, so no figure moves to another line. */
+function CoverFigures({
+  needed,
+  balance,
+  expected,
+  className = "",
+}: {
+  needed: number;
+  balance: number;
+  expected: number;
+  className?: string;
+}) {
+  const money = useMoney();
+  return (
+    <dl className={`grid grid-cols-3 gap-3 ${className}`}>
+      {[
+        ["Needed", needed, ""],
+        ["Have now", balance, ""],
+        [
+          "By then",
+          expected,
+          expected >= needed
+            ? "text-emerald-700 dark:text-emerald-400"
+            : "text-rose-600 dark:text-rose-400",
+        ],
+      ].map(([label, amount, color]) => (
+        <div key={label} className="min-w-0">
+          <dt className="text-xs whitespace-nowrap text-slate-500 dark:text-slate-400">
+            {label}
+          </dt>
+          <dd
+            className={`mt-0.5 text-sm font-bold whitespace-nowrap tabular-nums sm:text-base ${color || "text-slate-900 dark:text-white"}`}
+          >
+            {money.short(Number(amount))}
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }

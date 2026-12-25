@@ -7,6 +7,9 @@ import {
 import { AssetClass, ActivityType } from '@repo/types';
 import { FirebaseAdminService } from '../common/services/firebase-admin.service';
 import { ActivityLogService } from '../common/services/activity-log.service';
+import { parseText, pick } from '../common/validation';
+
+const EDITABLE_FIELDS = ['name', 'color'] as const;
 
 @Injectable()
 export class AssetClassesService {
@@ -38,7 +41,9 @@ export class AssetClassesService {
 
   async create(assetClass: Partial<AssetClass>): Promise<AssetClass> {
     const docRef = await this.collection.add({
-      ...assetClass,
+      ...pick(assetClass, EDITABLE_FIELDS),
+      name: parseText(assetClass.name, 'Asset type name', 60),
+      userId: assetClass.userId,
       deletedAt: null,
     });
     const doc = await docRef.get();
@@ -65,10 +70,14 @@ export class AssetClassesService {
       throw new ForbiddenException('Access denied to this asset class');
     }
 
-    const sanitizedAssetClass = { ...assetClass };
-    delete sanitizedAssetClass.id;
-    delete sanitizedAssetClass.userId;
-    delete (sanitizedAssetClass as Record<string, unknown>).createdAt;
+    const sanitizedAssetClass = pick(assetClass, EDITABLE_FIELDS);
+    if (sanitizedAssetClass.name !== undefined) {
+      sanitizedAssetClass.name = parseText(
+        sanitizedAssetClass.name,
+        'Asset type name',
+        60,
+      );
+    }
 
     await docRef.update(sanitizedAssetClass);
     const doc = await docRef.get();

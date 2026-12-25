@@ -1,9 +1,9 @@
-const CACHE_NAME = "finease-cache-v6";
+const CACHE_NAME = "finease-cache-v7";
 const STATIC_ASSETS = [
   "/favicon.svg",
   "/icon-192x192.png",
   "/icon-512x512.png",
-  "/manifest.json",
+  "/offline.html",
 ];
 
 // Check if running on localhost / loopback
@@ -53,75 +53,77 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-// 3. Fetch Event: Advanced Caching Strategy
+// 3. Fetch Event. API responses are never cached here, so figures always come
+// from the server; the app keeps its own copy for offline viewing.
+const MAX_CACHED_FILES = 250;
+const PAGE_TIMEOUT_MS = 4000;
+
+const store = async (key, response) => {
+  const cache = await caches.open(CACHE_NAME);
+  await cache.put(key, response);
+  // Files of earlier versions would otherwise pile up. Oldest go first.
+  const keys = await cache.keys();
+  const removable = keys.filter(
+    (entry) => !STATIC_ASSETS.includes(new URL(entry.url).pathname),
+  );
+  await Promise.all(
+    removable
+      .slice(0, Math.max(0, keys.length - MAX_CACHED_FILES))
+      .map((entry) => cache.delete(entry)),
+  );
+};
+
+// Built files have a unique name per version, so a cached one is never outdated.
+const cacheFirst = async (event) => {
+  const cached = await caches.match(event.request);
+  if (cached) return cached;
+  const response = await fetch(event.request);
+  if (response.ok) {
+    event.waitUntil(store(event.request, response.clone()).catch(() => {}));
+  }
+  return response;
+};
+
+// Newest page first; the last seen copy when offline or on a very slow network.
+const networkFirstPage = async (event, pathname) => {
+  const cached = await caches.match(pathname);
+  const network = fetch(event.request).then((response) => {
+    const type = response.headers.get("content-type") || "";
+    if (response.ok && !response.redirected && type.includes("text/html")) {
+      event.waitUntil(store(pathname, response.clone()).catch(() => {}));
+    }
+    return response;
+  });
+  try {
+    if (!cached) return await network;
+    const timeout = new Promise((resolve) =>
+      setTimeout(() => resolve(cached), PAGE_TIMEOUT_MS),
+    );
+    return await Promise.race([network, timeout]);
+  } catch {
+    return cached || (await caches.match("/offline.html")) || Response.error();
+  }
+};
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
 
-  // In local development, bypass caching to avoid blocking fast refreshes and updates
-  if (isLocalhost) return;
-
-  // Skip non-GET requests
-  if (request.method !== "GET") return;
-
-  // Only handle HTTP/HTTPS requests - skip chrome-extension, moz-extension, data, blob, etc.
-  if (
-    !request.url.startsWith("http://") &&
-    !request.url.startsWith("https://")
-  ) {
-    return;
-  }
+  // In local development, bypass caching to avoid blocking fast refreshes
+  if (isLocalhost || request.method !== "GET") return;
 
   const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
 
-  // Strategy for Images/Fonts: Cache-First
-  if (
-    request.destination === "image" ||
-    request.destination === "font" ||
-    url.pathname.endsWith(".woff") ||
-    url.pathname.endsWith(".woff2")
-  ) {
-    event.respondWith(
-      caches.match(request).then((cachedResponse) => {
-        if (cachedResponse) return cachedResponse;
-        return fetch(request).then((networkResponse) => {
-          if (networkResponse && networkResponse.ok) {
-            const cacheCopy = networkResponse.clone();
-            caches
-              .open(CACHE_NAME)
-              .then((cache) => cache.put(request, cacheCopy).catch(() => {}))
-              .catch(() => {});
-          }
-          return networkResponse;
-        });
-      }),
-    );
-    return;
-  }
-
-  // Strategy for JS/CSS: Stale-While-Revalidate
-  if (request.destination === "script" || request.destination === "style") {
-    event.respondWith(
-      caches.match(request).then((cachedResponse) => {
-        const fetchPromise = fetch(request).then((networkResponse) => {
-          if (networkResponse && networkResponse.ok) {
-            const cacheCopy = networkResponse.clone();
-            caches
-              .open(CACHE_NAME)
-              .then((cache) => cache.put(request, cacheCopy).catch(() => {}))
-              .catch(() => {});
-          }
-          return networkResponse;
-        });
-        return cachedResponse || fetchPromise;
-      }),
-    );
-    return;
-  }
-
-  // Fallback for navigation: Network-First
   if (request.mode === "navigate") {
-    event.respondWith(fetch(request).catch(() => caches.match("/")));
+    event.respondWith(networkFirstPage(event, url.pathname));
     return;
+  }
+
+  if (
+    url.pathname.startsWith("/_next/static/") ||
+    STATIC_ASSETS.includes(url.pathname)
+  ) {
+    event.respondWith(cacheFirst(event));
   }
 });
 
@@ -189,18 +191,4 @@ self.addEventListener("notificationclick", (event) => {
         }
       }),
   );
-});
-
-// 5. Periodic Background Sync (PWA Background Updates)
-self.addEventListener("periodicsync", (event) => {
-  if (event.tag === "finease-daily-sync") {
-    const syncUrl = isLocalhost
-      ? "http://localhost:3001/auth/notifications/cron/daily"
-      : "/auth/notifications/cron/daily";
-    event.waitUntil(
-      fetch(syncUrl, {
-        headers: { "x-cron-secret": "pwa-sync" },
-      }).catch(() => {}),
-    );
-  }
 });

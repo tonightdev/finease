@@ -1,5 +1,6 @@
 "use client";
 
+import type { User } from "@repo/types";
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import type { AppDispatch } from "@/store";
@@ -11,11 +12,15 @@ import { fetchCategories } from "@/store/slices/categoriesSlice";
 import { fetchAssetClasses } from "@/store/slices/assetClassesSlice";
 import { fetchGoals } from "@/store/slices/goalsSlice";
 import { RootState } from "@/store";
+import { clearCachedData, readTokenMap } from "@/lib/session";
 import api, {
+  signOutToken,
   isTokenOlderThanDays,
   refreshAuthToken,
   parseJwtPayload,
 } from "@/lib/api";
+
+type Preferences = User["preferences"];
 
 interface AuthUser {
   uid: string;
@@ -33,11 +38,7 @@ interface AuthUser {
     savings: number;
   };
   hasOnboarded?: boolean;
-  preferences?: {
-    theme?: "light" | "dark" | "system";
-    language?: string;
-    currency?: string;
-  };
+  preferences?: Preferences;
 }
 
 interface ApiUserResponse {
@@ -57,11 +58,7 @@ interface ApiUserResponse {
     savings: number;
   };
   hasOnboarded?: boolean;
-  preferences?: {
-    theme?: "light" | "dark" | "system";
-    language?: string;
-    currency?: string;
-  };
+  preferences?: Preferences;
 }
 
 interface ApiAuthResponse {
@@ -78,7 +75,7 @@ interface AuthContextType {
     password?: string,
   ) => Promise<void>;
   logout: () => Promise<void>;
-  updateProfile: (updates: Partial<AuthUser>) => void;
+  updateProfile: (updates: Partial<AuthUser>) => Promise<void>;
   resetPassword: (
     email: string,
     newPassword: string,
@@ -143,10 +140,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               const payload = parseJwtPayload(token);
               const activeUid =
                 (payload?.uid as string) || (payload?.sub as string);
-              const matched =
-                sanitized.find((a) => a.uid === activeUid) || sanitized[0];
+              const matched = sanitized.find((a) => a.uid === activeUid);
               if (matched) {
                 dispatch(setUser(matched));
+                // Show saved figures at once and update them in the background.
+                // A token due for renewal is renewed first: requests sent with
+                // the old one while it is replaced could end the session.
+                if (!isTokenOlderThanDays(token, 7)) setLoading(false);
               }
             }
           }
@@ -180,9 +180,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           });
 
           // Sync token-mapping for multi-account switching
-          const tokenMap = JSON.parse(
-            localStorage.getItem("finease_token_map") || "{}",
-          );
+          const tokenMap = readTokenMap();
           if (!tokenMap[activeUser.uid]) {
             tokenMap[activeUser.uid] = token;
             localStorage.setItem("finease_token_map", JSON.stringify(tokenMap));
@@ -251,9 +249,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem("finease_token", token);
 
     // Store token-mapping for switching
-    const tokenMap = JSON.parse(
-      localStorage.getItem("finease_token_map") || "{}",
-    );
+    const tokenMap = readTokenMap();
     tokenMap[loggedUser.uid] = token;
     localStorage.setItem("finease_token_map", JSON.stringify(tokenMap));
 
@@ -273,12 +269,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = async () => {
     const currentUid = user?.uid;
+    const currentToken = localStorage.getItem("finease_token");
     localStorage.removeItem("finease_token");
+    if (currentToken) signOutToken(currentToken);
 
     if (currentUid) {
-      const tokenMap = JSON.parse(
-        localStorage.getItem("finease_token_map") || "{}",
-      );
+      clearCachedData(currentUid);
+      const tokenMap = readTokenMap();
       delete tokenMap[currentUid];
       localStorage.setItem("finease_token_map", JSON.stringify(tokenMap));
 
@@ -286,7 +283,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (remainingUids.length > 0) {
         // Switch to the next available account
         const nextUid = remainingUids[0];
-        const nextToken = tokenMap[nextUid!];
+        const nextToken = tokenMap[nextUid!]!;
         localStorage.setItem("finease_token", nextToken);
 
         setAccounts((prev) => {
@@ -312,9 +309,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const switchAccount = async (uid: string) => {
-    const tokenMap = JSON.parse(
-      localStorage.getItem("finease_token_map") || "{}",
-    );
+    const tokenMap = readTokenMap();
     let token = tokenMap[uid];
     if (token) {
       if (isTokenOlderThanDays(token, 7)) {
@@ -329,9 +324,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const removeAccount = (uid: string) => {
-    const tokenMap = JSON.parse(
-      localStorage.getItem("finease_token_map") || "{}",
-    );
+    const tokenMap = readTokenMap();
     const activeUid = user?.uid;
 
     if (uid === activeUid) {
@@ -341,6 +334,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     // Otherwise, just remove it from the background list
+    if (tokenMap[uid]) signOutToken(tokenMap[uid]);
+    clearCachedData(uid);
     delete tokenMap[uid];
     localStorage.setItem("finease_token_map", JSON.stringify(tokenMap));
 
@@ -369,9 +364,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       else localStorage.removeItem("finease_token");
 
       // Store in token map
-      const tokenMap = JSON.parse(
-        localStorage.getItem("finease_token_map") || "{}",
-      );
+      const tokenMap = readTokenMap();
       tokenMap[subUser.uid] = token;
       localStorage.setItem("finease_token_map", JSON.stringify(tokenMap));
 
@@ -391,12 +384,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const updateProfile = async (updates: Partial<AuthUser>) => {
     if (!user) return;
-    try {
-      await api.put("/finance/profile", updates);
-      dispatch(reduxUpdateUserProfile(updates));
-    } catch {
-      // Failed to update profile
-    }
+    // Failures reach the caller, so a form never reports a save that failed.
+    await api.put("/finance/profile", updates);
+    dispatch(reduxUpdateUserProfile(updates));
   };
 
   const resetPassword = async (

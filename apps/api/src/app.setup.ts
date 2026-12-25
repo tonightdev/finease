@@ -1,0 +1,78 @@
+import type { INestApplication } from '@nestjs/common';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+
+/** Shared by the long-running server (main.ts) and the Vercel entry point. */
+export function configureApp(app: INestApplication): void {
+  const allowedOrigins = process.env.FRONTEND_URL
+    ? process.env.FRONTEND_URL.split(',').map((origin) => origin.trim())
+    : ['http://localhost:3000', 'https://finease.app'];
+
+  app.enableCors({
+    origin: (
+      origin: string | undefined,
+      callback: (err: Error | null, allow?: boolean) => void,
+    ) => {
+      const isAllowedVercel =
+        !!origin &&
+        origin.startsWith('https://finease') &&
+        origin.endsWith('.vercel.app');
+
+      if (!origin || allowedOrigins.includes(origin) || isAllowedVercel) {
+        callback(null, true);
+      } else {
+        callback(new Error('Blocked by CORS policy'));
+      }
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-Requested-With',
+      'x-cron-secret',
+    ],
+    // Lets browsers reuse the permission check instead of repeating it before
+    // every request.
+    maxAge: 86400,
+  });
+
+  // The API documentation is a development aid; it stays private in production.
+  if (
+    process.env.NODE_ENV === 'production' &&
+    process.env.ENABLE_SWAGGER !== 'true'
+  ) {
+    return;
+  }
+
+  const config = new DocumentBuilder()
+    .setTitle('FinEase Wealth Architect API')
+    .setDescription(
+      'Personal finance management API for tracking wealth, assets, and goals.',
+    )
+    .setVersion('1.0')
+    .addBearerAuth(
+      {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+        name: 'JWT',
+        description: 'Enter the token returned by /auth/login',
+        in: 'header',
+      },
+      'bearer',
+    )
+    .build();
+
+  SwaggerModule.setup(
+    'api-docs',
+    app,
+    SwaggerModule.createDocument(app, config),
+    {
+      customSiteTitle: 'FinEase Wealth Architect API',
+      swaggerOptions: {
+        persistAuthorization: true,
+        displayRequestDuration: true,
+      },
+    },
+  );
+}

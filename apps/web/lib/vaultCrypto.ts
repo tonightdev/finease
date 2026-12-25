@@ -140,6 +140,60 @@ export async function decryptText(
   }
 }
 
+export interface VaultSecrets {
+  username: string;
+  password: string;
+  notes: string;
+}
+
+interface EncryptedSecrets {
+  encryptedUsername: string;
+  encryptedPassword: string;
+  notes: string;
+  iv: string;
+}
+
+const SEPARATE_IV_PREFIX = "v2:";
+
+/**
+ * Encrypts an item's fields, each with its own IV. AES-GCM loses its protection
+ * when two values share a key and an IV. All three IVs travel in the one `iv`
+ * field: "v2:<username>.<password>.<notes>".
+ */
+export async function encryptSecrets(
+  secrets: VaultSecrets,
+  key: CryptoKey,
+): Promise<EncryptedSecrets> {
+  const ivs = [generateIv(), generateIv(), generateIv()] as const;
+  const [encryptedUsername, encryptedPassword, notes] = await Promise.all([
+    encryptText(secrets.username, key, ivs[0]),
+    encryptText(secrets.password, key, ivs[1]),
+    encryptText(secrets.notes, key, ivs[2]),
+  ]);
+  return {
+    encryptedUsername,
+    encryptedPassword,
+    notes,
+    iv: SEPARATE_IV_PREFIX + ivs.join("."),
+  };
+}
+
+/** Reads items in the current format and older ones that share a single IV. */
+export async function decryptSecrets(
+  item: Omit<EncryptedSecrets, "notes"> & { notes?: string },
+  key: CryptoKey,
+): Promise<VaultSecrets> {
+  const ivs = item.iv.startsWith(SEPARATE_IV_PREFIX)
+    ? item.iv.slice(SEPARATE_IV_PREFIX.length).split(".")
+    : [item.iv, item.iv, item.iv];
+  const [username, password, notes] = await Promise.all([
+    decryptText(item.encryptedUsername, key, ivs[0] ?? ""),
+    decryptText(item.encryptedPassword, key, ivs[1] ?? ""),
+    decryptText(item.notes ?? "", key, ivs[2] ?? ""),
+  ]);
+  return { username, password, notes };
+}
+
 /**
  * Initializes setup for a new vault:
  * Generates salt, derives key, and encrypts sentinel token for validation.
@@ -185,6 +239,21 @@ export async function verifyMasterPassword(
   }
 }
 
+/** Unbiased secure random whole number from 0 up to (not including) `max`. */
+function randomInt(max: number): number {
+  const limit = Math.floor(0x100000000 / max) * max;
+  const buffer = new Uint32Array(1);
+  let value: number;
+  do {
+    window.crypto.getRandomValues(buffer);
+    value = buffer[0] ?? 0;
+  } while (value >= limit);
+  return value % max;
+}
+
+const pickChar = (chars: string): string =>
+  chars.charAt(randomInt(chars.length));
+
 /**
  * Generates a strong, random password with custom criteria
  */
@@ -210,48 +279,23 @@ export function generateSecurePassword(
   const numberChars = "23456789"; // exclude 0, 1 for readability
   const symbolChars = "!@#$%^&*()-_=+[]{}";
 
-  let charPool = "";
-  let guaranteedChars = "";
+  const pools = [
+    uppercase && upperChars,
+    lowercase && lowerChars,
+    numbers && numberChars,
+    symbols && symbolChars,
+  ].filter((pool): pool is string => !!pool);
+  if (pools.length === 0) pools.push(lowerChars + numberChars);
 
-  if (uppercase) {
-    charPool += upperChars;
-    guaranteedChars +=
-      upperChars[Math.floor(Math.random() * upperChars.length)];
-  }
-  if (lowercase) {
-    charPool += lowerChars;
-    guaranteedChars +=
-      lowerChars[Math.floor(Math.random() * lowerChars.length)];
-  }
-  if (numbers) {
-    charPool += numberChars;
-    guaranteedChars +=
-      numberChars[Math.floor(Math.random() * numberChars.length)];
-  }
-  if (symbols) {
-    charPool += symbolChars;
-    guaranteedChars +=
-      symbolChars[Math.floor(Math.random() * symbolChars.length)];
-  }
+  // One character of every chosen kind, then fill from all of them.
+  const allChars = pools.join("");
+  const result = pools.map(pickChar);
+  while (result.length < length) result.push(pickChar(allChars));
 
-  if (!charPool) charPool = lowerChars + numberChars;
-
-  const remainingLength = Math.max(0, length - guaranteedChars.length);
-  const randomBytes = new Uint32Array(remainingLength);
-  window.crypto.getRandomValues(randomBytes);
-
-  let result = guaranteedChars;
-  for (let i = 0; i < remainingLength; i++) {
-    const rand = randomBytes[i] ?? 0;
-    const char = charPool[rand % charPool.length];
-    if (char) {
-      result += char;
-    }
+  // Fisher-Yates shuffle, so the guaranteed characters are not always first.
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [result[i], result[j]] = [result[j]!, result[i]!];
   }
-
-  // Shuffle the password characters
-  return result
-    .split("")
-    .sort(() => 0.5 - Math.random())
-    .join("");
+  return result.join("");
 }

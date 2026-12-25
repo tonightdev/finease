@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, ReactNode, useRef } from "react";
+import { type ReactNode, useEffect, useId, useRef } from "react";
 import { X } from "lucide-react";
-import { motion, AnimatePresence, useDragControls } from "framer-motion";
+import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "./Button";
-import { haptics } from "@/lib/haptics";
+import { useVisibleArea } from "@/lib/useVisibleArea";
 
 interface ModalProps {
   isOpen: boolean;
@@ -13,7 +13,6 @@ interface ModalProps {
   children: ReactNode;
   footer?: ReactNode;
   maxWidth?: string;
-  maxHeight?: string;
   className?: string;
   bodyClassName?: string;
   footerClassName?: string;
@@ -26,13 +25,67 @@ export function Modal({
   children,
   footer,
   maxWidth = "max-w-md",
-  maxHeight = "max-h-[92vh]",
   className = "",
   bodyClassName,
   footerClassName = "",
 }: ModalProps) {
-  const dragControls = useDragControls();
-  const hasTriggeredHapticRef = useRef(false);
+  const layerRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  // Once something was typed, only the close and cancel buttons close the form,
+  // so a stray tap cannot throw the entries away.
+  const hasInputRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useVisibleArea(layerRef, isOpen);
+
+  const dismiss = () => {
+    if (!hasInputRef.current) onClose();
+  };
+
+  // Keyboard and screen reader support: move into the dialog, stay inside it,
+  // close with Escape and return to where the person was.
+  useEffect(() => {
+    if (!isOpen) return;
+    hasInputRef.current = false;
+    const previous = document.activeElement as HTMLElement | null;
+    if (!dialogRef.current?.contains(previous)) dialogRef.current?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const dialog = dialogRef.current;
+      const open = document.querySelectorAll('[role="dialog"]');
+      if (!dialog || open[open.length - 1] !== dialog) return;
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        if (!hasInputRef.current) onCloseRef.current();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = [
+        ...dialog.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]',
+        ),
+      ].filter((element) => element.offsetParent !== null);
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!first || !last) return;
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || active === dialog)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      previous?.focus?.({ preventScroll: true });
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -48,72 +101,54 @@ export function Modal({
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-[100] flex justify-center items-center p-3 sm:p-6 bg-slate-950/75 backdrop-blur-md">
+        <div ref={layerRef} className="popup-layer z-[100]">
           {/* Backdrop with tap-outside dismissal */}
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            onClick={onClose}
-            className="absolute inset-0"
+            onClick={dismiss}
+            transition={{ duration: 0.2 }}
+            className="absolute inset-0 bg-slate-950/60"
           />
 
           <motion.div
-            drag="y"
-            dragListener={false}
-            dragControls={dragControls}
-            dragConstraints={{ top: 0, bottom: 0 }}
-            dragElastic={{ top: 0.05, bottom: 0.7 }}
-            onDrag={(_e, info) => {
-              if (info.offset.y > 65 && !hasTriggeredHapticRef.current) {
-                haptics.tick();
-                hasTriggeredHapticRef.current = true;
-              } else if (info.offset.y <= 65 && hasTriggeredHapticRef.current) {
-                hasTriggeredHapticRef.current = false;
-              }
+            ref={dialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={title ? titleId : undefined}
+            tabIndex={-1}
+            onInput={() => {
+              hasInputRef.current = true;
             }}
-            onDragEnd={(_e, info) => {
-              hasTriggeredHapticRef.current = false;
-              if (info.offset.y > 80 || info.velocity.y > 350) {
-                haptics.impact();
-                onClose();
-              }
-            }}
-            initial={{ opacity: 0, scale: 0.95, y: 15 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 30 }}
-            transition={{ type: "spring", damping: 28, stiffness: 350 }}
-            className={`relative w-full ${maxWidth} bg-white dark:bg-[#0c1017] rounded-3xl border border-slate-200/80 dark:border-white/10 shadow-[0_25px_70px_rgba(0,0,0,0.35)] overflow-hidden ${maxHeight} flex flex-col my-auto ${className}`}
+            initial={{ opacity: 0, scale: 0.96 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.96 }}
+            transition={{ type: "tween", duration: 0.18, ease: "easeOut" }}
+            className={`popup ${maxWidth} ${className}`}
           >
-            {/* Mobile Grab Handle Bar (Swipe Down to Dismiss Gesture) */}
-            <div
-              onPointerDown={(e) => dragControls.start(e)}
-              className="w-full flex flex-col items-center justify-center pt-2.5 pb-1 cursor-grab active:cursor-grabbing sm:hidden touch-none select-none shrink-0"
-              aria-label="Swipe down to dismiss"
-            >
-              <div className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-white/20 hover:bg-slate-400 dark:hover:bg-white/30 transition-colors" />
-            </div>
-
-            {/* Header with Close Button and Drag Listener */}
+            {/* Title and close button */}
             {title ? (
-              <div
-                onPointerDown={(e) => dragControls.start(e)}
-                className="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-slate-100 dark:border-white/5 flex items-center justify-between shrink-0 touch-none select-none cursor-grab active:cursor-grabbing sm:cursor-default"
-              >
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-100 py-2 pr-2 pl-4 sm:py-3 sm:pr-3 sm:pl-5 dark:border-white/5">
                 {typeof title === "string" ? (
-                  <h3 className="text-base font-black text-slate-900 dark:text-white tracking-tight">
+                  <h3
+                    id={titleId}
+                    className="text-base font-bold text-slate-900 dark:text-white tracking-tight"
+                  >
                     {title}
                   </h3>
                 ) : (
-                  <div className="flex-1 pr-2">{title}</div>
+                  <div id={titleId} className="min-w-0 flex-1">
+                    {title}
+                  </div>
                 )}
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
                   onClick={onClose}
-                  aria-label="Close modal"
-                  className="h-8 w-8 p-0 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                  aria-label="Close"
+                  className="h-10 w-10 p-0 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </Button>
@@ -125,25 +160,23 @@ export function Modal({
                   variant="ghost"
                   size="sm"
                   onClick={onClose}
-                  aria-label="Close modal"
-                  className="h-8 w-8 p-0 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 bg-white/80 dark:bg-slate-900/80 backdrop-blur-sm"
+                  aria-label="Close"
+                  className="h-10 w-10 p-0 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 bg-white/80 dark:bg-slate-900/80 backdrop-blur-sm"
                 >
                   <X className="w-4 h-4" />
                 </Button>
               </div>
             )}
 
-            {/* Content Swiper / Scrollable Body */}
-            <div
-              className={`overflow-y-auto no-scrollbar flex-1 ${bodyClassName ?? "p-4"} ${!footer ? "pb-10 sm:pb-4" : ""}`}
-            >
+            {/* Scrolls when it does not fit; title and buttons stay in view. */}
+            <div className={`popup-body ${bodyClassName ?? "p-4 sm:p-5"}`}>
               {children}
             </div>
 
             {/* Optional Footer */}
             {footer && (
               <div
-                className={`p-4 border-t border-slate-100 dark:border-border-dark bg-slate-50 dark:bg-slate-950/50 shrink-0 pb-10 sm:pb-4 ${footerClassName}`}
+                className={`px-4 py-3 border-t border-slate-100 dark:border-white/10 bg-slate-50 dark:bg-slate-950/50 shrink-0 ${footerClassName}`}
               >
                 {footer}
               </div>

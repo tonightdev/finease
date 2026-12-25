@@ -11,8 +11,12 @@ import {
 } from "lucide-react";
 import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
+import { useDispatch } from "react-redux";
+import type { AppDispatch } from "@/store";
+import { openModal } from "@/store/slices/uiSlice";
 
 export function UserMenu() {
+  const dispatch = useDispatch<AppDispatch>();
   const { user, logout, loading, accounts, switchAccount, removeAccount } =
     useAuth();
   const [isOpen, setIsOpen] = useState(false);
@@ -30,7 +34,7 @@ export function UserMenu() {
 
   if (loading) {
     return (
-      <div className="size-8 rounded-full bg-slate-100 dark:bg-slate-800" />
+      <div className="size-9 rounded-full bg-slate-100 dark:bg-slate-800" />
     );
   }
 
@@ -41,118 +45,110 @@ export function UserMenu() {
         className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-dark text-white text-xs font-bold rounded-lg transition-all"
       >
         <LogIn className="w-4 h-4" />
-        <span className="hidden sm:inline">Sign In</span>
+        <span className="hidden sm:inline">Sign in</span>
       </Link>
     );
   }
 
+  const item =
+    "flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 min-h-11 sm:min-h-10 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-white/5";
+  const others = accounts.filter((account) => account.uid !== user.uid);
+
   return (
-    <div className="flex items-center gap-4" ref={menuRef}>
-      <div className="hidden sm:block text-right">
-        <p className="text-xs font-bold text-slate-900 dark:text-white leading-none">
-          {user.displayName}
-        </p>
-      </div>
-      <div className="relative">
-        <button
-          onClick={() => setIsOpen(!isOpen)}
-          className="size-8 rounded-full bg-gradient-to-tr from-primary to-emerald-400 p-[1px] overflow-hidden flex items-center justify-center transition-colors"
-          aria-expanded={isOpen}
-          aria-haspopup="true"
-        >
-          <div className="w-full h-full rounded-full bg-white dark:bg-background-dark flex items-center justify-center text-primary">
-            <UserIcon className="w-5 h-5" />
+    <div className="relative ml-0.5" ref={menuRef}>
+      <button
+        type="button"
+        onClick={() => setIsOpen(!isOpen)}
+        aria-label="Account menu"
+        aria-expanded={isOpen}
+        aria-haspopup="true"
+        className="flex size-9 cursor-pointer items-center justify-center rounded-full bg-primary text-sm font-bold text-white transition-transform active:scale-95"
+      >
+        {user.displayName?.trim().charAt(0).toUpperCase() || (
+          <UserIcon className="size-[18px]" />
+        )}
+      </button>
+
+      {isOpen && (
+        <div className="absolute right-0 z-[100] mt-2 w-64 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl dark:border-white/10 dark:bg-slate-900">
+          <div className="mb-1 border-b border-slate-100 px-3 pt-1 pb-3 dark:border-white/10">
+            <p className="truncate text-sm font-bold text-slate-900 dark:text-white">
+              {user.displayName}
+            </p>
+            <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+              {user.email}
+            </p>
           </div>
-        </button>
 
-        {isOpen && (
-          <div className="absolute right-0 mt-3 w-56 bg-white dark:bg-surface-dark border border-slate-200 dark:border-border-dark rounded-2xl shadow-2xl py-3 z-[100]">
-            <div className="px-4 py-2 border-b border-slate-100 dark:border-border-dark mb-2 sm:hidden">
-              <p className="text-xs font-bold text-slate-900 dark:text-white leading-none">
-                {user.displayName}
-              </p>
-              <p className="text-[10px] text-slate-500 font-medium mt-1 uppercase tracking-wider truncate">
-                {user.email}
-              </p>
-            </div>
-
-            <Link
-              href="/settings"
-              onClick={() => setIsOpen(false)}
-              className="w-full flex items-center gap-3 px-4 py-2.5 text-xs font-black uppercase tracking-widest text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-            >
-              <Settings className="w-4 h-4" />
-              Control Center
-            </Link>
-
-            {accounts.length > 1 && (
-              <div className="mt-2 py-2 border-t border-slate-100 dark:border-border-dark">
-                <p className="px-4 text-[8px] font-black text-slate-400 uppercase tracking-widest mb-1.5">
-                  Switch Identity
-                </p>
-                <div className="space-y-0.5">
-                  {accounts.map((acc, index) => (
-                    <div
-                      key={acc.uid || index}
-                      className="flex items-center group/item px-2"
-                    >
-                      <button
-                        onClick={() => {
-                          if (acc.uid !== user.uid) {
-                            setIsOpen(false);
-                            switchAccount(acc.uid);
-                          }
-                        }}
-                        disabled={acc.uid === user.uid}
-                        className={`flex-1 flex items-center gap-2.5 px-2 py-1.5 text-[10px] font-black uppercase tracking-widest transition-all rounded-xl ${acc.uid === user.uid ? "bg-primary/5 text-primary cursor-default" : "text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-800"}`}
-                      >
-                        <div
-                          className={`size-5 rounded-md flex items-center justify-center font-black text-[8px] shrink-0 ${acc.uid === user.uid ? "bg-primary/10 text-primary" : "bg-slate-100 dark:bg-white/5"}`}
-                        >
-                          {acc.displayName?.charAt(0) || "U"}
-                        </div>
-                        <span className="truncate flex-1 text-left">
-                          {acc.displayName}
-                        </span>
-                        {acc.uid === user.uid && (
-                          <div className="size-1.5 rounded-full bg-primary" />
-                        )}
-                        {acc.uid !== user.uid && (
-                          <Zap className="size-3 opacity-20 group-hover/item:opacity-50 transition-opacity" />
-                        )}
-                      </button>
-
-                      {acc.uid !== user.uid && (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            removeAccount(acc.uid);
-                          }}
-                          className="p-1.5 text-slate-400 hover:text-rose-500 transition-all rounded-lg hover:bg-rose-500/5 group-hover/item:opacity-100"
-                          title="Forget Identity"
-                        >
-                          <Trash2 className="size-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
+          {user.role !== "admin" && (
             <button
+              type="button"
               onClick={() => {
                 setIsOpen(false);
-                logout();
+                dispatch(openModal("isQuickShortcutsOpen"));
               }}
-              className="w-full flex items-center gap-3 px-4 py-2.5 text-sm font-bold text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors mt-1"
+              className={`${item} sm:hidden`}
             >
-              <LogOut className="w-4 h-4" />
-              Sign Out
+              <Zap className="size-4 text-slate-400" />
+              Quick actions
             </button>
-          </div>
-        )}
-      </div>
+          )}
+          <Link
+            href="/settings"
+            onClick={() => setIsOpen(false)}
+            className={item}
+          >
+            <Settings className="size-4 text-slate-400" />
+            Settings
+          </Link>
+
+          {others.length > 0 && (
+            <div className="my-1 border-y border-slate-100 py-1 dark:border-white/10">
+              <p className="px-3 pt-2 pb-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Switch account
+              </p>
+              {others.map((account) => (
+                <div key={account.uid} className="flex items-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsOpen(false);
+                      switchAccount(account.uid);
+                    }}
+                    className={`${item} min-w-0 flex-1`}
+                  >
+                    <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-bold dark:bg-white/10">
+                      {account.displayName?.charAt(0) || "U"}
+                    </span>
+                    <span className="truncate">{account.displayName}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeAccount(account.uid)}
+                    aria-label={`Remove ${account.displayName} from this device`}
+                    title="Remove from this device"
+                    className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-400 hover:bg-rose-500/10 hover:text-rose-500"
+                  >
+                    <Trash2 className="size-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setIsOpen(false);
+              logout();
+            }}
+            className={`${item} text-rose-600 dark:text-rose-400`}
+          >
+            <LogOut className="size-4" />
+            Sign out
+          </button>
+        </div>
+      )}
     </div>
   );
 }

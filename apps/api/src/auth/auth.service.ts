@@ -1,7 +1,10 @@
+import { createHash, randomUUID } from 'node:crypto';
 import {
+  BadRequestException,
   Injectable,
   UnauthorizedException,
   ConflictException,
+  NotFoundException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
@@ -12,6 +15,27 @@ import { SignupDto, LoginDto, ResetPasswordDto } from './dto/auth.dto';
 import { ActivityLogService } from '../common/services/activity-log.service';
 import type { JwtPayload } from '../common/interfaces/request.interface';
 import { AuthGuard } from '../common/guards/auth.guard';
+import { parseText } from '../common/validation';
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MIN_PASSWORD_LENGTH = 8;
+/** bcrypt ignores everything after 72 bytes, so longer ones are refused. */
+const MAX_PASSWORD_BYTES = 72;
+
+/** Public name for a session, so the token itself never leaves the server. */
+const sessionId = (token: string): string =>
+  createHash('sha256').update(token).digest('hex');
+
+function assertNewPassword(password: unknown): asserts password is string {
+  if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) {
+    throw new BadRequestException(
+      `Password must be at least ${MIN_PASSWORD_LENGTH} characters`,
+    );
+  }
+  if (Buffer.byteLength(password) > MAX_PASSWORD_BYTES) {
+    throw new BadRequestException('Password is too long');
+  }
+}
 
 interface StoredUser {
   id: string;
@@ -21,6 +45,7 @@ interface StoredUser {
   gender?: string;
   dob?: string;
   role: string;
+  status?: string;
   userType?: string;
   createdAt: string;
 }
@@ -46,17 +71,64 @@ export class AuthService {
       .collection(this.sessionsCollection);
   }
 
+  /**
+   * Finds a user by email. New emails are saved in lower case; older ones may
+   * not be, so the address is also tried exactly as typed.
+   */
+  private async findUserByEmail(email: unknown) {
+    if (typeof email !== 'string' || !email.trim()) return undefined;
+    const typed = email.trim();
+    for (const candidate of new Set([typed, typed.toLowerCase()])) {
+      const found = await this.collection.where('email', '==', candidate).get();
+      if (found.docs[0]) return found.docs[0];
+    }
+    return undefined;
+  }
+
+  /** The random id keeps tokens unique when issued in the same second. */
+  private issueToken(payload: JwtPayload): string {
+    return this.jwtService.sign(payload, { jwtid: randomUUID() });
+  }
+
+  private assertActive(user: { deletedAt?: string | null; status?: string }) {
+    if (user.deletedAt) {
+      throw new UnauthorizedException('Identity has been terminated');
+    }
+    if (user.status === 'inactive') {
+      throw new UnauthorizedException('This account has been deactivated');
+    }
+  }
+
+  /** Signs a user out everywhere, including this server's session cache. */
+  async revokeAllSessions(userId: string): Promise<void> {
+    const sessions = await this.sessionCollection
+      .where('userId', '==', userId)
+      .get();
+    for (let i = 0; i < sessions.docs.length; i += 400) {
+      const batch = this.firebaseAdmin.getFirestore().batch();
+      sessions.docs.slice(i, i + 400).forEach((doc) => batch.delete(doc.ref));
+      await batch.commit();
+    }
+    sessions.docs.forEach((doc) => {
+      AuthGuard.invalidate(doc.id);
+      AuthGuard.invalidate(doc.data().token as string | undefined);
+    });
+  }
+
   async signup(
     data: SignupDto,
     metadata?: { userAgent?: string; ipAddress?: string },
   ) {
-    const { email, password, name, gender, dob, isPWA } = data;
+    const { password, gender, dob, isPWA } = data;
+    const name = parseText(data.name, 'Name', 100);
+    const email = parseText(data.email, 'Email', 254).toLowerCase();
+    if (!EMAIL_PATTERN.test(email)) {
+      throw new BadRequestException('Please enter a valid email address');
+    }
+    assertNewPassword(password);
 
     // Check if user exists
-    const existingUser = await this.collection
-      .where('email', '==', email)
-      .get();
-    if (!existingUser.empty) {
+    if (await this.findUserByEmail(data.email)) {
       throw new ConflictException('User with this email already exists');
     }
 
@@ -70,8 +142,8 @@ export class AuthService {
       email,
       displayName: name,
       password: hashedPassword, // Store hashed password
-      gender,
-      dob,
+      gender: gender ?? null,
+      dob: dob ?? null,
       role: 'user',
       hasOnboarded: false,
       createdAt: new Date().toISOString(),
@@ -81,7 +153,7 @@ export class AuthService {
     await userRef.set(newUser);
 
     // Generate token
-    const token = this.jwtService.sign({
+    const token = this.issueToken({
       uid: userRef.id,
       email,
       role: newUser.role,
@@ -114,17 +186,10 @@ export class AuthService {
   ) {
     const { email, password, isPWA } = data;
 
-    if (!email) {
-      throw new UnauthorizedException('Email is required');
+    if (typeof password !== 'string' || !password) {
+      throw new UnauthorizedException('Email and password are required');
     }
-
-    const snapshot = await this.collection.where('email', '==', email).get();
-
-    if (snapshot.empty) {
-      throw new UnauthorizedException('Invalid credentials');
-    }
-
-    const userDoc = snapshot.docs[0];
+    const userDoc = await this.findUserByEmail(email);
     if (!userDoc) {
       throw new UnauthorizedException('Invalid credentials');
     }
@@ -132,14 +197,12 @@ export class AuthService {
     const userData = userDoc.data() as StoredUser & {
       deletedAt?: string | null;
     };
-    if (userData.deletedAt) {
-      throw new UnauthorizedException('Identity has been terminated');
-    }
     const isPasswordValid = await bcrypt.compare(password, userData.password);
 
     if (!isPasswordValid) {
       throw new UnauthorizedException('Invalid credentials');
     }
+    this.assertActive(userData);
 
     // Correctly determine role from available fields
     const role: string = userData.role || 'user';
@@ -147,7 +210,7 @@ export class AuthService {
     const lastActiveAt = new Date().toISOString();
     await userDoc.ref.update({ lastActiveAt });
 
-    const token = this.jwtService.sign({
+    const token = this.issueToken({
       uid: userDoc.id,
       email: userData.email,
       role: role,
@@ -177,19 +240,14 @@ export class AuthService {
   async resetPassword(data: ResetPasswordDto) {
     const { email, currentPassword, newPassword } = data;
 
-    if (!currentPassword) {
+    if (typeof currentPassword !== 'string' || !currentPassword) {
       throw new UnauthorizedException(
         'Current password is required to change password.',
       );
     }
+    assertNewPassword(newPassword);
 
-    const snapshot = await this.collection.where('email', '==', email).get();
-
-    if (snapshot.empty) {
-      throw new UnauthorizedException('Invalid credentials');
-    }
-
-    const userDoc = snapshot.docs[0];
+    const userDoc = await this.findUserByEmail(email);
     if (!userDoc) {
       throw new UnauthorizedException('Invalid credentials');
     }
@@ -200,7 +258,8 @@ export class AuthService {
       userData.password,
     );
     if (!isCurrentValid) {
-      throw new UnauthorizedException('Current password does not match');
+      // Same words as an unknown email, so neither can be told apart.
+      throw new UnauthorizedException('Invalid credentials');
     }
 
     const hashedPassword = await bcrypt.hash(newPassword, 10);
@@ -210,17 +269,8 @@ export class AuthService {
       updatedAt: new Date().toISOString(),
     });
 
-    // Revoke previous sessions on password change for security
-    try {
-      const sessions = await this.sessionCollection
-        .where('userId', '==', userDoc.id)
-        .get();
-      const batch = this.firebaseAdmin.getFirestore().batch();
-      sessions.docs.forEach((doc) => batch.delete(doc.ref));
-      await batch.commit();
-    } catch {
-      // Non-fatal if session purge fails
-    }
+    // Anyone signed in with the old password is signed out.
+    await this.revokeAllSessions(userDoc.id);
 
     // Log activity
     await this.activityLogService.logActivity({
@@ -247,7 +297,7 @@ export class AuthService {
     if (!doc.exists) throw new ConflictException('User not found');
     const userData = doc.data() as StoredUser;
 
-    const token = this.jwtService.sign({
+    const token = this.issueToken({
       uid: doc.id,
       email: userData.email,
       role: userData.role || 'user',
@@ -324,9 +374,7 @@ export class AuthService {
       deletedAt?: string | null;
       role?: string;
     };
-    if (userData.deletedAt) {
-      throw new UnauthorizedException('Identity has been terminated');
-    }
+    this.assertActive(userData);
 
     // Verify the session still exists (not revoked)
     let oldSessionDoc: admin.firestore.DocumentSnapshot | undefined =
@@ -372,7 +420,7 @@ export class AuthService {
 
     const role: string = userData.role || payload.role || 'user';
 
-    const newToken = this.jwtService.sign({
+    const newToken = this.issueToken({
       uid: userDoc.id,
       email: userData.email,
       role: role,
@@ -427,57 +475,47 @@ export class AuthService {
     }
   }
 
-  async getSessionsForUser(userId: string): Promise<UserSession[]> {
+  async getSessionsForUser(
+    userId: string,
+    currentToken?: string,
+  ): Promise<UserSession[]> {
     const snapshot = await this.sessionCollection
       .where('userId', '==', userId)
       .get();
     const now = Date.now();
     return snapshot.docs
-      .map((doc) => ({ id: doc.id, ...(doc.data() as object) }) as UserSession)
+      .map((doc) => {
+        const { token, ...session } = doc.data() as UserSession;
+        const value = token || doc.id;
+        return {
+          ...session,
+          id: sessionId(value),
+          isCurrent: value === currentToken,
+        };
+      })
       .filter((s) => {
         if (!s.expiresAt) return true;
         return new Date(s.expiresAt).getTime() > now;
       });
   }
 
-  async revokeSession(userId: string, targetToken: string) {
-    AuthGuard.invalidate(targetToken);
-    let doc: admin.firestore.DocumentSnapshot | undefined =
-      await this.sessionCollection.doc(targetToken).get();
-    if (!doc.exists) {
-      const querySnap = await this.sessionCollection
-        .where('token', '==', targetToken)
-        .limit(1)
-        .get();
-      if (!querySnap.empty && querySnap.docs[0]) {
-        doc = querySnap.docs[0];
-      }
+  /** `targetToken` is what app versions before session ids still send. */
+  async revokeSession(userId: string, id?: string, targetToken?: string) {
+    const wanted = id || (targetToken ? sessionId(targetToken) : '');
+    const sessions = await this.sessionCollection
+      .where('userId', '==', userId)
+      .get();
+    const matches = sessions.docs.filter((doc) => {
+      const value = (doc.data().token as string | undefined) || doc.id;
+      return sessionId(value) === wanted;
+    });
+    if (matches.length === 0) {
+      throw new NotFoundException('Session not found');
     }
-
-    if (!doc || !doc.exists) {
-      throw new ConflictException('Session not found');
-    }
-    const sessionData = doc.data();
-    if (!sessionData || sessionData.userId !== userId) {
-      throw new UnauthorizedException('Access denied');
-    }
-    await doc.ref.delete().catch(() => {});
-
-    try {
-      const matchDocs = await this.sessionCollection
-        .where('token', '==', targetToken)
-        .get();
-      if (!matchDocs.empty) {
-        const batch = this.firebaseAdmin.getFirestore().batch();
-        matchDocs.docs.forEach((d) => {
-          if (d.data().userId === userId) {
-            batch.delete(d.ref);
-          }
-        });
-        await batch.commit();
-      }
-    } catch {
-      // Non-fatal
+    for (const doc of matches) {
+      AuthGuard.invalidate(doc.id);
+      AuthGuard.invalidate(doc.data().token as string | undefined);
+      await doc.ref.delete();
     }
 
     // Log activity

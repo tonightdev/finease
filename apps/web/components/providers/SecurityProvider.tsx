@@ -11,7 +11,6 @@ import React, {
 import {
   Fingerprint,
   ScanFace,
-  MonitorSmartphone,
   Lock,
   Delete,
   KeyRound,
@@ -24,6 +23,7 @@ import toast from "react-hot-toast";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { useSelector } from "react-redux";
 import { haptics } from "@/lib/haptics";
+import { signOutDevice } from "@/lib/session";
 import { RootState } from "@/store";
 
 export type LockType = "fingerprint" | "facelock" | "pin" | "biometric";
@@ -43,6 +43,9 @@ interface SecurityContextType {
 const SecurityContext = createContext<SecurityContextType | undefined>(
   undefined,
 );
+
+/** Time in the background after which the app asks to be unlocked again. */
+const RELOCK_AFTER_MS = 60 * 1000;
 
 const DIAL_KEYS = [
   { num: "1", sub: "" },
@@ -154,24 +157,24 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
       isAuthenticatingRef.current = true;
       setAuthenticating(true);
 
-      if (typeof window === "undefined" || !window.PublicKeyCredential) {
-        setIsLocked(false);
-        isAuthenticatingRef.current = false;
-        setAuthenticating(false);
-        return true;
-      }
-
+      // Without a sensor the app stays locked. The PIN, or signing out and
+      // back in with a password, are the ways past this screen.
       const available =
-        await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+        typeof window !== "undefined" &&
+        !!window.PublicKeyCredential &&
+        (await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
       if (!available) {
         if (hasStoredPin) {
           setUsePinFallback(true);
         } else {
-          setIsLocked(false);
+          toast.error(
+            "Biometrics are not available here. Sign out and log in again.",
+            { id: "security-status" },
+          );
         }
         isAuthenticatingRef.current = false;
         setAuthenticating(false);
-        return true;
+        return false;
       }
 
       const credentialId = localStorage.getItem("finease_credential_id");
@@ -254,25 +257,6 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
         void authenticate();
       }, 500);
     } else {
-      const handleVisibilityChange = () => {
-        if (document.visibilityState === "visible") {
-          const enabled = localStorage.getItem("finease_app_lock") === "true";
-          const sessionAuthenticated =
-            sessionStorage.getItem("finease_session_authenticated") === "true";
-          if (enabled && !sessionAuthenticated) {
-            setIsLocked(true);
-            if (
-              lockType === "fingerprint" ||
-              lockType === "facelock" ||
-              lockType === "biometric"
-            ) {
-              void authenticate();
-            }
-          }
-        }
-      };
-      window.addEventListener("visibilitychange", handleVisibilityChange);
-
       const isAuthReady = !authLoading;
       const isDataReady = user ? accountsCount > 0 || !accountsLoading : true;
 
@@ -281,10 +265,6 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
           setIsChecking(false);
         }, 80);
       }
-      return () => {
-        window.removeEventListener("visibilitychange", handleVisibilityChange);
-        if (timer) clearTimeout(timer);
-      };
     }
 
     return () => {
@@ -300,13 +280,38 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
     accountsCount,
   ]);
 
+  // Lock again when the app comes back after a while in the background.
+  useEffect(() => {
+    if (!isLockEnabled) return undefined;
+    let hiddenAt = 0;
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        hiddenAt = Date.now();
+        return;
+      }
+      if (hiddenAt && Date.now() - hiddenAt >= RELOCK_AFTER_MS) {
+        sessionStorage.removeItem("finease_session_authenticated");
+        setEnteredPin("");
+        setUsePinFallback(false);
+        setIsLocked(true);
+      }
+      hiddenAt = 0;
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () =>
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }, [isLockEnabled]);
+
   const registerCredential = async (): Promise<boolean> => {
     try {
       if (typeof window === "undefined" || !window.PublicKeyCredential) {
         toast.dismiss();
-        toast.error("Biometrics not supported on this browser", {
-          id: "security-status",
-        });
+        toast.error(
+          "This browser does not support fingerprint or face unlock",
+          {
+            id: "security-status",
+          },
+        );
         return false;
       }
 
@@ -314,7 +319,7 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
         await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
       if (!available) {
         toast.dismiss();
-        toast.error("No biometric sensor detected on this device", {
+        toast.error("No fingerprint or face unlock found", {
           id: "security-status",
         });
         return false;
@@ -336,12 +341,12 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
       const publicKeyOptions: any = {
         challenge,
         rp: {
-          name: "FinEase Vault",
+          name: "FinEase",
         },
         user: {
           id: userId,
           name: "finease-device-sensor",
-          displayName: "FinEase Biometric Sensor",
+          displayName: "FinEase",
         },
         pubKeyCredParams: [
           { type: "public-key", alg: -7 }, // ES256
@@ -383,11 +388,11 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
       const error = err as Error;
       toast.dismiss();
       if (error?.name === "NotAllowedError") {
-        toast.error("Biometric authentication was cancelled", {
+        toast.error("Cancelled", {
           id: "security-status",
         });
       } else {
-        toast.error("Biometric registration failed", {
+        toast.error("Could not turn it on. Please try again.", {
           id: "security-status",
         });
       }
@@ -425,8 +430,8 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
           toast.success(
             targetType === "facelock" ||
               (targetType === "biometric" && isAppleFaceDevice)
-              ? "Face Lock Activated"
-              : "Biometric Lock Activated",
+              ? "Face unlock is on"
+              : "Fingerprint unlock is on",
             { id: "security-status" },
           );
           return true;
@@ -439,8 +444,9 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
         localStorage.setItem("finease_lock_type", "pin");
         const hashed = await hashPin(pin);
         localStorage.setItem("finease_pin", hashed);
+        sessionStorage.setItem("finease_session_authenticated", "true");
         toast.dismiss();
-        toast.success("Security PIN Activated", { id: "security-status" });
+        toast.success("PIN lock is on", { id: "security-status" });
         return true;
       }
       return false;
@@ -452,7 +458,7 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
       localStorage.removeItem("finease_pin");
       sessionStorage.removeItem("finease_session_authenticated");
       toast.dismiss();
-      toast.success("Vault Lock Deactivated", { id: "security-status" });
+      toast.success("App lock is off", { id: "security-status" });
       return true;
     }
   };
@@ -461,7 +467,7 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
     (num: string) => {
       if (lockoutRemaining > 0) {
         toast.dismiss("vault-pin-toast");
-        toast.error(`Keypad locked. Please wait ${lockoutRemaining}s.`, {
+        toast.error(`Too many tries. Wait ${lockoutRemaining}s.`, {
           id: "vault-pin-toast",
         });
         return;
@@ -493,7 +499,7 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
               setIsLocked(false);
               sessionStorage.setItem("finease_session_authenticated", "true");
               haptics.success();
-              toast.success("Vault Unlocked", { id: "vault-pin-toast" });
+              toast.success("Unlocked", { id: "vault-pin-toast" });
               setEnteredPin("");
             } else {
               const currentFails =
@@ -515,12 +521,12 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
                   String(lockoutUntil),
                 );
                 setLockoutRemaining(30);
-                toast.error("Too many failed attempts. Locked for 30s.", {
+                toast.error("Too many tries. Wait 30 seconds.", {
                   id: "vault-pin-toast",
                 });
               } else {
                 toast.error(
-                  `Incorrect PIN. ${5 - currentFails} attempt${5 - currentFails === 1 ? "" : "s"} remaining.`,
+                  `Wrong PIN. ${5 - currentFails} attempt${5 - currentFails === 1 ? "" : "s"} left.`,
                   { id: "vault-pin-toast" },
                 );
               }
@@ -589,13 +595,14 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
     <SecurityContext.Provider
       value={{ isLocked, isLockEnabled, lockType, toggleLock, authenticate }}
     >
-      <AnimatePresence mode="wait">
+      {!isChecking && !isLocked && children}
+      <AnimatePresence>
         {isChecking ? (
           <motion.div
             key="loading"
             initial={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.5 }}
+            transition={{ duration: 0.2 }}
             className="fixed inset-0 z-[9999]"
           >
             <SplashScreen />
@@ -606,7 +613,7 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[200] bg-slate-50/95 dark:bg-[#050505]/95 backdrop-blur-xl flex flex-col items-center justify-center p-4 sm:p-6 select-none overflow-y-auto"
+            className="fixed inset-0 z-[200] bg-slate-50 dark:bg-[#020408] flex flex-col items-center justify-center p-4 sm:p-6 select-none overflow-y-auto"
           >
             <div className="w-full max-w-sm flex flex-col items-center my-auto">
               {/* Vault Header Icon */}
@@ -626,15 +633,15 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
               </div>
 
               {/* Title & Subtitle */}
-              <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white uppercase tracking-wider mb-2 text-center">
-                FinEase Vault
+              <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white mb-2 text-center">
+                FinEase is locked
               </h1>
-              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-widest mb-8 text-center">
+              <p className="text-sm text-slate-500 dark:text-slate-400 mb-8 text-center">
                 {activeLockMode === "facelock"
-                  ? "Face Lock Verification"
+                  ? "Use your face to open it"
                   : activeLockMode === "fingerprint"
-                    ? "Fingerprint Verification"
-                    : "Enter Security PIN"}
+                    ? "Use your fingerprint to open it"
+                    : "Enter your PIN"}
               </p>
 
               {/* View 1: PIN Unlock Pad (Web + Mobile) */}
@@ -645,9 +652,9 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
                     <motion.div
                       initial={{ opacity: 0, scale: 0.95 }}
                       animate={{ opacity: 1, scale: 1 }}
-                      className="px-4 py-2 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-500 text-xs font-bold tracking-wide text-center"
+                      className="px-4 py-2 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-500 text-xs font-bold text-center"
                     >
-                      Keypad temporarily locked. Wait {lockoutRemaining}s
+                      Too many tries. Wait {lockoutRemaining} seconds
                     </motion.div>
                   )}
 
@@ -688,11 +695,11 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
                         onClick={() => handlePinInput(num)}
                         className="size-16 sm:size-18 rounded-full mx-auto flex flex-col items-center justify-center bg-white dark:bg-white/5 border border-slate-200/80 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/10 active:bg-primary/20 active:text-primary active:scale-95 transition-all shadow-sm hover:shadow select-none cursor-pointer disabled:cursor-not-allowed"
                       >
-                        <span className="text-2xl sm:text-[26px] font-black text-slate-800 dark:text-white leading-none">
+                        <span className="text-2xl sm:text-[26px] font-bold text-slate-800 dark:text-white leading-none">
                           {num}
                         </span>
                         {sub && (
-                          <span className="text-[7.5px] sm:text-[8.5px] font-bold text-slate-400 dark:text-slate-500 tracking-widest uppercase mt-0.5">
+                          <span className="text-xs font-bold text-slate-400 dark:text-slate-500 mt-0.5">
                             {sub}
                           </span>
                         )}
@@ -710,7 +717,7 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
                             void authenticate();
                           }}
                           className="size-14 sm:size-16 rounded-full flex items-center justify-center text-slate-500 hover:text-primary hover:bg-primary/10 active:scale-95 transition-all cursor-pointer"
-                          title="Authenticate with Biometrics / Face ID"
+                          title="Use fingerprint or face"
                         >
                           {lockType === "facelock" ? (
                             <ScanFace className="w-6 h-6 text-primary" />
@@ -728,7 +735,7 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
                       onClick={() => handlePinInput("0")}
                       className="size-16 sm:size-18 rounded-full mx-auto flex flex-col items-center justify-center bg-white dark:bg-white/5 border border-slate-200/80 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/10 active:bg-primary/20 active:text-primary active:scale-95 transition-all shadow-sm hover:shadow select-none cursor-pointer disabled:cursor-not-allowed"
                     >
-                      <span className="text-2xl sm:text-[26px] font-black text-slate-800 dark:text-white leading-none">
+                      <span className="text-2xl sm:text-[26px] font-bold text-slate-800 dark:text-white leading-none">
                         0
                       </span>
                     </button>
@@ -744,10 +751,6 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
                       <Delete className="w-6 h-6 sm:w-7 sm:h-7" />
                     </button>
                   </div>
-
-                  <p className="text-[10px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-widest text-center">
-                    Type on keyboard or tap numbers
-                  </p>
                 </div>
               ) : activeLockMode === "facelock" ? (
                 /* View 2: Face Lock Screen */
@@ -767,11 +770,11 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
                   </div>
 
                   <div className="text-center space-y-1">
-                    <p className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                      Facial Biometrics Active
+                    <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                      Look at your phone
                     </p>
-                    <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">
-                      Looking for registered Face ID...
+                    <p className="text-[13px] text-slate-500 dark:text-slate-400">
+                      It opens when your face is recognised
                     </p>
                   </div>
 
@@ -782,22 +785,22 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
                         const success = await authenticate();
                         if (!success) {
                           toast.dismiss();
-                          toast.error("Face authentication failed", {
+                          toast.error("Face not recognised", {
                             id: "security-status",
                           });
                         }
                       }}
-                      className="w-full h-12 rounded-2xl bg-primary text-white font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2.5 shadow-lg shadow-primary/25 hover:bg-primary/90 active:scale-95 transition-all disabled:opacity-50 cursor-pointer"
+                      className="w-full h-12 rounded-2xl bg-primary text-white font-semibold text-sm flex items-center justify-center gap-2.5 shadow-lg shadow-primary/25 hover:bg-primary/90 active:scale-95 transition-all disabled:opacity-50 cursor-pointer"
                     >
                       {authenticating ? (
                         <>
                           <RefreshCw className="w-4 h-4 animate-spin" />
-                          <span>Verifying Face...</span>
+                          <span>Checking...</span>
                         </>
                       ) : (
                         <>
                           <ScanFace className="w-4 h-4" />
-                          <span>Scan Face Again</span>
+                          <span>Try again</span>
                         </>
                       )}
                     </button>
@@ -808,10 +811,10 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
                           setUsePinFallback(true);
                           setEnteredPin("");
                         }}
-                        className="w-full h-11 rounded-2xl bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 font-bold text-xs uppercase tracking-wider hover:bg-slate-200 dark:hover:bg-white/10 active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                        className="w-full h-11 rounded-2xl bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 font-semibold text-sm hover:bg-slate-200 dark:hover:bg-white/10 active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer"
                       >
                         <KeyRound className="w-4 h-4 text-slate-400" />
-                        <span>Use Security PIN Instead</span>
+                        <span>Use PIN</span>
                       </button>
                     )}
                   </div>
@@ -852,11 +855,11 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
                   </div>
 
                   <div className="text-center space-y-1">
-                    <p className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                      Fingerprint Scanner Active
+                    <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                      Touch the fingerprint sensor
                     </p>
-                    <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">
-                      Touch the biometric sensor to unlock
+                    <p className="text-[13px] text-slate-500 dark:text-slate-400">
+                      It opens when your finger is recognised
                     </p>
                   </div>
 
@@ -867,22 +870,22 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
                         const success = await authenticate();
                         if (!success) {
                           toast.dismiss();
-                          toast.error("Fingerprint scan failed", {
+                          toast.error("Fingerprint not recognised", {
                             id: "security-status",
                           });
                         }
                       }}
-                      className="w-full h-12 rounded-2xl bg-primary text-white font-black text-xs uppercase tracking-widest flex items-center justify-center gap-2.5 shadow-lg shadow-primary/25 hover:bg-primary/90 active:scale-95 transition-all disabled:opacity-50 cursor-pointer"
+                      className="w-full h-12 rounded-2xl bg-primary text-white font-semibold text-sm flex items-center justify-center gap-2.5 shadow-lg shadow-primary/25 hover:bg-primary/90 active:scale-95 transition-all disabled:opacity-50 cursor-pointer"
                     >
                       {authenticating ? (
                         <>
                           <RefreshCw className="w-4 h-4 animate-spin" />
-                          <span>Verifying Fingerprint...</span>
+                          <span>Checking...</span>
                         </>
                       ) : (
                         <>
                           <Fingerprint className="w-4 h-4" />
-                          <span>Touch to Scan</span>
+                          <span>Unlock</span>
                         </>
                       )}
                     </button>
@@ -893,10 +896,10 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
                           setUsePinFallback(true);
                           setEnteredPin("");
                         }}
-                        className="w-full h-11 rounded-2xl bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 font-bold text-xs uppercase tracking-wider hover:bg-slate-200 dark:hover:bg-white/10 active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                        className="w-full h-11 rounded-2xl bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 font-semibold text-sm hover:bg-slate-200 dark:hover:bg-white/10 active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer"
                       >
                         <KeyRound className="w-4 h-4 text-slate-400" />
-                        <span>Use Security PIN Instead</span>
+                        <span>Use PIN</span>
                       </button>
                     )}
                   </div>
@@ -905,31 +908,19 @@ export function SecurityProvider({ children }: { children: React.ReactNode }) {
 
               {/* Bottom Security Footer */}
               <div className="mt-8 sm:mt-10 flex flex-col items-center gap-4">
-                <div className="flex items-center gap-2 text-slate-400 dark:text-slate-500">
-                  <MonitorSmartphone className="w-3.5 h-3.5" />
-                  <span className="text-[9px] font-bold uppercase tracking-widest text-center">
-                    Device-Level Sovereign Hardware Protection
-                  </span>
-                </div>
-
                 <button
                   onClick={() => {
-                    localStorage.removeItem("finease_app_lock");
-                    localStorage.removeItem("finease_lock_type");
-                    localStorage.removeItem("finease_pin");
-                    sessionStorage.removeItem("finease_session_authenticated");
+                    signOutDevice();
                     window.location.href = "/login";
                   }}
-                  className="text-[9px] font-bold text-rose-500/70 uppercase tracking-widest hover:text-rose-500 transition-colors cursor-pointer"
+                  className="min-h-11 px-4 text-[13px] font-semibold text-rose-500 hover:text-rose-600 transition-colors cursor-pointer"
                 >
                   Sign out of this device
                 </button>
               </div>
             </div>
           </motion.div>
-        ) : (
-          children
-        )}
+        ) : null}
       </AnimatePresence>
     </SecurityContext.Provider>
   );

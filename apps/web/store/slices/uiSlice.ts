@@ -1,20 +1,19 @@
 import { createSlice, PayloadAction } from "@reduxjs/toolkit";
-import { FinancialGoal, Expiry, Account, Transaction } from "@repo/types";
+import { FinancialGoal, Expiry, Account } from "@repo/types";
 
 export interface UIState {
   modals: {
     isAccountModalOpen: boolean;
-    isTransactionModalOpen: boolean;
     isGoalModalOpen: boolean;
     isExpiryModalOpen: boolean;
     isWealthPulseOpen: boolean;
+    isRecapOpen: boolean;
     isQuickShortcutsOpen: boolean;
   };
   selection: {
     selectedGoal: FinancialGoal | null;
     selectedExpiry: Expiry | null;
     selectedAccount: Account | null;
-    selectedTransaction: Transaction | null;
   };
   commandPalette: {
     isOpen: boolean;
@@ -30,17 +29,16 @@ const savedGhostMode = isClient
 const initialState: UIState = {
   modals: {
     isAccountModalOpen: false,
-    isTransactionModalOpen: false,
     isGoalModalOpen: false,
     isExpiryModalOpen: false,
     isWealthPulseOpen: false,
+    isRecapOpen: false,
     isQuickShortcutsOpen: false,
   },
   selection: {
     selectedGoal: null,
     selectedExpiry: null,
     selectedAccount: null,
-    selectedTransaction: null,
   },
   commandPalette: {
     isOpen: false,
@@ -84,7 +82,7 @@ const uiSlice = createSlice({
       state,
       action: PayloadAction<{
         key: keyof UIState["selection"];
-        value: FinancialGoal | Expiry | Account | Transaction | null;
+        value: FinancialGoal | Expiry | Account | null;
       }>,
     ) => {
       // @ts-expect-error - indexing with dynamic key is expected for generic setter

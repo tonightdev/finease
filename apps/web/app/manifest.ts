@@ -4,13 +4,14 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "FinEase",
     short_name: "FinEase",
-    description: "Architectural Wealth Management & Financial Command Center",
+    description:
+      "See what you own, what you owe and where your money is going.",
     start_url: "/dashboard",
     id: "/",
     scope: "/",
     display: "standalone",
-    background_color: "#020408",
-    theme_color: "#135bec",
+    background_color: "#ffffff",
+    theme_color: "#ffffff",
     orientation: "portrait",
     icons: [
       {
@@ -40,9 +41,9 @@ export default function manifest(): MetadataRoute.Manifest {
     ],
     shortcuts: [
       {
-        name: "Monthly Wealth Pulse",
-        short_name: "Wealth Pulse",
-        description: "Update liquid cash balances & recalculate live net worth",
+        name: "Monthly update",
+        short_name: "Monthly update",
+        description: "Update your bank and cash balances",
         url: "/dashboard?action=wealth-pulse",
         icons: [
           {
@@ -54,9 +55,9 @@ export default function manifest(): MetadataRoute.Manifest {
         ],
       },
       {
-        name: "Portfolio & Assets",
+        name: "Portfolio",
         short_name: "Portfolio",
-        description: "Inspect asset allocation, investments, gold, and debt",
+        description: "Investments, property and loans",
         url: "/portfolio",
         icons: [
           {
@@ -68,9 +69,9 @@ export default function manifest(): MetadataRoute.Manifest {
         ],
       },
       {
-        name: "Expiries & Horizon",
+        name: "Expiries",
         short_name: "Expiries",
-        description: "View upcoming insurance policies and fiscal deadlines",
+        description: "What needs renewing",
         url: "/plans?tab=Expiries",
         icons: [
           {
@@ -82,9 +83,9 @@ export default function manifest(): MetadataRoute.Manifest {
         ],
       },
       {
-        name: "Password & Key Vault",
-        short_name: "Vault",
-        description: "Access encrypted financial credentials and recovery keys",
+        name: "Passwords",
+        short_name: "Passwords",
+        description: "Your saved logins",
         url: "/settings?tab=vault",
         icons: [
           {

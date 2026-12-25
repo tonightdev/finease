@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import * as webpush from 'web-push';
 import { AuthGuard } from '../common/guards/auth.guard';
+import { AdminGuard } from '../common/guards/admin.guard';
 import { NotificationsService } from './notifications.service';
 import type { RequestWithUser } from '../common/interfaces/request.interface';
 import type { Request } from 'express';
@@ -44,14 +45,14 @@ export class NotificationsController {
   @UseGuards(AuthGuard)
   async sendTestNotification(@Req() req: RequestWithUser) {
     return this.notificationsService.sendNotification(req.user.uid, {
-      title: 'FinEase System Alert',
-      body: 'Push notifications are operational on your device.',
+      title: 'Notifications work',
+      body: 'You will get reminders on this device.',
       url: '/dashboard',
     });
   }
 
   @Post('dispatch-daily')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, AdminGuard)
   async dispatchDaily() {
     return this.notificationsService.dispatchDailyNotifications();
   }
@@ -61,7 +62,6 @@ export class NotificationsController {
     const cronSecret = process.env.CRON_SECRET;
     const authHeader = req.headers['authorization'];
     const customHeader = req.headers['x-cron-secret'];
-    const isVercelCron = req.headers['x-vercel-cron'] === '1';
     const isLocal =
       req.hostname === 'localhost' || req.hostname === '127.0.0.1';
 
@@ -71,11 +71,12 @@ export class NotificationsController {
         : undefined;
     const providedSecret = bearerToken || customHeader;
 
-    const isAuthorized =
-      isVercelCron ||
-      customHeader === 'pwa-sync' ||
-      (cronSecret && providedSecret === cronSecret) ||
-      (process.env.NODE_ENV !== 'production' && isLocal);
+    // With CRON_SECRET set, only its holder may run this. Without it, a Vercel
+    // schedule still works, and the once-a-day limit prevents repeat sends.
+    const isAuthorized = cronSecret
+      ? providedSecret === cronSecret
+      : req.headers['x-vercel-cron'] === '1' ||
+        (process.env.NODE_ENV !== 'production' && isLocal);
 
     if (!isAuthorized) {
       throw new UnauthorizedException(

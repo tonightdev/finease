@@ -1,6 +1,5 @@
 import { Module } from '@nestjs/common';
 import { GoalService } from './goal.service';
-import { ReconciliationService } from './reconciliation.service';
 import { AccountsService } from './accounts.service';
 import { TransactionsService } from './transactions.service';
 import { CategoriesService } from './categories.service';
@@ -17,7 +16,6 @@ import { AuthModule } from '../auth/auth.module';
   controllers: [FinanceController],
   providers: [
     GoalService,
-    ReconciliationService,
     AccountsService,
     TransactionsService,
     CategoriesService,
@@ -29,7 +27,6 @@ import { AuthModule } from '../auth/auth.module';
   ],
   exports: [
     GoalService,
-    ReconciliationService,
     AccountsService,
     TransactionsService,
     CategoriesService,

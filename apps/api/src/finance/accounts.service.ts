@@ -1,5 +1,6 @@
 import {
   Injectable,
+  BadRequestException,
   NotFoundException,
   ForbiddenException,
   Logger,
@@ -7,7 +8,6 @@ import {
 import { FirebaseAdminService } from '../common/services/firebase-admin.service';
 import {
   Account,
-  TransactionType,
   BatchSyncAccountsDto,
   WealthSnapshot,
   AccountSnapshotItem,
@@ -15,6 +15,39 @@ import {
 } from '@repo/types';
 import { TransactionsService } from './transactions.service';
 import { ActivityLogService } from '../common/services/activity-log.service';
+import { parseAmount, parseDate, parseText, pick } from '../common/validation';
+import { isLiability, signedBalance } from './ledger';
+
+const ACCOUNT_TYPES = ['bank', 'cash', 'debt', 'investment', 'card', 'asset'];
+
+/** The only account fields a client may set. Everything else is derived. */
+const EDITABLE_FIELDS = [
+  'name',
+  'assetType',
+  'institutionName',
+  'currency',
+  'balance',
+  'investedAmount',
+  'initialAmount',
+  'repaidCapital',
+  'burnedInterest',
+  'minimumBalance',
+  'maxLimit',
+  'excludeFromAnalytics',
+  'isClosed',
+] as const;
+
+/** Money fields that can never be negative. */
+const NON_NEGATIVE_FIELDS = [
+  'investedAmount',
+  'repaidCapital',
+  'burnedInterest',
+  'minimumBalance',
+  'maxLimit',
+] as const;
+
+const isSameAmount = (a: unknown, b: unknown): boolean =>
+  Math.abs((Number(a) || 0) - (Number(b) || 0)) <= 0.01;
 
 @Injectable()
 export class AccountsService {
@@ -50,37 +83,77 @@ export class AccountsService {
     return data;
   }
 
-  async create(account: Partial<Account>): Promise<Account> {
-    let initialAmount =
-      account.initialAmount !== undefined
-        ? Number(account.initialAmount)
-        : Number(account.balance) || 0;
-    let balance = Number(account.balance) || 0;
-    const repaidCapital = Number(account.repaidCapital) || 0;
-    const burnedInterest = Number(account.burnedInterest) || 0;
+  /** Keeps only editable fields and checks every value that is present. */
+  private sanitize(account: Partial<Account>): Partial<Account> {
+    const clean = pick(account, EDITABLE_FIELDS);
+    if (clean.name !== undefined) {
+      clean.name = parseText(clean.name, 'Account name', 100);
+    }
+    if (clean.balance !== undefined) {
+      clean.balance = parseAmount(clean.balance, 'Balance');
+    }
+    if (clean.initialAmount !== undefined && clean.initialAmount !== null) {
+      clean.initialAmount = parseAmount(clean.initialAmount, 'Initial amount');
+    }
+    for (const field of NON_NEGATIVE_FIELDS) {
+      if (clean[field] === undefined || clean[field] === null) continue;
+      clean[field] = parseAmount(clean[field], field, { min: 0 });
+    }
+    return clean;
+  }
 
-    if (account.type === 'debt') {
-      const totalLoan =
+  private assertLoanAmounts(totalLoan: number, repaid: number): void {
+    if (totalLoan <= 0) {
+      throw new BadRequestException('Loan amount must be greater than zero');
+    }
+    if (repaid > totalLoan) {
+      throw new BadRequestException(
+        'Repaid capital cannot be more than the loan amount',
+      );
+    }
+  }
+
+  async create(account: Partial<Account>): Promise<Account> {
+    if (!account.type || !ACCOUNT_TYPES.includes(account.type)) {
+      throw new BadRequestException('Unknown account type');
+    }
+    const type = account.type;
+    const clean = this.sanitize(account);
+    const name = parseText(clean.name, 'Account name', 100);
+
+    let balance = signedBalance(type, clean.balance ?? 0);
+    let initialAmount = clean.initialAmount ?? balance;
+    const repaidCapital = clean.repaidCapital ?? 0;
+    const burnedInterest = clean.burnedInterest ?? 0;
+
+    if (type === 'debt') {
+      initialAmount =
         initialAmount > 0 ? initialAmount : Math.abs(balance) + repaidCapital;
-      initialAmount = totalLoan;
-      const remainingDebt = Math.max(0, totalLoan - repaidCapital);
-      balance = -remainingDebt;
+      this.assertLoanAmounts(initialAmount, repaidCapital);
+      balance = -(initialAmount - repaidCapital) || 0;
+    } else {
+      // Opening amount and balance are the same thing on a new account.
+      initialAmount = clean.balance !== undefined ? balance : initialAmount;
+      balance = initialAmount;
     }
 
     const investedAmount =
-      account.investedAmount !== undefined
-        ? Number(account.investedAmount)
-        : account.type === 'investment'
-          ? Number(account.balance) || 0
-          : undefined;
+      clean.investedAmount ?? (type === 'investment' ? balance : undefined);
 
     const docRef = await this.collection.add({
-      ...account,
+      ...clean,
+      name,
+      type,
+      userId: account.userId,
       initialAmount,
       balance,
       repaidCapital,
       burnedInterest,
       ...(investedAmount !== undefined ? { investedAmount } : {}),
+      ...(type === 'investment' ? { investedBase: investedAmount } : {}),
+      ...(type === 'debt'
+        ? { repaidBase: repaidCapital, interestBase: burnedInterest }
+        : {}),
       deletedAt: null,
       lastSyncedAt: new Date().toISOString(),
     });
@@ -100,145 +173,143 @@ export class AccountsService {
     return result;
   }
 
+  /**
+   * Fields to save so an account shows `target` now AND still does after its
+   * history is replayed. Every direct balance change goes through here.
+   */
+  private async balancePatch(
+    acc: Account,
+    target: number,
+  ): Promise<Partial<Account>> {
+    const balance = signedBalance(acc.type, target);
+    const current = Number(acc.balance) || 0;
+
+    if (acc.type === 'debt') {
+      const owed = Math.abs(balance);
+      const repaid = Number(acc.repaidCapital) || 0;
+      const total = Number(acc.initialAmount) || owed + repaid;
+      // Owing less means more was repaid. Owing more than the whole loan means
+      // the loan itself grew.
+      const fits = owed <= total;
+      return {
+        balance,
+        initialAmount: fits ? total : owed + repaid,
+        repaidCapital: fits ? total - owed : repaid,
+        repaidBase: null, // worked out again from the new total
+      };
+    }
+
+    if (acc.type === 'investment' && acc.initialAmount != null) {
+      const adjustment = Number(acc.valuationAdjustment) || 0;
+      return {
+        balance,
+        valuationAdjustment: adjustment + balance - current,
+      };
+    }
+
+    if (acc.type === 'card' || acc.initialAmount == null) {
+      // The stored balance may predate the sign rule, so measure from history.
+      const ledger = await this.transactionsService.readLedger(acc);
+      const adjustment = Number(acc.valuationAdjustment) || 0;
+      return {
+        balance,
+        valuationAdjustment: adjustment + balance - ledger.balance,
+      };
+    }
+
+    return {
+      balance,
+      initialAmount: Number(acc.initialAmount) + balance - current,
+    };
+  }
+
   async update(
     id: string,
     account: Partial<Account>,
     userId?: string,
   ): Promise<Account> {
     const currentAccount = await this.findOne(id, userId);
-
-    // Mass assignment prevention: Strip immutable and sensitive fields
-    const sanitizedAccount = { ...account };
-    delete sanitizedAccount.id;
-    delete sanitizedAccount.userId;
-    delete (sanitizedAccount as Record<string, unknown>).createdAt;
-
-    // Dedicated handler for loans/liabilities: always compute remaining balance directly
-    if (currentAccount.type === 'debt') {
-      const totalLoan =
-        sanitizedAccount.initialAmount !== undefined
-          ? Number(sanitizedAccount.initialAmount)
-          : Number(currentAccount.initialAmount) || 0;
-      const repaid =
-        sanitizedAccount.repaidCapital !== undefined
-          ? Number(sanitizedAccount.repaidCapital)
-          : Number(currentAccount.repaidCapital) || 0;
-      const interest =
-        sanitizedAccount.burnedInterest !== undefined
-          ? Number(sanitizedAccount.burnedInterest)
-          : Number(currentAccount.burnedInterest) || 0;
-      const remainingDebt = Math.max(0, totalLoan - repaid);
-
-      await this.collection.doc(id).update({
-        ...sanitizedAccount,
-        initialAmount: totalLoan,
-        repaidCapital: repaid,
-        burnedInterest: interest,
-        balance: -remainingDebt,
-        lastSyncedAt: new Date().toISOString(),
-      });
-
-      const updatedAccount = await this.findOne(id);
-
-      // Log activity
-      await this.activityLogService.logActivity({
-        userId: updatedAccount.userId,
-        action: 'update',
-        entityType: 'account',
-        entityId: id,
-        description: `Updated loan/liability: ${updatedAccount.name}`,
-        metadata: { updateData: sanitizedAccount },
-        previousState: currentAccount,
-        newState: updatedAccount,
-      });
-
-      return updatedAccount;
+    if (account.type !== undefined && account.type !== currentAccount.type) {
+      throw new BadRequestException('Account type cannot be changed');
     }
 
-    const newBalance =
-      sanitizedAccount.balance !== undefined
-        ? Number(sanitizedAccount.balance)
-        : undefined;
+    const { balance: newBalance, ...fields } = this.sanitize(account);
+    const type = currentAccount.type;
+    const updateData: Partial<Account> = { ...fields };
 
-    // If balance is being manually updated
-    if (
-      newBalance !== undefined &&
-      Math.abs(newBalance - (currentAccount.balance || 0)) > 0.01
-    ) {
-      const skipTraction = ['investment', 'asset'].includes(
-        currentAccount.type,
-      );
+    if (type === 'debt') {
+      const totalLoan =
+        fields.initialAmount ?? (Number(currentAccount.initialAmount) || 0);
+      const repaid =
+        fields.repaidCapital ?? (Number(currentAccount.repaidCapital) || 0);
+      const changesLoan =
+        !isSameAmount(totalLoan, currentAccount.initialAmount) ||
+        !isSameAmount(repaid, currentAccount.repaidCapital);
+      if (changesLoan) this.assertLoanAmounts(totalLoan, repaid);
 
-      if (skipTraction) {
-        // For Investment/Asset, we avoid creating a "traction" transaction.
-        // Instead, we adjust the valuationAdjustment (for investments) or initialAmount (for others)
-        // so that recalculateBalances results in the target balance.
-
-        const updateData = { ...sanitizedAccount };
-        delete updateData.balance;
-
-        if (currentAccount.type === 'investment') {
-          // Calculate existing tx-derived balance (without current adjustment)
-          // We'll just update the valuationAdjustment to be the delta from the current total balance
-          const existingAdj = Number(currentAccount.valuationAdjustment) || 0;
-          const delta = newBalance - (currentAccount.balance || 0);
-          const newAdj = existingAdj + delta;
-
-          await this.collection.doc(id).update({
-            ...updateData,
-            valuationAdjustment: newAdj,
-            lastSyncedAt: new Date().toISOString(),
-          });
-          await this.transactionsService.recalculateBalances(id);
-        } else {
-          // For Asset, we adjust initialAmount
-          const delta = newBalance - (currentAccount.balance || 0);
-          const newInitial = (currentAccount.initialAmount || 0) + delta;
-
-          await this.collection.doc(id).update({
-            ...updateData,
-            initialAmount: newInitial,
-            lastSyncedAt: new Date().toISOString(),
-          });
-          await this.transactionsService.recalculateBalances(id);
-        }
-      } else {
-        // For Bank/Cash/Card, we preserve the "traction" adjustment transaction logic
-        const delta = newBalance - (currentAccount.balance || 0);
-        const type: TransactionType = delta > 0 ? 'income' : 'expense';
-
-        // For cards, manual increase in balance is income (paid off debt).
-
-        await this.transactionsService.create({
-          userId: currentAccount.userId,
-          accountId: id,
-          amount: Math.abs(delta),
-          type: type,
-          category: 'Valuation Adjustment',
-          description: `Manual adjustment to match ${newBalance.toLocaleString()} valuation`,
-          date: new Date().toISOString(),
-          status: 'completed',
-          metadata: {
-            isSystemAdjustment: true,
-            previousBalance: currentAccount.balance,
-            newBalance: newBalance,
-          },
-        });
-
-        const updateData = { ...sanitizedAccount };
-        delete updateData.balance;
-        await this.collection.doc(id).update({
-          ...updateData,
-          lastSyncedAt: new Date().toISOString(),
-        });
+      // An edited total replaces the old one, so its base is worked out again.
+      if (!isSameAmount(repaid, currentAccount.repaidCapital)) {
+        updateData.repaidBase = null;
+      }
+      if (
+        fields.burnedInterest !== undefined &&
+        !isSameAmount(fields.burnedInterest, currentAccount.burnedInterest)
+      ) {
+        updateData.interestBase = null;
       }
     } else {
-      const updateData = { ...sanitizedAccount };
-      delete updateData.balance;
-      await this.collection.doc(id).update({
-        ...updateData,
-        lastSyncedAt: new Date().toISOString(),
+      // Only loans expose these; elsewhere they are internal bookkeeping.
+      delete updateData.initialAmount;
+      delete updateData.repaidCapital;
+      delete updateData.burnedInterest;
+      if (
+        type === 'investment' &&
+        fields.investedAmount !== undefined &&
+        !isSameAmount(fields.investedAmount, currentAccount.investedAmount)
+      ) {
+        updateData.investedBase = null;
+      }
+    }
+
+    const balanceChanged =
+      type !== 'debt' &&
+      newBalance !== undefined &&
+      !isSameAmount(
+        signedBalance(type, newBalance),
+        signedBalance(type, currentAccount.balance),
+      );
+
+    if (balanceChanged && (type === 'bank' || type === 'cash')) {
+      // Bank and cash keep a visible adjustment entry in their history.
+      const delta = newBalance - (Number(currentAccount.balance) || 0);
+      await this.transactionsService.create({
+        userId: currentAccount.userId,
+        accountId: id,
+        amount: Math.abs(delta),
+        type: delta > 0 ? 'income' : 'expense',
+        category: 'Valuation Adjustment',
+        description: `Manual adjustment to match ${newBalance.toLocaleString()} valuation`,
+        date: new Date().toISOString(),
+        status: 'completed',
+        metadata: {
+          isSystemAdjustment: true,
+          previousBalance: currentAccount.balance,
+          newBalance,
+        },
       });
+    } else if (balanceChanged) {
+      Object.assign(
+        updateData,
+        await this.balancePatch(currentAccount, newBalance),
+      );
+    }
+
+    await this.collection.doc(id).update({
+      ...updateData,
+      lastSyncedAt: new Date().toISOString(),
+    });
+    if (type === 'debt' || type === 'investment' || balanceChanged) {
+      await this.transactionsService.recalculateBalances(id);
     }
 
     const updatedAccount = await this.findOne(id);
@@ -250,7 +321,7 @@ export class AccountsService {
       entityType: 'account',
       entityId: id,
       description: `Updated account: ${updatedAccount.name}`,
-      metadata: { updateData: account },
+      metadata: { updateData: this.sanitize(account) },
       previousState: currentAccount,
       newState: updatedAccount,
     });
@@ -285,12 +356,25 @@ export class AccountsService {
     userId: string,
     dto: BatchSyncAccountsDto,
   ): Promise<{ updatedAccounts: Account[]; snapshot: WealthSnapshot }> {
+    if (!Array.isArray(dto?.accounts) || dto.accounts.length === 0) {
+      throw new BadRequestException('At least one account is required');
+    }
+    // Check everything first so a bad value never leaves a half-saved pulse.
+    const targets = new Map<string, number>();
+    for (const item of dto.accounts) {
+      targets.set(item.accountId, parseAmount(item.balance, 'Balance'));
+    }
+    const note = this.parseNote(dto.note);
+
     const firestore = this.firebaseAdmin.getFirestore();
     const batch = firestore.batch();
-    const now = dto.timestamp || new Date().toISOString();
+    const now = this.parseTimestamp(dto.timestamp);
     const today = now.split('T')[0] || now;
 
-    const existingAccounts = await this.findAll(userId);
+    // Closed accounts are not part of today's figures, so not of the pulse.
+    const existingAccounts = (await this.findAll(userId)).filter(
+      (a) => !a.isClosed || targets.has(a.id),
+    );
     const previousBalances = new Map<string, number>();
     let previousTotalAssets = 0;
     let previousTotalLiabilities = 0;
@@ -309,76 +393,38 @@ export class AccountsService {
     const accountMap = new Map(existingAccounts.map((a) => [a.id, a]));
     const updatedAccounts: Account[] = [];
 
-    for (const item of dto.accounts) {
-      const acc = accountMap.get(item.accountId);
-      if (!acc) continue;
-
-      const newBalance = Number(item.balance);
-      if (isNaN(newBalance)) continue;
-
-      const delta = newBalance - (acc.balance || 0);
-      const docRef = this.collection.doc(acc.id);
-
-      const updateData: Record<string, any> = {
-        balance: newBalance,
-        lastSyncedAt: now,
-      };
-
-      if (acc.type === 'investment') {
-        const existingAdj = Number(acc.valuationAdjustment) || 0;
-        updateData.valuationAdjustment = existingAdj + delta;
-      } else if (acc.type === 'debt') {
-        const repaid = Number(acc.repaidCapital) || 0;
-        const totalLoan =
-          Number(acc.initialAmount) || Math.abs(newBalance) + repaid;
-        updateData.initialAmount = totalLoan;
-        updateData.balance = -Math.abs(newBalance);
-      } else {
-        const newInitial = (acc.initialAmount || 0) + delta;
-        updateData.initialAmount = newInitial;
-      }
-
-      batch.update(docRef, updateData);
-      const updatedAcc = { ...acc, ...updateData };
+    const syncable = existingAccounts.filter((a) => targets.has(a.id));
+    if (syncable.length === 0) {
+      throw new NotFoundException('None of these accounts were found');
+    }
+    const patches = await Promise.all(
+      syncable.map((acc) => this.balancePatch(acc, targets.get(acc.id) ?? 0)),
+    );
+    syncable.forEach((acc, index) => {
+      const patch = { ...patches[index], lastSyncedAt: now };
+      batch.update(this.collection.doc(acc.id), patch);
+      const updatedAcc = { ...acc, ...patch } as Account;
       updatedAccounts.push(updatedAcc);
       accountMap.set(acc.id, updatedAcc);
-    }
+    });
 
     // Compute Wealth Snapshot
-    let totalAssets = 0;
-    let totalLiabilities = 0;
-    let liquidCapital = 0;
-    let investedCapital = 0;
-
-    const allCurrentAccounts = Array.from(accountMap.values());
-    const accountSnapshots: AccountSnapshotItem[] = allCurrentAccounts.map(
-      (a) => {
-        const bal = Number(a.balance) || 0;
-        const prevBal = previousBalances.get(a.id) ?? bal;
-        const delta = bal - prevBal;
-
-        if (['debt', 'card'].includes(a.type)) {
-          totalLiabilities += Math.abs(bal);
-        } else {
-          totalAssets += Math.max(0, bal);
-          if (['bank', 'cash'].includes(a.type)) {
-            liquidCapital += Math.max(0, bal);
-          } else if (a.type === 'investment') {
-            investedCapital += Math.max(0, bal);
-          }
-        }
-        return {
-          accountId: a.id,
-          accountName: a.name,
-          type: a.type,
-          previousBalance: prevBal,
-          balance: bal,
-          delta,
-        };
-      },
-    );
-
-    const netWorth = totalAssets - totalLiabilities;
+    const accountSnapshots: AccountSnapshotItem[] = Array.from(
+      accountMap.values(),
+    ).map((a) => {
+      const bal = Number(a.balance) || 0;
+      const prevBal = previousBalances.get(a.id) ?? bal;
+      return {
+        accountId: a.id,
+        accountName: a.name,
+        type: a.type,
+        previousBalance: prevBal,
+        balance: bal,
+        delta: bal - prevBal,
+      };
+    });
+    const totals = this.sumTotals(accountSnapshots);
+    const { netWorth, totalAssets, totalLiabilities } = totals;
     const netWorthDelta = netWorth - previousNetWorth;
 
     const snapshotRef = firestore.collection('wealth_snapshots').doc();
@@ -386,15 +432,11 @@ export class AccountsService {
       id: snapshotRef.id,
       userId,
       date: today,
-      netWorth,
+      ...totals,
       previousNetWorth,
       netWorthDelta,
-      totalAssets,
-      totalLiabilities,
-      liquidCapital,
-      investedCapital,
       accountSnapshots,
-      note: dto.note?.trim() ? dto.note.trim() : 'Monthly Wealth Pulse',
+      note: note || 'Monthly update',
       createdAt: now,
     };
 
@@ -405,7 +447,7 @@ export class AccountsService {
       userId,
       action: 'update',
       entityType: 'account',
-      description: `Wealth Pulse: Updated ${updatedAccounts.length} accounts. Net Worth: ₹${netWorth.toLocaleString()}`,
+      description: `Monthly update: Updated ${updatedAccounts.length} accounts. Net Worth: ₹${netWorth.toLocaleString()}`,
       metadata: {
         accountsUpdated: updatedAccounts.length,
         netWorth,
@@ -417,23 +459,147 @@ export class AccountsService {
     return { updatedAccounts, snapshot };
   }
 
+  private parseNote(note: unknown): string {
+    if (note === undefined || note === null) return '';
+    if (typeof note !== 'string' || note.length > 500) {
+      throw new BadRequestException(
+        'Note must be text of 500 characters or less',
+      );
+    }
+    return note.trim();
+  }
+
+  /** Uses the client's time when sensible; a pulse cannot be in the future. */
+  private parseTimestamp(timestamp?: string): string {
+    if (!timestamp) return new Date().toISOString();
+    const time = new Date(parseDate(timestamp, 'Timestamp')).getTime();
+    if (time > Date.now() + 24 * 60 * 60 * 1000) {
+      throw new BadRequestException('Timestamp cannot be in the future');
+    }
+    return new Date(time).toISOString();
+  }
+
+  private sumTotals(items: Pick<AccountSnapshotItem, 'type' | 'balance'>[]) {
+    let totalAssets = 0;
+    let totalLiabilities = 0;
+    let liquidCapital = 0;
+    let investedCapital = 0;
+    for (const { type, balance } of items) {
+      const value = Number(balance) || 0;
+      if (isLiability(type)) {
+        totalLiabilities += Math.abs(value);
+        continue;
+      }
+      const owned = Math.max(0, value);
+      totalAssets += owned;
+      if (type === 'bank' || type === 'cash') liquidCapital += owned;
+      if (type === 'investment') investedCapital += owned;
+    }
+    return {
+      netWorth: totalAssets - totalLiabilities,
+      totalAssets,
+      totalLiabilities,
+      liquidCapital,
+      investedCapital,
+    };
+  }
+
+  /** Newest first; pulses on the same day are ordered by when they were saved. */
+  private async loadSnapshots(userId: string): Promise<WealthSnapshot[]> {
+    const snapshot = await this.firebaseAdmin
+      .getFirestore()
+      .collection('wealth_snapshots')
+      .where('userId', '==', userId)
+      .get();
+    const time = (value?: string) => new Date(value || 0).getTime() || 0;
+    return snapshot.docs
+      .map((doc) => ({ ...doc.data(), id: doc.id }) as WealthSnapshot)
+      .sort(
+        (a, b) =>
+          time(b.date) - time(a.date) || time(b.createdAt) - time(a.createdAt),
+      );
+  }
+
+  private async findSnapshot(
+    userId: string,
+    snapshotId: string,
+  ): Promise<WealthSnapshot> {
+    const doc = await this.firebaseAdmin
+      .getFirestore()
+      .collection('wealth_snapshots')
+      .doc(snapshotId)
+      .get();
+    if (!doc.exists) throw new NotFoundException('Wealth snapshot not found');
+    const data = { ...doc.data(), id: doc.id } as WealthSnapshot;
+    if (data.userId !== userId) {
+      throw new ForbiddenException('Access denied to this snapshot');
+    }
+    return data;
+  }
+
   async getSnapshots(
     userId: string,
     limitCount = 12,
   ): Promise<WealthSnapshot[]> {
-    const firestore = this.firebaseAdmin.getFirestore();
-    const snapshot = await firestore
-      .collection('wealth_snapshots')
-      .where('userId', '==', userId)
-      .get();
+    const [snapshots, hidden] = await Promise.all([
+      this.loadSnapshots(userId),
+      this.deletedExcludedIds(userId),
+    ]);
+    return snapshots
+      .slice(0, limitCount)
+      .reverse()
+      .map((snapshot) =>
+        hidden.size === 0 || !snapshot.accountSnapshots
+          ? snapshot
+          : {
+              ...snapshot,
+              accountSnapshots: snapshot.accountSnapshots.filter(
+                (item) => !hidden.has(item.accountId),
+              ),
+            },
+      );
+  }
 
-    const items = snapshot.docs
-      .map((doc) => ({ id: doc.id, ...doc.data() }) as WealthSnapshot)
-      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-      .slice(0, limitCount);
+  /**
+   * Accounts that were excluded from analytics when they were deleted. The app
+   * no longer receives them, so without this they would come back in its charts.
+   */
+  private async deletedExcludedIds(userId: string): Promise<Set<string>> {
+    const accounts = await this.collection.where('userId', '==', userId).get();
+    return new Set(
+      accounts.docs
+        .filter((doc) => {
+          const data = doc.data();
+          return !!data.deletedAt && !!data.excludeFromAnalytics;
+        })
+        .map((doc) => doc.id),
+    );
+  }
 
-    return items.sort(
-      (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
+  /**
+   * Changing a pulse only touches live balances when it is the newest pulse and
+   * the account has not moved since. Older pulses are history.
+   */
+  private async liveAccountsFor(
+    userId: string,
+    snapshot: WealthSnapshot,
+  ): Promise<Map<string, Account>> {
+    const [snapshots, accounts] = await Promise.all([
+      this.loadSnapshots(userId),
+      this.findAll(userId),
+    ]);
+    if (snapshots[0]?.id !== snapshot.id) return new Map();
+
+    const recorded = new Map(
+      (snapshot.accountSnapshots ?? []).map((s) => [s.accountId, s.balance]),
+    );
+    return new Map(
+      accounts
+        .filter(
+          (a) =>
+            recorded.has(a.id) && isSameAmount(a.balance, recorded.get(a.id)),
+        )
+        .map((a) => [a.id, a]),
     );
   }
 
@@ -442,52 +608,29 @@ export class AccountsService {
     snapshotId: string,
   ): Promise<{ success: boolean; id: string; revertedAccounts: Account[] }> {
     const firestore = this.firebaseAdmin.getFirestore();
-    const docRef = firestore.collection('wealth_snapshots').doc(snapshotId);
-    const doc = await docRef.get();
-    if (!doc.exists) {
-      throw new NotFoundException('Wealth snapshot not found');
-    }
-    const data = doc.data() as WealthSnapshot;
-    if (data?.userId !== userId) {
-      throw new ForbiddenException('Unauthorized to delete this snapshot');
-    }
+    const snapshot = await this.findSnapshot(userId, snapshotId);
+    const live = await this.liveAccountsFor(userId, snapshot);
 
     const batch = firestore.batch();
     const revertedAccounts: Account[] = [];
-
-    // Revert actual account balances to their baseline state prior to this pulse
-    if (data.accountSnapshots && Array.isArray(data.accountSnapshots)) {
-      const existingAccounts = await this.findAll(userId);
-      const accMap = new Map(existingAccounts.map((a) => [a.id, a]));
-
-      for (const item of data.accountSnapshots) {
-        const acc = accMap.get(item.accountId);
-        if (!acc || item.previousBalance === undefined) continue;
-
-        const targetBalance = Number(item.previousBalance) || 0;
-        const currentBalance = Number(acc.balance) || 0;
-        const delta = targetBalance - currentBalance;
-        const accDocRef = this.collection.doc(acc.id);
-
-        const updateData: Record<string, any> = {
-          balance: targetBalance,
-          lastSyncedAt: new Date().toISOString(),
-        };
-
-        if (acc.type === 'investment') {
-          const existingAdj = Number(acc.valuationAdjustment) || 0;
-          updateData.valuationAdjustment = existingAdj + delta;
-        } else {
-          const newInitial = (acc.initialAmount || 0) + delta;
-          updateData.initialAmount = newInitial;
-        }
-
-        batch.update(accDocRef, updateData);
-        revertedAccounts.push({ ...acc, ...updateData });
+    for (const item of snapshot.accountSnapshots ?? []) {
+      const acc = live.get(item.accountId);
+      if (
+        !acc ||
+        item.previousBalance === undefined ||
+        isSameAmount(item.previousBalance, item.balance)
+      ) {
+        continue;
       }
+      const patch = {
+        ...(await this.balancePatch(acc, Number(item.previousBalance) || 0)),
+        lastSyncedAt: new Date().toISOString(),
+      };
+      batch.update(this.collection.doc(acc.id), patch);
+      revertedAccounts.push({ ...acc, ...patch });
     }
 
-    batch.delete(docRef);
+    batch.delete(firestore.collection('wealth_snapshots').doc(snapshotId));
     await batch.commit();
 
     return { success: true, id: snapshotId, revertedAccounts };
@@ -498,109 +641,61 @@ export class AccountsService {
     snapshotId: string,
     dto: { note?: string; accountBalances?: Record<string, number> },
   ): Promise<{ snapshot: WealthSnapshot; updatedAccounts: Account[] }> {
-    const firestore = this.firebaseAdmin.getFirestore();
-    const docRef = firestore.collection('wealth_snapshots').doc(snapshotId);
-    const doc = await docRef.get();
-    if (!doc.exists) {
-      throw new NotFoundException('Wealth snapshot not found');
-    }
-    const data = doc.data() as WealthSnapshot;
-    if (data.userId !== userId) {
-      throw new ForbiddenException('Unauthorized to edit this snapshot');
-    }
-
-    const batch = firestore.batch();
+    const data = await this.findSnapshot(userId, snapshotId);
     const updateData: Partial<WealthSnapshot> = {};
     const updatedAccounts: Account[] = [];
-    const now = new Date().toISOString();
 
-    if (dto.note !== undefined) {
-      updateData.note = dto.note;
+    if (dto.note !== undefined) updateData.note = this.parseNote(dto.note);
+
+    // The form sends every balance, so work out which ones were really edited.
+    const edits = new Map<string, number>();
+    for (const item of data.accountSnapshots ?? []) {
+      const sent = dto.accountBalances?.[item.accountId];
+      if (sent === undefined) continue;
+      const value = signedBalance(item.type, parseAmount(sent, 'Balance'));
+      if (!isSameAmount(value, signedBalance(item.type, item.balance))) {
+        edits.set(item.accountId, value);
+      }
     }
 
-    if (dto.accountBalances && data.accountSnapshots) {
-      const existingAccounts = await this.findAll(userId);
-      const accMap = new Map(existingAccounts.map((a) => [a.id, a]));
+    const firestore = this.firebaseAdmin.getFirestore();
+    const batch = firestore.batch();
 
-      const updatedAccountSnapshots = data.accountSnapshots.map((accSnap) => {
-        if (
-          dto.accountBalances &&
-          dto.accountBalances[accSnap.accountId] !== undefined
-        ) {
-          const newBalance =
-            Number(dto.accountBalances[accSnap.accountId]) || 0;
-          const prevBal = Number(accSnap.previousBalance ?? accSnap.balance);
-
-          // Also update the actual account in Firestore
-          const actualAcc = accMap.get(accSnap.accountId);
-          if (actualAcc) {
-            const currentActualBalance = Number(actualAcc.balance) || 0;
-            const delta = newBalance - currentActualBalance;
-            const accDocRef = this.collection.doc(actualAcc.id);
-
-            const accUpdateData: Record<string, any> = {
-              balance: newBalance,
-              lastSyncedAt: now,
-            };
-
-            if (actualAcc.type === 'investment') {
-              const existingAdj = Number(actualAcc.valuationAdjustment) || 0;
-              accUpdateData.valuationAdjustment = existingAdj + delta;
-            } else {
-              const newInitial = (actualAcc.initialAmount || 0) + delta;
-              accUpdateData.initialAmount = newInitial;
-            }
-
-            batch.update(accDocRef, accUpdateData);
-            updatedAccounts.push({ ...actualAcc, ...accUpdateData });
-          }
-
-          return {
-            ...accSnap,
-            balance: newBalance,
-            delta: newBalance - prevBal,
-          };
-        }
-        return accSnap;
-      });
-
-      let totalAssets = 0;
-      let totalLiabilities = 0;
-      let liquidCapital = 0;
-      let investedCapital = 0;
-
-      for (const acc of updatedAccountSnapshots) {
-        const bal = Number(acc.balance) || 0;
-        if (['debt', 'card'].includes(acc.type)) {
-          totalLiabilities += Math.abs(bal);
-        } else {
-          totalAssets += Math.max(0, bal);
-          if (['bank', 'cash'].includes(acc.type)) {
-            liquidCapital += Math.max(0, bal);
-          } else if (acc.type === 'investment' || acc.type === 'asset') {
-            investedCapital += Math.max(0, bal);
-          }
-        }
+    if (edits.size > 0) {
+      const live = await this.liveAccountsFor(userId, data);
+      for (const [accountId, value] of edits) {
+        const acc = live.get(accountId);
+        if (!acc) continue;
+        const patch = {
+          ...(await this.balancePatch(acc, value)),
+          lastSyncedAt: new Date().toISOString(),
+        };
+        batch.update(this.collection.doc(accountId), patch);
+        updatedAccounts.push({ ...acc, ...patch });
       }
 
-      const netWorth = totalAssets - totalLiabilities;
-      const prevNW = Number(data.previousNetWorth ?? 0);
-      const netWorthDelta = netWorth - prevNW;
-
-      updateData.accountSnapshots = updatedAccountSnapshots;
-      updateData.totalAssets = totalAssets;
-      updateData.totalLiabilities = totalLiabilities;
-      updateData.liquidCapital = liquidCapital;
-      updateData.investedCapital = investedCapital;
-      updateData.netWorth = netWorth;
-      updateData.netWorthDelta = netWorthDelta;
+      const accountSnapshots = data.accountSnapshots.map((item) => {
+        const value = edits.get(item.accountId);
+        if (value === undefined) return item;
+        const previous = Number(item.previousBalance ?? item.balance) || 0;
+        return { ...item, balance: value, delta: value - previous };
+      });
+      const totals = this.sumTotals(accountSnapshots);
+      Object.assign(updateData, totals, {
+        accountSnapshots,
+        netWorthDelta: totals.netWorth - Number(data.previousNetWorth ?? 0),
+      });
     }
 
-    batch.update(docRef, updateData);
-    await batch.commit();
+    if (Object.keys(updateData).length > 0) {
+      batch.update(
+        firestore.collection('wealth_snapshots').doc(snapshotId),
+        updateData,
+      );
+      await batch.commit();
+    }
 
-    const snapshotResult = { ...data, ...updateData };
-    return { snapshot: snapshotResult, updatedAccounts };
+    return { snapshot: { ...data, ...updateData }, updatedAccounts };
   }
 
   async getMonthlyDebrief(userId: string): Promise<MonthlyDebrief> {
@@ -613,6 +708,9 @@ export class AccountsService {
     try {
       // 1. Fetch current accounts - strictly Liquid Cash & Bank accounts only
       const accounts = await this.findAll(userId);
+      const excludedIds = new Set(
+        accounts.filter((a) => a.excludeFromAnalytics).map((a) => a.id),
+      );
       const liquidAccounts = accounts.filter(
         (a) =>
           !a.isClosed &&
@@ -658,9 +756,11 @@ export class AccountsService {
         latest.accountSnapshots &&
         latest.accountSnapshots.length > 0
       ) {
-        // Filter account snapshots to liquid only (bank + cash)
+        // Liquid accounts only, without those excluded from analytics
         const liquidSnapshots = latest.accountSnapshots.filter(
-          (s) => s.type === 'bank' || s.type === 'cash',
+          (s) =>
+            (s.type === 'bank' || s.type === 'cash') &&
+            !excludedIds.has(s.accountId),
         );
 
         liquidDelta = liquidSnapshots.reduce(
@@ -734,6 +834,7 @@ export class AccountsService {
         for (const doc of txSnapshot.docs) {
           const tx = doc.data() as Record<string, unknown>;
           if (tx.deletedAt || tx.status === 'pending_confirmation') continue;
+          if (excludedIds.has(tx.accountId as string)) continue;
           const metadata = tx.metadata as Record<string, unknown> | undefined;
           if (
             metadata?.isSystemAdjustment ||
@@ -804,8 +905,7 @@ export class AccountsService {
         savingsRate: 0,
         topGainer: null,
         topLeak: null,
-        insight:
-          'Complete your periodic Wealth Pulse to see cash flow analytics.',
+        insight: 'Complete your monthly update to see cash flow analytics.',
         hasSufficientData: false,
       };
     }
@@ -823,16 +923,28 @@ export class AccountsService {
     const targetDay = Number(userData?.monthStartDate) || 1;
     const cadence = (userData?.pulseCadence as string) || 'monthly';
 
+    // Day 31 falls on the last day of shorter months.
     const now = new Date();
-    let nextDate = new Date(now.getFullYear(), now.getMonth(), targetDay);
-    if (now.getDate() >= targetDay) {
-      nextDate = new Date(now.getFullYear(), now.getMonth() + 1, targetDay);
-    }
+    const inMonth = (offset: number) => {
+      const lastDay = new Date(
+        now.getFullYear(),
+        now.getMonth() + offset + 1,
+        0,
+      ).getDate();
+      return new Date(
+        now.getFullYear(),
+        now.getMonth() + offset,
+        Math.min(targetDay, lastDay),
+      );
+    };
+    let nextDate = inMonth(0);
+    if (now.getDate() >= nextDate.getDate()) nextDate = inMonth(1);
+    const pad = (value: number) => String(value).padStart(2, '0');
 
     return {
       cadence,
       targetDay,
-      nextPulseDate: nextDate.toISOString().split('T')[0] ?? '',
+      nextPulseDate: `${nextDate.getFullYear()}-${pad(nextDate.getMonth() + 1)}-${pad(nextDate.getDate())}`,
     };
   }
 
@@ -845,9 +957,16 @@ export class AccountsService {
       .collection('users')
       .doc(userId);
     const updates: Record<string, unknown> = {};
-    if (data.cadence) updates.pulseCadence = data.cadence;
-    if (data.targetDay !== undefined)
-      updates.monthStartDate = Number(data.targetDay);
+    if (data.cadence) {
+      updates.pulseCadence = parseText(data.cadence, 'Cadence', 20);
+    }
+    if (data.targetDay !== undefined) {
+      const day = Number(data.targetDay);
+      if (!Number.isInteger(day) || day < 1 || day > 31) {
+        throw new BadRequestException('Day must be between 1 and 31');
+      }
+      updates.monthStartDate = day;
+    }
 
     await userRef.set(updates, { merge: true });
 

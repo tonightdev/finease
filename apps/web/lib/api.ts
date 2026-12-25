@@ -46,6 +46,18 @@ export function isTokenOlderThanDays(token: string, days: number = 7): boolean {
   return ageSeconds > thresholdSeconds;
 }
 
+/**
+ * Ends a session on the server. Works while the page is closing, and a failure
+ * must never stop someone from signing out.
+ */
+export function signOutToken(token: string): void {
+  void fetch(`${API_BASE_URL}/auth/logout`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    keepalive: true,
+  }).catch(() => {});
+}
+
 let refreshPromise: Promise<string | null> | null = null;
 
 export async function refreshAuthToken(
@@ -166,6 +178,12 @@ api.interceptors.response.use(
     updateLoadingState(-1);
     const originalRequest = error.config;
 
+    // Show the API's own explanation instead of "status code 400".
+    const serverMessage: unknown = error.response?.data?.message;
+    if (typeof serverMessage === "string" && serverMessage) {
+      error.message = serverMessage;
+    }
+
     // Handle transient network errors / cold-start timeouts (502, 503, 504, ECONNABORTED) on idempotent GET requests
     const isIdempotent = originalRequest?.method?.toLowerCase() === "get";
     const status = error.response?.status;
@@ -195,7 +213,9 @@ api.interceptors.response.use(
       error.response?.status === 401 &&
       originalRequest &&
       !originalRequest._retry &&
-      !originalRequest.url?.includes("/auth/refresh")
+      !/\/auth\/(refresh|login|signup|reset-password)/.test(
+        originalRequest.url ?? "",
+      )
     ) {
       originalRequest._retry = true;
       const newToken = await refreshAuthToken();

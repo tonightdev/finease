@@ -13,7 +13,6 @@ import {
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AuthGuard } from '../common/guards/auth.guard';
 import { GoalService } from './goal.service';
-import { ReconciliationService } from './reconciliation.service';
 import { AccountsService } from './accounts.service';
 import { TransactionsService } from './transactions.service';
 import { CategoriesService } from './categories.service';
@@ -45,7 +44,6 @@ import type { RequestWithUser } from '../common/interfaces/request.interface';
 export class FinanceController {
   constructor(
     private readonly goalService: GoalService,
-    private readonly reconciliationService: ReconciliationService,
     private readonly accountsService: AccountsService,
     private readonly transactionsService: TransactionsService,
     private readonly categoriesService: CategoriesService,
@@ -71,19 +69,7 @@ export class FinanceController {
     @Req() req: RequestWithUser,
     @Body() data: Record<string, any>,
   ) {
-    // Prevent mass assignment and privilege escalation
-    /* eslint-disable @typescript-eslint/no-unused-vars */
-    const {
-      role,
-      id,
-      email,
-      password,
-      deletedAt,
-      createdAt,
-      ...allowedUpdates
-    } = data;
-    /* eslint-enable @typescript-eslint/no-unused-vars */
-    return this.usersService.update(req.user.uid, allowedUpdates);
+    return this.usersService.updateOwnProfile(req.user.uid, data);
   }
 
   // --- Simulations ---
@@ -157,7 +143,7 @@ export class FinanceController {
   }
 
   @ApiOperation({
-    summary: 'Batch sync account balances (Monthly Wealth Pulse)',
+    summary: 'Batch sync account balances (monthly update)',
   })
   @Post('accounts/batch-sync')
   batchSyncAccounts(
@@ -170,9 +156,10 @@ export class FinanceController {
   @ApiOperation({ summary: 'Get historical wealth snapshots' })
   @Get('snapshots')
   getSnapshots(@Req() req: RequestWithUser, @Query('limit') limit?: string) {
+    const parsed = limit ? parseInt(limit, 10) : 12;
     return this.accountsService.getSnapshots(
       req.user.uid,
-      limit ? parseInt(limit, 10) : 12,
+      Number.isFinite(parsed) ? Math.min(Math.max(parsed, 1), 120) : 12,
     );
   }
 
@@ -201,7 +188,7 @@ export class FinanceController {
   }
 
   @ApiOperation({
-    summary: 'Get scheduled Wealth Pulse cadence and next review date',
+    summary: 'Get scheduled monthly update cadence and next review date',
   })
   @Get('pulse-schedule')
   getPulseSchedule(@Req() req: RequestWithUser) {
@@ -209,7 +196,7 @@ export class FinanceController {
   }
 
   @ApiOperation({
-    summary: 'Update scheduled Wealth Pulse cadence and payday anchor',
+    summary: 'Update scheduled monthly update cadence and payday anchor',
   })
   @Put('pulse-schedule')
   updatePulseSchedule(
@@ -316,15 +303,6 @@ export class FinanceController {
     return this.goalService.remove(id, hard === 'true', req.user.uid);
   }
 
-  @ApiOperation({ summary: 'Calculate monthly savings requirement for a goal' })
-  @Post('goal/requirement')
-  getMonthlyRequirement(@Body() goal: FinancialGoal) {
-    return {
-      monthlyRequirement: this.goalService.calculateMonthlyRequirement(goal),
-      health: this.goalService.getGoalHealth(goal),
-    };
-  }
-
   // --- Categories ---
 
   @ApiOperation({ summary: 'List all categories for user' })
@@ -392,23 +370,6 @@ export class FinanceController {
   @Delete('asset-classes/:id')
   removeAssetClass(@Req() req: RequestWithUser, @Param('id') id: string) {
     return this.assetClassesService.remove(id, req.user.uid);
-  }
-
-  // --- Reconciliation ---
-
-  @ApiOperation({ summary: 'Reconcile a specific transaction' })
-  @Post('reconcile/:id')
-  reconcileTransaction(
-    @Param('id') id: string,
-    @Body('transactions') transactions: Transaction[],
-  ) {
-    return this.reconciliationService.reconcile(id, transactions);
-  }
-
-  @ApiOperation({ summary: 'Get list of pending reconciliations' })
-  @Post('reconcile/pending')
-  getPendingReconciliations(@Body('transactions') transactions: Transaction[]) {
-    return this.reconciliationService.findUnreconciledWithdrawals(transactions);
   }
 
   // --- Reminders ---

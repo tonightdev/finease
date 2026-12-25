@@ -1,17 +1,24 @@
 import {
   Injectable,
-  BadRequestException,
   NotFoundException,
   ForbiddenException,
 } from '@nestjs/common';
 import { Category } from '@repo/types';
 import { FirebaseAdminService } from '../common/services/firebase-admin.service';
 import { ActivityLogService } from '../common/services/activity-log.service';
+import { parseId, parseText, pick } from '../common/validation';
+
+const EDITABLE_FIELDS = [
+  'name',
+  'color',
+  'type',
+  'parentType',
+  'icon',
+] as const;
 
 @Injectable()
 export class CategoriesService {
   private readonly collectionName = 'categories';
-  private readonly transactionsCollection = 'transactions';
 
   constructor(
     private readonly firebase: FirebaseAdminService,
@@ -48,7 +55,12 @@ export class CategoriesService {
 
   async create(category: Partial<Category>): Promise<Category> {
     const docRef = await this.collection.add({
-      ...category,
+      ...pick(category, EDITABLE_FIELDS),
+      name: parseText(category.name, 'Category name', 60),
+      ...(category.icon !== undefined && {
+        icon: parseId(category.icon, 'Icon'),
+      }),
+      userId: category.userId,
       deletedAt: null,
     });
     const doc = await docRef.get();
@@ -76,10 +88,18 @@ export class CategoriesService {
       throw new NotFoundException(`Category with ID ${id} not found.`);
     }
 
-    const sanitizedCategory = { ...category };
-    delete sanitizedCategory.id;
-    delete sanitizedCategory.userId;
-    delete (sanitizedCategory as Record<string, unknown>).createdAt;
+    const sanitizedCategory = pick(category, EDITABLE_FIELDS);
+    if (sanitizedCategory.name !== undefined) {
+      sanitizedCategory.name = parseText(
+        sanitizedCategory.name,
+        'Category name',
+        60,
+      );
+    }
+
+    if (sanitizedCategory.icon !== undefined) {
+      sanitizedCategory.icon = parseId(sanitizedCategory.icon, 'Icon');
+    }
 
     await this.collection.doc(id).update(sanitizedCategory);
     const updatedCategory = await this.findOne(id, userId);
@@ -109,22 +129,7 @@ export class CategoriesService {
       throw new NotFoundException(`Category with ID ${id} not found.`);
     }
 
-    // Check if any active transaction is using this category
-    const transactionsSnapshot = await this.db
-      .collection(this.transactionsCollection)
-      .where('category', '==', id)
-      .get();
-
-    const activeTransactions = transactionsSnapshot.docs.filter(
-      (doc) => !(doc.data() as { deletedAt?: string | null }).deletedAt,
-    );
-
-    if (activeTransactions.length > 0) {
-      throw new BadRequestException(
-        'Cannot archive Category: it is still associated with one or more active transactions. Please update those transactions first.',
-      );
-    }
-
+    // Archived, not erased, so past entries keep their category.
     await this.collection.doc(id).update({
       deletedAt: new Date().toISOString(),
     });

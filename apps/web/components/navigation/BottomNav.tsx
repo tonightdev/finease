@@ -49,9 +49,9 @@ function BottomNavItem({
           haptics.tick();
         }
       }}
-      title={`${link.label} (Hold for Quick Shortcuts)`}
+      title={link.label}
       className={clsx(
-        "flex flex-col items-center justify-center gap-1 py-1 px-1.5 min-w-[48px] rounded-xl transition-all active:scale-90 touch-manipulation select-none cursor-pointer",
+        "flex flex-col items-center justify-center gap-1 py-1 px-1 min-w-[48px] min-h-[48px] rounded-xl transition-all active:scale-90 touch-manipulation select-none cursor-pointer",
         isActive
           ? "text-primary"
           : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white",
@@ -65,8 +65,8 @@ function BottomNavItem({
       </div>
       <span
         className={clsx(
-          "text-[9px] uppercase tracking-tight transition-colors",
-          isActive ? "font-black text-primary" : "font-semibold",
+          "text-xs tracking-tight transition-colors",
+          isActive ? "font-bold text-primary" : "font-semibold",
         )}
       >
         {link.label}
@@ -80,7 +80,8 @@ export function BottomNav() {
   const dispatch = useDispatch<AppDispatch>();
   const { user } = useAuth();
 
-  if (!user) return null;
+  // The widget is shown inside other apps, without our menus.
+  if (!user || pathname === "/widget") return null;
 
   const isAdmin = user.role === "admin";
 
@@ -89,14 +90,14 @@ export function BottomNav() {
     { href: "/portfolio", label: "Portfolio", Icon: TrendingUp },
     { href: "/strategies", label: "Strategies", Icon: Zap },
     { href: "/plans", label: "Plans", Icon: Layers },
-    { href: "/reports", label: "Review", Icon: FileText },
+    { href: "/reports", label: "Reports", Icon: FileText },
   ];
 
   const adminLinks: NavLinkItem[] = [
     { href: "/admin/dashboard", label: "Admin", Icon: BarChart3 },
     { href: "/admin/users", label: "Users", Icon: Users },
-    { href: "/admin/purge", label: "Purge", Icon: Trash2 },
-    { href: "/admin/reports", label: "Reports", Icon: FileText },
+    { href: "/admin/purge", label: "Deleted", Icon: Trash2 },
+    { href: "/admin/reports", label: "Usage", Icon: FileText },
   ];
 
   const links = isAdmin ? adminLinks : userLinks;

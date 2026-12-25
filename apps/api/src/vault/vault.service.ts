@@ -3,6 +3,7 @@ import {
   NotFoundException,
   ForbiddenException,
   BadRequestException,
+  ConflictException,
 } from '@nestjs/common';
 import { FirebaseAdminService } from '../common/services/firebase-admin.service';
 import { ActivityLogService } from '../common/services/activity-log.service';
@@ -13,6 +14,29 @@ import type {
   CreateVaultItemDto,
   UpdateVaultItemDto,
 } from '@repo/types';
+
+const MAX_SECRET_LENGTH = 20000;
+
+/** The server only stores encrypted text, but it still limits its shape. */
+function assertStrings(dto: object, fields: readonly string[]): void {
+  for (const field of fields) {
+    const value = (dto as Record<string, unknown>)[field];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== 'string' || value.length > MAX_SECRET_LENGTH) {
+      throw new BadRequestException(`${field} is not valid`);
+    }
+  }
+}
+
+const ITEM_FIELDS = [
+  'title',
+  'category',
+  'websiteUrl',
+  'encryptedUsername',
+  'encryptedPassword',
+  'iv',
+  'notes',
+] as const;
 
 @Injectable()
 export class VaultService {
@@ -49,6 +73,15 @@ export class VaultService {
     if (!dto.vaultSalt || !dto.passwordVerifier || !dto.verifierIv) {
       throw new BadRequestException(
         'Missing required cryptographic parameters (salt, verifier, or iv)',
+      );
+    }
+
+    assertStrings(dto, ['vaultSalt', 'passwordVerifier', 'verifierIv']);
+
+    // New settings would make every saved item impossible to open again.
+    if (await this.getSettings(userId)) {
+      throw new ConflictException(
+        'A vault already exists. Unlock it, or reset it to start again.',
       );
     }
 
@@ -129,7 +162,8 @@ export class VaultService {
   }
 
   async create(userId: string, dto: CreateVaultItemDto): Promise<VaultItem> {
-    if (!dto.title || !dto.encryptedPassword || !dto.iv) {
+    assertStrings(dto, ITEM_FIELDS);
+    if (!dto.title?.trim() || !dto.encryptedPassword || !dto.iv) {
       throw new BadRequestException(
         'Title, encrypted password, and IV are required',
       );
@@ -168,6 +202,10 @@ export class VaultService {
     id: string,
     dto: UpdateVaultItemDto,
   ): Promise<VaultItem> {
+    assertStrings(dto, ITEM_FIELDS);
+    if (dto.title !== undefined && !dto.title.trim()) {
+      throw new BadRequestException('Title is required');
+    }
     const existing = await this.findOne(userId, id);
 
     const updates: Partial<VaultItem> = {

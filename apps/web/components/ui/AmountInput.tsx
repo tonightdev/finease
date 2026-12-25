@@ -43,12 +43,13 @@ export function AmountInput({
 
   const formatWithCommas = (val: string) => {
     if (!val) return "";
-    const parts = val.split(".");
+    const sign = val.startsWith("-") ? "-" : "";
+    const parts = val.slice(sign.length).split(".");
     let lastThree = parts[0]!.substring(parts[0]!.length - 3);
     const otherNumbers = parts[0]!.substring(0, parts[0]!.length - 3);
     if (otherNumbers !== "") lastThree = "," + lastThree;
     parts[0] = otherNumbers.replace(/\B(?=(\d{2})+(?!\d))/g, ",") + lastThree;
-    return parts.join(".");
+    return sign + parts.join(".");
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -67,8 +68,6 @@ export function AmountInput({
       autoComplete="off"
       value={formatWithCommas(value)}
       onChange={handleChange}
-      onFocus={() => {}}
-      onBlur={() => {}}
       placeholder={placeholder}
       disabled={disabled}
       autoFocus={autoFocus}
@@ -78,7 +77,7 @@ export function AmountInput({
         }
       }}
       className={cn(
-        "w-full h-9 sm:h-10 bg-slate-50 dark:bg-slate-950 border-none rounded-xl px-3 text-xs sm:text-sm font-bold ring-1 ring-slate-100 dark:ring-white/5 focus:ring-2 focus:ring-primary outline-none transition-all placeholder:text-[11px] sm:placeholder:text-xs placeholder:text-slate-400 disabled:opacity-50 disabled:cursor-not-allowed",
+        "h-11 w-full tabular-nums rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-medium text-slate-900 transition-colors focus-visible:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/10 dark:bg-slate-950 dark:text-white placeholder:font-normal placeholder:text-slate-400 dark:placeholder:text-slate-500",
         className,
       )}
     />

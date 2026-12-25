@@ -25,10 +25,9 @@ import api from "@/lib/api";
 import {
   setupNewVault,
   verifyMasterPassword,
-  encryptText,
-  decryptText,
-  generateIv,
   generateSecurePassword,
+  encryptSecrets,
+  decryptSecrets,
 } from "@/lib/vaultCrypto";
 import type {
   VaultItem,
@@ -39,6 +38,9 @@ import type {
 } from "@repo/types";
 import { VaultItemCard } from "./VaultItemCard";
 import { Button } from "@/components/ui/Button";
+import { sliderStyle } from "@/lib/colors";
+import { ListGrid, ListSkeleton } from "@/components/ui/ListCard";
+import { EmptyNote } from "@/components/wealth/Panel";
 import { Modal } from "@/components/ui/Modal";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -60,12 +62,12 @@ const CATEGORIES: {
   label: string;
   icon: React.ElementType;
 }[] = [
-  { id: "all", label: "All Items", icon: KeyRound },
-  { id: "bank", label: "Banking & Finance", icon: Building2 },
+  { id: "all", label: "All", icon: KeyRound },
+  { id: "bank", label: "Banking", icon: Building2 },
   { id: "email", label: "Email", icon: Mail },
   { id: "social", label: "Social", icon: Globe },
-  { id: "app", label: "Apps & Software", icon: Smartphone },
-  { id: "work", label: "Work & Business", icon: Briefcase },
+  { id: "app", label: "Apps", icon: Smartphone },
+  { id: "work", label: "Work", icon: Briefcase },
   { id: "utility", label: "Utilities", icon: Wrench },
   { id: "other", label: "Other", icon: KeyRound },
 ];
@@ -129,15 +131,19 @@ export function VaultTab() {
   const [deletingItem, setDeletingItem] = useState<VaultItem | null>(null);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
 
+  // Without the settings we cannot tell a new vault from an existing one.
+  const [loadFailed, setLoadFailed] = useState(false);
+
   // Load vault settings for current authenticated user
   const fetchSettings = useCallback(async () => {
     try {
       setLoading(true);
+      setLoadFailed(false);
       const res = await api.get<VaultSettings | null>("/vault/settings");
       setSettings(res.data || null);
     } catch (error) {
       console.error("Failed to load vault settings:", error);
-      toast.error("Could not check vault status");
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -167,7 +173,7 @@ export function VaultTab() {
       setItems(res.data || []);
     } catch (error) {
       console.error("Failed to load vault items:", error);
-      toast.error("Failed to load items");
+      toast.error("Could not load your passwords");
     } finally {
       setItemsLoading(false);
     }
@@ -182,7 +188,7 @@ export function VaultTab() {
     setUnlockPassword("");
     setUnlockError("");
     setItemsLoading(false);
-    toast.success("Vault locked securely");
+    toast.success("Locked");
   }, []);
 
   // Setup Vault (First Time)
@@ -215,11 +221,11 @@ export function VaultTab() {
       setShowSetupModal(false);
       setNewMasterPassword("");
       setConfirmMasterPassword("");
-      toast.success("Vault initialized! Remember your Master Password.");
+      toast.success("Ready. Remember your master password.");
       void fetchItems();
     } catch (error) {
       console.error("Failed to set up vault:", error);
-      toast.error("Failed to initialize vault");
+      toast.error("Could not set it up. Please try again.");
     } finally {
       setSettingUp(false);
     }
@@ -250,11 +256,11 @@ export function VaultTab() {
       setIsUnlocked(true);
       setItemsLoading(true);
       setUnlockPassword("");
-      toast.success("Vault unlocked");
+      toast.success("Unlocked");
       void fetchItems();
     } catch (error) {
       console.error("Unlock error:", error);
-      setUnlockError("Failed to unlock vault. Check your credentials.");
+      setUnlockError("Could not unlock. Please try again.");
     } finally {
       setUnlocking(false);
     }
@@ -269,19 +275,7 @@ export function VaultTab() {
       }
 
       try {
-        const username = item.encryptedUsername
-          ? await decryptText(item.encryptedUsername, vaultKey, item.iv)
-          : "";
-        const password = await decryptText(
-          item.encryptedPassword,
-          vaultKey,
-          item.iv,
-        );
-        const notes = item.notes
-          ? await decryptText(item.notes, vaultKey, item.iv)
-          : "";
-
-        const decrypted = { username, password, notes };
+        const decrypted = await decryptSecrets(item, vaultKey);
         setDecryptedValues((prev) => ({ ...prev, [item.id]: decrypted }));
         return decrypted;
       } catch (err) {
@@ -313,10 +307,10 @@ export function VaultTab() {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(copyKey);
-      toast.success(`${label} copied to clipboard!`);
+      toast.success(`${label} copied`);
       setTimeout(() => setCopiedId(null), 2500);
     } catch {
-      toast.error("Failed to copy to clipboard");
+      toast.error("Could not copy");
     }
   };
 
@@ -335,15 +329,22 @@ export function VaultTab() {
 
   // Open modal to Edit
   const handleOpenEdit = async (item: VaultItem) => {
+    const decrypted = await getOrDecryptItem(item);
+    if (!decrypted) {
+      // An empty form here would overwrite the saved password with nothing.
+      toast.error(
+        "This item could not be opened. Lock and unlock, then try again.",
+      );
+      return;
+    }
     setEditingItem(item);
     setFormTitle(item.title);
     setFormCategory(item.category);
     setFormWebsiteUrl(item.websiteUrl || "");
 
-    const decrypted = await getOrDecryptItem(item);
-    setFormUsername(decrypted ? decrypted.username : "");
-    setFormPassword(decrypted ? decrypted.password : "");
-    setFormNotes(decrypted ? decrypted.notes || "" : "");
+    setFormUsername(decrypted.username);
+    setFormPassword(decrypted.password);
+    setFormNotes(decrypted.notes || "");
     setShowGenerator(false);
     setShowAddEditModal(true);
   };
@@ -352,39 +353,35 @@ export function VaultTab() {
   const handleSaveItem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!vaultKey) {
-      toast.error("Vault is locked");
+      toast.error("Unlock your passwords first");
       return;
     }
     if (!formTitle.trim()) {
-      toast.error("Please enter a title");
+      toast.error("Please enter a name");
       return;
     }
     if (!formPassword) {
-      toast.error("Please provide a password");
+      toast.error("Please enter a password");
       return;
     }
 
     try {
       setSavingItem(true);
-      const iv = generateIv(12);
-
-      const encryptedUsername = formUsername
-        ? await encryptText(formUsername, vaultKey, iv)
-        : "";
-      const encryptedPassword = await encryptText(formPassword, vaultKey, iv);
-      const encryptedNotes = formNotes
-        ? await encryptText(formNotes, vaultKey, iv)
-        : "";
+      const encrypted = await encryptSecrets(
+        {
+          username: formUsername,
+          password: formPassword,
+          notes: formNotes,
+        },
+        vaultKey,
+      );
 
       if (editingItem) {
         const updatePayload: UpdateVaultItemDto = {
           title: formTitle,
           category: formCategory,
           websiteUrl: formWebsiteUrl,
-          encryptedUsername,
-          encryptedPassword,
-          iv,
-          notes: encryptedNotes,
+          ...encrypted,
         };
         const res = await api.put<VaultItem>(
           `/vault/items/${editingItem.id}`,
@@ -402,16 +399,13 @@ export function VaultTab() {
             notes: formNotes,
           },
         }));
-        toast.success("Credential updated successfully");
+        toast.success("Password saved");
       } else {
         const createPayload: CreateVaultItemDto = {
           title: formTitle,
           category: formCategory,
           websiteUrl: formWebsiteUrl,
-          encryptedUsername,
-          encryptedPassword,
-          iv,
-          notes: encryptedNotes,
+          ...encrypted,
         };
         const res = await api.post<VaultItem>("/vault/items", createPayload);
 
@@ -424,13 +418,13 @@ export function VaultTab() {
             notes: formNotes,
           },
         }));
-        toast.success("Credential securely stored");
+        toast.success("Password added");
       }
 
       setShowAddEditModal(false);
     } catch (error) {
       console.error("Save error:", error);
-      toast.error("Failed to save item");
+      toast.error("Could not save the password");
     } finally {
       setSavingItem(false);
     }
@@ -447,10 +441,10 @@ export function VaultTab() {
         delete next[deletingItem.id];
         return next;
       });
-      toast.success("Credential removed");
+      toast.success("Password deleted");
     } catch (error) {
       console.error("Delete error:", error);
-      toast.error("Failed to delete credential");
+      toast.error("Could not delete the password");
     } finally {
       setDeletingItem(null);
     }
@@ -466,10 +460,10 @@ export function VaultTab() {
       setItems([]);
       setDecryptedValues({});
       setShowResetConfirm(false);
-      toast.success("Vault wiped and reset successfully");
+      toast.success("All saved passwords deleted");
     } catch (error) {
       console.error("Reset error:", error);
-      toast.error("Failed to reset vault");
+      toast.error("Could not delete the passwords");
     }
   };
 
@@ -483,7 +477,7 @@ export function VaultTab() {
       lowercase: true,
     });
     setFormPassword(generated);
-    toast.success("Generated strong password!");
+    toast.success("New password filled in");
   };
 
   // Filtered Items
@@ -521,12 +515,23 @@ export function VaultTab() {
           <Skeleton className="h-10 w-full sm:w-72 rounded-xl" />
           <Skeleton className="h-10 w-full sm:w-44 rounded-xl" />
         </div>
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
-          {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
-            <Skeleton key={i} className="h-44 rounded-2xl" />
-          ))}
-        </div>
+        <ListSkeleton count={8} />
       </div>
+    );
+  }
+
+  if (loadFailed) {
+    return (
+      <EmptyNote
+        action={
+          <Button size="sm" onClick={() => void fetchSettings()}>
+            Try again
+          </Button>
+        }
+      >
+        Your passwords could not be loaded. They are safe; check your connection
+        and try again.
+      </EmptyNote>
     );
   }
 
@@ -534,32 +539,31 @@ export function VaultTab() {
   if (!settings) {
     return (
       <div className="space-y-4 animate-in fade-in duration-200">
-        <div className="w-full sm:max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-white/10 p-4 sm:p-5 shadow-xs space-y-3.5">
+        <div className="w-full bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/70 dark:border-white/10 p-5 shadow-sm space-y-4">
           <div className="flex items-center gap-2.5">
             <div className="size-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
               <ShieldCheck className="size-4" />
             </div>
             <div>
-              <h4 className="text-xs font-black uppercase tracking-wider text-slate-900 dark:text-white">
-                Password Protector
+              <h4 className="text-base font-bold text-slate-900 dark:text-white">
+                Save your passwords here
               </h4>
-              <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">
-                AES-256 Client Encryption
+              <p className="text-[13px] text-slate-500 dark:text-slate-400">
+                Only you can read them
               </p>
             </div>
           </div>
 
-          <p className="text-[10px] sm:text-[11px] font-medium text-slate-500 dark:text-slate-400 leading-relaxed">
-            Store logins, IDs, and passwords securely in zero-knowledge
-            encrypted storage.
+          <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+            Only your master password opens them. Not even we can.
           </p>
 
           <Button
             variant="primary"
             onClick={() => setShowSetupModal(true)}
-            className="w-full sm:w-auto h-10 px-4 rounded-xl font-black text-[10px] uppercase tracking-widest gap-2 shadow-xs"
+            className="w-full sm:w-auto"
           >
-            <KeyRound size={14} /> Set Up Vault
+            <KeyRound size={14} /> Choose a master password
           </Button>
         </div>
 
@@ -570,50 +574,44 @@ export function VaultTab() {
           title={
             <div className="flex items-center gap-2">
               <KeyRound className="size-5 text-primary" />
-              <span>Create Master Vault Password</span>
+              <span>Choose a master password</span>
             </div>
           }
         >
           <form onSubmit={handleSetupVault} className="space-y-3.5 pt-2">
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Choose a strong Master Password. This single password will encrypt
-              and decrypt all your stored logins.
+              You will type this one password to see your saved logins.
             </p>
 
             <div className="space-y-1 sm:space-y-1.5">
-              <label className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                Master Password
+              <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+                Master password
               </label>
               <PasswordInput
                 required
                 minLength={8}
                 value={newMasterPassword}
                 onChange={(e) => setNewMasterPassword(e.target.value)}
-                placeholder="At least 8 characters..."
-                className="h-9 sm:h-10 text-xs placeholder:text-[11px]"
+                placeholder="At least 8 characters"
               />
             </div>
 
             <div className="space-y-1 sm:space-y-1.5">
-              <label className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                Confirm Master Password
+              <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+                Type it again
               </label>
               <PasswordInput
                 required
                 minLength={8}
                 value={confirmMasterPassword}
                 onChange={(e) => setConfirmMasterPassword(e.target.value)}
-                placeholder="Re-enter master password..."
-                className="h-9 sm:h-10 text-xs placeholder:text-[11px]"
+                placeholder="Same password again"
               />
             </div>
 
-            <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-300 text-[10px] sm:text-[11px] flex gap-2">
+            <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-300 text-xs flex gap-2">
               <AlertTriangle className="size-3.5 shrink-0 mt-0.5" />
-              <span>
-                <strong>Warning:</strong> Cannot be recovered if forgotten
-                (zero-knowledge encryption).
-              </span>
+              <span>Write it down. Without it, your logins are lost.</span>
             </div>
 
             <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 sm:gap-3 pt-3 border-t border-slate-100 dark:border-white/5">
@@ -621,7 +619,7 @@ export function VaultTab() {
                 type="button"
                 variant="ghost"
                 onClick={() => setShowSetupModal(false)}
-                className="w-full sm:w-auto h-9 sm:h-10 text-xs font-bold"
+                className="w-full sm:w-auto"
               >
                 Cancel
               </Button>
@@ -629,9 +627,9 @@ export function VaultTab() {
                 type="submit"
                 variant="primary"
                 disabled={settingUp}
-                className="w-full sm:w-auto h-9 sm:h-10 text-xs font-bold"
+                className="w-full sm:w-auto"
               >
-                {settingUp ? "Encrypting & Setting Up..." : "Initialize Vault"}
+                {settingUp ? "Saving..." : "Save"}
               </Button>
             </div>
           </form>
@@ -644,7 +642,7 @@ export function VaultTab() {
   if (!isUnlocked) {
     return (
       <div className="space-y-4 animate-in fade-in duration-200">
-        <div className="w-full sm:max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-white/10 p-4 sm:p-5 shadow-xs space-y-3.5">
+        <div className="w-full bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/70 dark:border-white/10 p-5 shadow-sm space-y-4">
           {/* Header row: Status + Reset Action */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -652,11 +650,11 @@ export function VaultTab() {
                 <Lock className="size-4" />
               </div>
               <div>
-                <h4 className="text-xs font-black uppercase tracking-wider text-slate-900 dark:text-white">
-                  Vault Locked
+                <h4 className="text-base font-bold text-slate-900 dark:text-white">
+                  Passwords are locked
                 </h4>
-                <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">
-                  Master Key Decryption
+                <p className="text-[13px] text-slate-500 dark:text-slate-400">
+                  Enter your master password
                 </p>
               </div>
             </div>
@@ -665,10 +663,10 @@ export function VaultTab() {
               variant="ghost"
               size="sm"
               onClick={() => setShowResetConfirm(true)}
-              className="text-[10px] font-bold text-rose-500 hover:text-rose-600 dark:hover:text-rose-400 gap-1 h-7 px-2"
+              className="text-rose-500 hover:text-rose-600 dark:hover:text-rose-400 px-2"
             >
               <Trash2 className="size-3 shrink-0" />
-              <span>Reset</span>
+              <span>Forgot it?</span>
             </Button>
           </div>
 
@@ -682,11 +680,10 @@ export function VaultTab() {
                   setUnlockPassword(e.target.value);
                   setUnlockError("");
                 }}
-                placeholder="Enter Master Password..."
-                className="h-10 text-xs placeholder:text-[11px]"
+                placeholder="Master password"
               />
               {unlockError && (
-                <p className="text-[10px] font-bold text-rose-500 mt-1">
+                <p className="text-xs font-bold text-rose-500 mt-1">
                   {unlockError}
                 </p>
               )}
@@ -696,10 +693,10 @@ export function VaultTab() {
               type="submit"
               variant="primary"
               disabled={unlocking}
-              className="w-full h-10 rounded-xl font-black text-[10px] uppercase tracking-widest gap-2 shadow-xs"
+              className="w-full"
             >
               <Unlock className="size-3.5" />
-              {unlocking ? "Decrypting..." : "Unlock Vault"}
+              {unlocking ? "Unlocking..." : "Unlock"}
             </Button>
           </form>
         </div>
@@ -709,9 +706,9 @@ export function VaultTab() {
           isOpen={showResetConfirm}
           onCancel={() => setShowResetConfirm(false)}
           onConfirm={handleResetVault}
-          title="Reset Password Vault?"
-          message="Are you sure you want to reset your vault? This will permanently delete all stored IDs and passwords. This action cannot be undone."
-          confirmText="Yes, Wipe & Reset"
+          title="Start over?"
+          message="It cannot be recovered. You can only delete all saved logins and start again. This cannot be undone."
+          confirmText="Delete all"
           isDestructive
         />
       </div>
@@ -727,10 +724,10 @@ export function VaultTab() {
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-slate-400" />
           <Input
             type="text"
-            placeholder="Search by title, username, website..."
+            placeholder="Search passwords"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-9 pr-9 h-10 text-xs placeholder:text-[11px]"
+            className="pl-9 pr-9"
           />
           {searchQuery && (
             <button
@@ -749,16 +746,13 @@ export function VaultTab() {
           <Button
             variant="outline"
             onClick={lockVault}
-            className="flex-1 sm:flex-none h-10 px-3.5 rounded-xl font-black text-[10px] uppercase tracking-widest gap-1.5 border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shadow-xs"
+            className="flex-1 sm:flex-none"
           >
             <Lock className="size-3.5 text-amber-500 shrink-0" />
             <span>Lock</span>
           </Button>
-          <Button
-            onClick={handleOpenAdd}
-            className="flex-1 sm:flex-none h-10 px-4 rounded-xl font-black text-[10px] uppercase tracking-widest gap-2 shadow-xs"
-          >
-            <Plus size={14} /> Add Credential
+          <Button onClick={handleOpenAdd} className="flex-1 sm:flex-none">
+            <Plus size={14} /> Add password
           </Button>
         </div>
       </div>
@@ -773,7 +767,7 @@ export function VaultTab() {
             <button
               key={cat.id}
               onClick={() => setSelectedCategory(cat.id)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all shrink-0 active:scale-95 cursor-pointer ${
+              className={`flex items-center gap-1.5 px-3 min-h-9 rounded-xl text-[13px] font-semibold transition-all shrink-0 active:scale-95 cursor-pointer ${
                 isSelected
                   ? "bg-primary text-white shadow-xs"
                   : "bg-slate-100 dark:bg-white/5 text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-white/10"
@@ -782,7 +776,7 @@ export function VaultTab() {
               <Icon className="size-3 shrink-0" />
               <span>{cat.label}</span>
               <span
-                className={`text-[9px] px-1.5 py-0.2 rounded-full font-bold ${
+                className={`text-xs px-1.5 py-0.2 rounded-full font-bold ${
                   isSelected
                     ? "bg-white/20 text-white"
                     : "bg-slate-200 dark:bg-white/10 text-slate-500 dark:text-slate-400"
@@ -797,58 +791,28 @@ export function VaultTab() {
 
       {/* Items Grid */}
       {itemsLoading ? (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
-          {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
-            <div
-              key={i}
-              className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-white/10 p-2.5 sm:p-3.5 space-y-2.5 shadow-xs"
-            >
-              <div className="flex items-start justify-between gap-1.5">
-                <div className="flex items-center gap-2 min-w-0 flex-1">
-                  <Skeleton className="size-7 sm:size-8 rounded-xl shrink-0" />
-                  <div className="space-y-1 min-w-0 flex-1">
-                    <Skeleton className="h-3 w-16 sm:w-20" />
-                    <Skeleton className="h-2 w-10 rounded-md" />
-                  </div>
-                </div>
-                <div className="flex items-center gap-0.5 shrink-0">
-                  <Skeleton className="size-5 rounded-lg" />
-                  <Skeleton className="size-5 rounded-lg" />
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <Skeleton className="h-9 rounded-xl" />
-                <Skeleton className="h-9 rounded-xl" />
-              </div>
-            </div>
-          ))}
-        </div>
+        <ListSkeleton count={8} />
       ) : filteredItems.length === 0 ? (
         <div className="py-16 text-center bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-200 dark:border-white/10">
           <div className="size-16 rounded-2xl bg-slate-50 dark:bg-white/5 border border-slate-100 dark:border-white/5 flex items-center justify-center mx-auto mb-4 shadow-xs">
             <KeyRound className="size-8 text-primary/40" />
           </div>
-          <h5 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-widest mb-1.5">
-            {searchQuery
-              ? "No matching credentials"
-              : "No credentials stored yet"}
+          <h5 className="text-sm font-bold text-slate-900 dark:text-white mb-1.5">
+            {searchQuery ? "Nothing found" : "No passwords yet"}
           </h5>
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest max-w-[240px] mx-auto leading-relaxed">
+          <p className="text-sm text-slate-500 dark:text-slate-400 max-w-xs mx-auto leading-relaxed">
             {searchQuery
-              ? "Try adjusting search or category filter."
-              : "Store logins, IDs, and passwords securely."}
+              ? "Try another word or group."
+              : "Add your first login to have it at hand."}
           </p>
           {!searchQuery && (
-            <Button
-              onClick={handleOpenAdd}
-              className="mt-4 h-10 px-4 rounded-xl font-black text-[10px] uppercase tracking-widest gap-2 shadow-xs"
-            >
-              <Plus size={14} /> Add First Credential
+            <Button onClick={handleOpenAdd} className="mt-4">
+              <Plus size={14} /> Add password
             </Button>
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+        <ListGrid>
           {filteredItems.map((item) => (
             <VaultItemCard
               key={item.id}
@@ -875,20 +839,8 @@ export function VaultTab() {
               onDelete={(it) => setDeletingItem(it)}
             />
           ))}
-        </div>
+        </ListGrid>
       )}
-
-      {/* Mobile Floating Action Button (FAB) */}
-      <div className="fixed sm:hidden bottom-20 right-5 z-40">
-        <button
-          type="button"
-          onClick={handleOpenAdd}
-          className="flex items-center justify-center size-14 rounded-full bg-primary text-white shadow-xl shadow-primary/40 active:scale-90 transition-transform"
-          aria-label="Add new credential"
-        >
-          <Plus className="size-6" />
-        </button>
-      </div>
 
       {/* Add / Edit Credential Modal */}
       <Modal
@@ -899,7 +851,7 @@ export function VaultTab() {
           <div className="flex items-center gap-2">
             <KeyRound className="size-5 text-primary" />
             <span className="text-base font-bold">
-              {editingItem ? "Edit Credential" : "Store New Credential"}
+              {editingItem ? "Edit password" : "Add password"}
             </span>
           </div>
         }
@@ -908,29 +860,28 @@ export function VaultTab() {
           {/* Title & Category */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
             <div className="space-y-1 sm:space-y-1.5">
-              <label className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                Title / Account Name *
+              <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+                Name
               </label>
               <Input
                 type="text"
                 required
                 value={formTitle}
                 onChange={(e) => setFormTitle(e.target.value)}
-                placeholder="e.g. Netflix, HDFC Bank, Gmail"
-                className="h-9 sm:h-10 text-xs placeholder:text-[11px]"
+                placeholder="e.g. Netflix"
               />
             </div>
 
             <div className="space-y-1 sm:space-y-1.5">
-              <label className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+              <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
                 Category
               </label>
               <Select
                 value={formCategory}
                 onValueChange={(val) => setFormCategory(val as VaultCategory)}
               >
-                <SelectTrigger className="w-full h-9 sm:h-10 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-xl px-3.5 text-xs font-bold focus:ring-2 focus:ring-primary outline-none transition-all">
-                  <SelectValue placeholder="Select Category" />
+                <SelectTrigger className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-medium dark:border-white/10 dark:bg-slate-950">
+                  <SelectValue placeholder="Choose" />
                 </SelectTrigger>
                 <SelectContent className="z-[9999] bg-white dark:bg-slate-900 border-slate-200 dark:border-white/10 shadow-xl">
                   {CATEGORIES.filter((c) => c.id !== "all")
@@ -945,7 +896,7 @@ export function VaultTab() {
                         <SelectItem
                           key={cat.id}
                           value={cat.id}
-                          className="text-xs font-bold py-2 cursor-pointer"
+                          className="cursor-pointer py-2 text-sm"
                         >
                           <div className="flex items-center gap-2">
                             <CatIcon className="size-3.5 text-slate-500 dark:text-slate-400" />
@@ -962,28 +913,26 @@ export function VaultTab() {
           {/* Website URL & Login ID / Username */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
             <div className="space-y-1 sm:space-y-1.5">
-              <label className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                Website or App URL
+              <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+                Website (optional)
               </label>
               <Input
                 type="text"
                 value={formWebsiteUrl}
                 onChange={(e) => setFormWebsiteUrl(e.target.value)}
-                placeholder="e.g. netflix.com or https://..."
-                className="h-9 sm:h-10 text-xs placeholder:text-[11px]"
+                placeholder="e.g. netflix.com"
               />
             </div>
 
             <div className="space-y-1 sm:space-y-1.5">
-              <label className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                Login ID / Username / Email
+              <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+                Username or email
               </label>
               <Input
                 type="text"
                 value={formUsername}
                 onChange={(e) => setFormUsername(e.target.value)}
-                placeholder="e.g. user@gmail.com"
-                className="h-9 sm:h-10 text-xs placeholder:text-[11px]"
+                placeholder="e.g. you@example.com"
               />
             </div>
           </div>
@@ -991,18 +940,16 @@ export function VaultTab() {
           {/* Password with Generator trigger */}
           <div className="space-y-1 sm:space-y-1.5">
             <div className="flex items-center justify-between">
-              <label className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                Password *
+              <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+                Password
               </label>
               <button
                 type="button"
                 onClick={() => setShowGenerator(!showGenerator)}
-                className="text-[11px] sm:text-xs font-bold text-primary flex items-center gap-1 hover:underline active:scale-95 transition-transform cursor-pointer"
+                className="text-xs font-bold text-primary flex items-center gap-1 hover:underline active:scale-95 transition-transform cursor-pointer"
               >
                 <Sparkles className="size-3" />
-                <span>
-                  {showGenerator ? "Hide Generator" : "Generate Strong"}
-                </span>
+                <span>{showGenerator ? "Hide" : "Suggest one"}</span>
               </button>
             </div>
             <div className="relative">
@@ -1011,8 +958,7 @@ export function VaultTab() {
                 required
                 value={formPassword}
                 onChange={(e) => setFormPassword(e.target.value)}
-                placeholder="Enter password..."
-                className="h-9 sm:h-10 text-xs font-mono font-bold placeholder:text-[11px]"
+                placeholder="Password"
               />
             </div>
           </div>
@@ -1021,18 +967,18 @@ export function VaultTab() {
           {showGenerator && (
             <div className="p-3 rounded-2xl bg-primary/5 border border-primary/20 space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] sm:text-xs font-bold text-slate-800 dark:text-slate-200">
-                  Password Length ({genLength})
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                  {genLength} characters
                 </span>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
                   onClick={handleApplyGeneratedPassword}
-                  className="gap-1 text-[10px] sm:text-xs h-7 sm:h-8 px-2 sm:px-2.5 active:scale-95 font-bold"
+                  className="px-3"
                 >
                   <RefreshCw className="size-3" />
-                  Generate & Insert
+                  Use a new one
                 </Button>
               </div>
 
@@ -1042,25 +988,27 @@ export function VaultTab() {
                 max="32"
                 value={genLength}
                 onChange={(e) => setGenLength(Number(e.target.value))}
-                className="w-full accent-primary cursor-pointer h-1.5 rounded-lg"
+                aria-label="Password length"
+                style={sliderStyle(((genLength - 8) / 24) * 100)}
+                className="slider"
               />
 
               <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
-                <label className="flex items-center justify-center gap-1.5 p-1.5 sm:p-2 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/60 dark:border-white/10 active:scale-95 cursor-pointer text-[10px] sm:text-xs font-semibold">
+                <label className="flex items-center justify-center gap-1.5 p-1.5 sm:p-2 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/60 dark:border-white/10 active:scale-95 cursor-pointer text-xs font-semibold">
                   <Checkbox
                     checked={genUppercase}
                     onChange={(e) => setGenUppercase(e.target.checked)}
                   />
                   <span>A-Z</span>
                 </label>
-                <label className="flex items-center justify-center gap-1.5 p-1.5 sm:p-2 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/60 dark:border-white/10 active:scale-95 cursor-pointer text-[10px] sm:text-xs font-semibold">
+                <label className="flex items-center justify-center gap-1.5 p-1.5 sm:p-2 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/60 dark:border-white/10 active:scale-95 cursor-pointer text-xs font-semibold">
                   <Checkbox
                     checked={genNumbers}
                     onChange={(e) => setGenNumbers(e.target.checked)}
                   />
                   <span>0-9</span>
                 </label>
-                <label className="flex items-center justify-center gap-1.5 p-1.5 sm:p-2 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/60 dark:border-white/10 active:scale-95 cursor-pointer text-[10px] sm:text-xs font-semibold">
+                <label className="flex items-center justify-center gap-1.5 p-1.5 sm:p-2 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/60 dark:border-white/10 active:scale-95 cursor-pointer text-xs font-semibold">
                   <Checkbox
                     checked={genSymbols}
                     onChange={(e) => setGenSymbols(e.target.checked)}
@@ -1073,15 +1021,15 @@ export function VaultTab() {
 
           {/* Notes */}
           <div className="space-y-1 sm:space-y-1.5">
-            <label className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-              Encrypted Notes / Recovery Codes (Optional)
+            <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+              Notes (optional)
             </label>
             <Textarea
               rows={2}
               value={formNotes}
               onChange={(e) => setFormNotes(e.target.value)}
-              placeholder="Security questions, backup codes, or account number..."
-              className="min-h-[64px] text-xs resize-none placeholder:text-[11px]"
+              placeholder="e.g. Backup codes"
+              className="min-h-[64px] resize-none"
             />
           </div>
 
@@ -1090,7 +1038,7 @@ export function VaultTab() {
               type="button"
               variant="ghost"
               onClick={() => setShowAddEditModal(false)}
-              className="w-full sm:w-auto h-9 sm:h-10 text-xs font-bold"
+              className="w-full sm:w-auto"
             >
               Cancel
             </Button>
@@ -1098,9 +1046,9 @@ export function VaultTab() {
               type="submit"
               variant="primary"
               disabled={savingItem}
-              className="w-full sm:w-auto h-9 sm:h-10 text-xs font-bold"
+              className="w-full sm:w-auto"
             >
-              {savingItem ? "Encrypting & Storing..." : "Save Credential"}
+              {savingItem ? "Saving..." : "Save"}
             </Button>
           </div>
         </form>
@@ -1111,9 +1059,9 @@ export function VaultTab() {
         isOpen={Boolean(deletingItem)}
         onCancel={() => setDeletingItem(null)}
         onConfirm={handleDeleteItem}
-        title="Delete Credential?"
-        message={`Are you sure you want to delete the credential for "${deletingItem?.title}"? This cannot be undone.`}
-        confirmText="Delete Credential"
+        title="Delete password?"
+        message={`The login for "${deletingItem?.title}" is deleted. This cannot be undone.`}
+        confirmText="Delete"
         isDestructive
       />
     </div>

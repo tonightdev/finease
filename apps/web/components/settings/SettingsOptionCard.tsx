@@ -29,9 +29,9 @@ export function SettingsOptionCard({
       onClick={onClick}
       disabled={disabled}
       className={cn(
-        "relative overflow-hidden group p-2.5 sm:p-3.5 rounded-2xl border-2 transition-all flex flex-col justify-between items-start gap-2 cursor-pointer text-left w-full h-full",
+        "relative overflow-hidden group p-3.5 rounded-2xl border-2 transition-all flex flex-col justify-between items-start gap-2 cursor-pointer text-left w-full h-full",
         selected
-          ? "bg-primary/5 border-primary shadow-xs scale-[1.005]"
+          ? "bg-primary/5 border-primary shadow-xs"
           : "bg-slate-50 dark:bg-white/5 border-slate-100 dark:border-white/5 hover:border-primary/40",
         disabled && "opacity-50 cursor-not-allowed pointer-events-none",
         className,
@@ -57,11 +57,11 @@ export function SettingsOptionCard({
       </div>
 
       <div className="min-w-0 w-full pr-1">
-        <div className="text-[10px] sm:text-xs font-black uppercase tracking-wider text-slate-900 dark:text-white truncate">
+        <div className="text-sm font-semibold text-slate-900 dark:text-white leading-snug">
           {title}
         </div>
         {subtitle && (
-          <div className="text-[8px] sm:text-[9px] font-bold text-slate-400 uppercase tracking-wider mt-0.5 truncate">
+          <div className="text-[13px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
             {subtitle}
           </div>
         )}

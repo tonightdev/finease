@@ -30,16 +30,14 @@ export function SettingsSection({
           {tag && (
             <div className="flex items-center gap-2 mb-1">
               <span className="size-1.5 rounded-full bg-primary" />
-              <span className="text-[9px] font-black uppercase tracking-[0.2em] text-primary">
-                {tag}
-              </span>
+              <span className="text-xs font-bold text-primary">{tag}</span>
             </div>
           )}
-          <h4 className="text-sm font-black tracking-tight text-slate-900 dark:text-white">
+          <h4 className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
             {title}
           </h4>
           {description && (
-            <p className="text-slate-500 dark:text-slate-400 text-xs font-normal mt-0.5 leading-relaxed">
+            <p className="text-slate-500 dark:text-slate-400 text-[13px] mt-0.5 leading-relaxed">
               {description}
             </p>
           )}

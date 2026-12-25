@@ -1,32 +1,51 @@
+import type { ReactNode } from "react";
+import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { ReactNode } from "react";
 
-interface BadgeProps {
-  children: ReactNode;
-  variant?: "ahead" | "behind" | "ontrack" | "default";
-  className?: string;
-  icon?: ReactNode;
-}
+export type Tone =
+  | "blue"
+  | "green"
+  | "amber"
+  | "orange"
+  | "rose"
+  | "violet"
+  | "pink"
+  | "slate";
 
+/** A soft background with text dark enough to read on it. */
+export const TONES: Record<Tone, string> = {
+  blue: "bg-primary/10 text-primary dark:text-blue-400",
+  green: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400",
+  amber: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
+  orange: "bg-orange-500/12 text-orange-700 dark:text-orange-400",
+  rose: "bg-rose-500/10 text-rose-600 dark:text-rose-400",
+  violet: "bg-violet-500/12 text-violet-700 dark:text-violet-400",
+  pink: "bg-pink-500/12 text-pink-700 dark:text-pink-400",
+  slate: "bg-slate-500/10 text-slate-600 dark:text-slate-300",
+};
+
+/** A short status. It never breaks onto a second line. */
 export function Badge({
-  children,
-  variant = "default",
+  tone = "slate",
+  icon: Icon,
   className,
-  icon,
-}: BadgeProps) {
-  const variants = {
-    default:
-      "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border-slate-200 dark:border-slate-700",
-    ahead: "status-ahead",
-    behind: "status-behind",
-    ontrack:
-      "bg-blue-50 text-blue-700 border-blue-100 dark:bg-blue-500/10 dark:text-blue-400 dark:border-blue-500/20",
-  };
-
+  children,
+}: {
+  tone?: Tone;
+  icon?: LucideIcon;
+  className?: string;
+  children: ReactNode;
+}) {
   return (
-    <span className={cn("status-badge gap-1", variants[variant], className)}>
-      {icon && <span className="flex-shrink-0">{icon}</span>}
-      {children}
+    <span
+      className={cn(
+        "inline-flex w-fit max-w-full shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] leading-4 font-semibold whitespace-nowrap",
+        TONES[tone],
+        className,
+      )}
+    >
+      {Icon && <Icon aria-hidden className="size-3 shrink-0" />}
+      <span className="truncate">{children}</span>
     </span>
   );
 }

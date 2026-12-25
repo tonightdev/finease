@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo, useEffect } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useSelector, useDispatch } from "react-redux";
 import { RootState, AppDispatch } from "@/store";
 import { fetchCategories } from "@/store/slices/categoriesSlice";
@@ -16,35 +17,40 @@ import {
 import { Card } from "@/components/ui/Card";
 import {
   Target,
-  Lightbulb,
   ArrowRight,
   TrendingUp,
-  Trash2,
-  Edit2,
+  ArrowDownLeft,
+  ArrowRightLeft,
+  CalendarDays,
+  Heart,
+  Lock,
+  PiggyBank,
+  ShoppingBasket,
+  type LucideIcon,
   Activity,
   AlertCircle,
   Save,
-  Calendar,
   Clock,
-  Zap,
-  GitCompare,
-  CheckCircle2,
-  AlertTriangle,
   Wallet,
   Building2,
   Filter,
   Loader2,
 } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
 
 import { PageHeader } from "@/components/ui/PageHeader";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { PageContainer } from "@/components/ui/PageContainer";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { Segmented } from "@/components/wealth/Segmented";
+import { PlanOverview } from "@/components/strategies/PlanOverview";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { Badge, type Tone } from "@/components/ui/Badge";
+import { ListCard, ListGrid } from "@/components/ui/ListCard";
 import { Modal } from "@/components/ui/Modal";
 import { haptics } from "@/lib/haptics";
+import { iconFor } from "@/lib/icons";
 import {
   Select,
   SelectContent,
@@ -53,12 +59,17 @@ import {
   SelectValue,
 } from "@/components/ui/Select";
 import { formatCurrency } from "@/lib/utils";
+import { PLAN_COLORS, sliderStyle } from "@/lib/colors";
+import { useMoney } from "@/lib/useMoney";
 import toast from "react-hot-toast";
 import { StrategyEntry, Account, Category } from "@repo/types";
 
 export default function StrategiesPage() {
   const { user, loading: authLoading, updateProfile } = useAuth();
   const dispatch = useDispatch<AppDispatch>();
+  const money = useMoney();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const categories = useSelector((state: RootState) => state.categories.items);
   const accounts = useSelector((state: RootState) => state.accounts.items);
   const { current, loading: strategyLoading } = useSelector(
@@ -79,14 +90,19 @@ export default function StrategiesPage() {
     savings: 20,
   });
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [isSwitching, setIsSwitching] = useState(false);
-  const [mobileTab, setMobileTab] = useState<"matrix" | "controls">("matrix");
+  // Links that ask for spending figures open the form right away.
+  const [mobileTab, setMobileTab] = useState<"overview" | "edit">(
+    searchParams?.get("view") === "edit" ? "edit" : "overview",
+  );
   const [projectionMonths, setProjectionMonths] = useState(12);
   const [selectedDeductFilter, setSelectedDeductFilter] =
     useState<string>("all");
   const [selectedCategoryFilter, setSelectedCategoryFilter] =
     useState<string>("all");
   const [isNetFlowModalOpen, setIsNetFlowModalOpen] = useState(false);
+  const [entryToDelete, setEntryToDelete] = useState<StrategyEntry | null>(
+    null,
+  );
   const [isRunwayModalOpen, setIsRunwayModalOpen] = useState(false);
   const [isSavingsModalOpen, setIsSavingsModalOpen] = useState(false);
   const [isSavingEntry, setIsSavingEntry] = useState(false);
@@ -100,23 +116,6 @@ export default function StrategiesPage() {
       amt /= 12;
     }
     return amt;
-  };
-
-  // Helper for protocol colors
-  const getProtocolColor = (parentType?: string, type?: string) => {
-    if (type === "transfer") return "text-sky-500";
-    switch (parentType?.toLowerCase()) {
-      case "needs":
-        return "text-amber-500";
-      case "wants":
-        return "text-rose-500";
-      case "savings":
-        return "text-indigo-500";
-      case "income":
-        return "text-emerald-500";
-      default:
-        return "text-slate-400";
-    }
   };
 
   const sortedEntries = useMemo(() => {
@@ -160,7 +159,7 @@ export default function StrategiesPage() {
       );
   }, [entries, accounts]);
 
-  // Category counts across current entries for Traction Matrix filters
+  // Category counts across current entries for the entry filters
   const categoryCounts = useMemo(() => {
     const counts = {
       all: entries.length,
@@ -186,8 +185,8 @@ export default function StrategiesPage() {
     return counts;
   }, [entries]);
 
-  // Filtered matrix entries based on selected deduct account and category classification
-  const filteredMatrixEntries = useMemo(() => {
+  // Entries of the chosen account and category
+  const filteredEntries = useMemo(() => {
     return sortedEntries.filter((entry) => {
       // 1. Account filter
       if (
@@ -224,6 +223,23 @@ export default function StrategiesPage() {
       return true;
     });
   }, [sortedEntries, selectedDeductFilter, selectedCategoryFilter]);
+
+  // What the entries on screen add up to. Money in, money out and transfers
+  // are different things, so they are never mixed into one sum.
+  const filteredTotals = useMemo(() => {
+    const totals = { income: 0, out: 0, transfer: 0 };
+    for (const entry of filteredEntries) {
+      const monthly = entry.isMonthly ?? true;
+      let amount = parseFloat(entry.amount) || 0;
+      if (current?.basis === "yearly" && monthly) amount *= 12;
+      else if (current?.basis !== "yearly" && !monthly) amount /= 12;
+      if (entry.type === "transfer") totals.transfer += amount;
+      else if (entry.type === "income" || entry.parentType === "income")
+        totals.income += amount;
+      else totals.out += amount;
+    }
+    return totals;
+  }, [filteredEntries, current?.basis]);
 
   // New entry form state
   const [newEntry, setNewEntry] = useState<{
@@ -291,19 +307,16 @@ export default function StrategiesPage() {
 
   const handleBasisToggle = (newBasis: "monthly" | "yearly") => {
     if (newBasis === current?.basis) return;
-    setIsSwitching(true);
     dispatch(setStrategyBasis(newBasis));
-    toast.success(`Switched to ${newBasis} view`);
-    setTimeout(() => setIsSwitching(false), 400);
   };
 
   const handleSaveProtocol = async () => {
     if (!isProtocolValid) {
-      toast.error("Protocol must total exactly 100% before saving.");
+      toast.error("Needs, savings and wants must add up to 100%.");
       return;
     }
     if (!isProtocolDirty) {
-      toast.success("Protocol is already finalized and up to date.");
+      toast.success("Your targets are already saved.");
       return;
     }
     try {
@@ -326,9 +339,9 @@ export default function StrategiesPage() {
         });
       }
 
-      toast.success("Strategy protocol and financial adherence synced.");
+      toast.success("Targets saved");
     } catch {
-      toast.error("Failed to sync strategy.");
+      toast.error("Could not save. Please try again.");
     }
   };
 
@@ -445,16 +458,14 @@ export default function StrategiesPage() {
     let efficiency = 100;
 
     if (income === 0 && totalOutflows > 0) {
-      suggestions.push(
-        "CRITICAL: Zero income injection detected. Your strategy architecture cannot sustain these outflows without an active income vector.",
-      );
+      suggestions.push("Add your income first.");
       efficiency = 0;
     } else {
       // AI-Logic: Needs Analysis
       if (needsPct > protocol.needs) {
         const excess = needsTotal - income * (protocol.needs / 100);
         suggestions.push(
-          `High Fixed Costs: Needs are ${needsPct.toFixed(1)}% of income (Target: ${protocol.needs}%). Consider redirecting ${formatCurrency(excess)} to Savings to achieve protocol alignment.`,
+          `Needs: spend ${money.short(excess)} less to reach ${protocol.needs}%.`,
         );
         efficiency -= needsPct - protocol.needs;
       }
@@ -463,29 +474,27 @@ export default function StrategiesPage() {
       if (wantsPct > protocol.wants) {
         const luxuryExcess = wantsTotal - income * (protocol.wants / 100);
         suggestions.push(
-          `Lifestyle Inflation: Wants are currently consuming ${formatCurrency(luxuryExcess)} more than your ${protocol.wants}% protocol allowance.`,
+          `Wants: spend ${money.short(luxuryExcess)} less to reach ${protocol.wants}%.`,
         );
         efficiency -= wantsPct - protocol.wants;
       }
 
-      // AI-Logic: Savings Velocity
+      // AI-Logic: Next ₹1 lakh saved
       if (savingsPct < protocol.savings) {
         const gap = income * (protocol.savings / 100) - savingsTotal;
         suggestions.push(
-          `Savings Deficit: To hit your ${protocol.savings}% goal, you need to increase your savings vector by ${formatCurrency(gap)} per ${current?.basis === "yearly" ? "year" : "month"}.`,
+          `Savings: add ${money.short(gap)} to reach ${protocol.savings}%.`,
         );
         efficiency -= protocol.savings - savingsPct;
       }
 
       if (surplus < 0) {
         suggestions.unshift(
-          `ALARM: Simulated Deficit of ${formatCurrency(Math.abs(surplus))}. Your current lifestyle/overhead vectors are mathematically unsustainable.`,
+          `You spend ${money.short(Math.abs(surplus))} more than you earn.`,
         );
         efficiency = Math.max(0, efficiency - 40);
       } else if (surplus > 0 && efficiency > 90) {
-        suggestions.push(
-          "Optimal Configuration: Your current vectors and protocol are perfectly aligned. You are maximizing capital efficiency.",
-        );
+        suggestions.push("Your plan meets all your targets.");
       }
 
       // 4. Emergency Fund Analysis (New)
@@ -495,6 +504,8 @@ export default function StrategiesPage() {
       const currentLiquidSavings = accounts
         .filter(
           (a) =>
+            !a.isClosed &&
+            !a.excludeFromAnalytics &&
             !["debt", "card", "asset"].includes(a.type?.toLowerCase() || ""),
         )
         .reduce((sum, a) => sum + (a.balance || 0), 0);
@@ -511,17 +522,13 @@ export default function StrategiesPage() {
 
         if (monthsToEF === Infinity) {
           suggestions.push(
-            `EMERGENCY FUND: You need ${formatCurrency(targetEF)} for 6 months of backup. Increase savings vector to start building this buffer.`,
+            `Plan savings for a ${money.short(targetEF)} reserve.`,
           );
         } else {
-          suggestions.push(
-            `ROADMAP: You'll reach your 6-month Emergency Fund of ${formatCurrency(targetEF)} in ${monthsToEF} months at your current ${formatCurrency(monthlySavingsFlow)} monthly rate.`,
-          );
+          suggestions.push(`6 months of needs saved in ${monthsToEF} months.`);
         }
       } else {
-        suggestions.push(
-          `SECURE: Your liquid reserves (${formatCurrency(currentLiquidSavings)}) fully cover 6 months of essential needs. Optimal safety achieved.`,
-        );
+        suggestions.push(`Savings cover over 6 months of needs.`);
       }
     }
 
@@ -560,7 +567,7 @@ export default function StrategiesPage() {
       efficiency: Math.max(0, Math.min(100, Math.round(efficiency))),
       activeAccounts,
     };
-  }, [entries, protocol, current?.basis, projectionMonths, accounts]);
+  }, [entries, protocol, current?.basis, projectionMonths, accounts, money]);
 
   const hasData = entries.length > 0 && strategyMetrics.income > 0;
 
@@ -664,104 +671,50 @@ export default function StrategiesPage() {
     };
   }, [entries, accounts, strategyMetrics, current?.basis]);
 
-  const sentinelInsight = useMemo(() => {
-    if (!hasData) {
-      return {
-        type: "neutral" as const,
-        icon: Target,
-        message: `Strategy protocol initialized to ${protocol.needs}% Needs, ${protocol.savings}% Savings, and ${protocol.wants}% Wants. Add income and expense entries to stream real-time drift telemetry.`,
-        badge: "BASELINE PROTOCOL",
-        badgeStyle: "bg-primary/10 text-primary border-primary/20",
-        bannerStyle:
-          "bg-slate-50/70 dark:bg-slate-800/40 border-slate-200/60 dark:border-white/5 text-slate-600 dark:text-slate-300",
-      };
+  const verdict = (() => {
+    const good =
+      "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20";
+    const act =
+      "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20";
+    const watch =
+      "bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20";
+    if (!hasData) return { label: "Add income to compare", style: watch };
+    const over = [
+      { label: "Save more", by: protocol.savings - strategyMetrics.savingsPct },
+      {
+        label: "Needs too high",
+        by: strategyMetrics.needsPct - protocol.needs,
+      },
+      {
+        label: "Wants too high",
+        by: strategyMetrics.wantsPct - protocol.wants,
+      },
+    ].sort((a, b) => b.by - a.by)[0];
+    if (strategyMetrics.surplus < 0) {
+      return { label: "Spending more than you earn", style: act };
     }
-
-    const savingsDeficit = protocol.savings - strategyMetrics.savingsPct;
-    const needsOverrun = strategyMetrics.needsPct - protocol.needs;
-    const wantsOverrun = strategyMetrics.wantsPct - protocol.wants;
-    const maxDeficit = Math.max(savingsDeficit, needsOverrun, wantsOverrun);
-
-    if (maxDeficit <= 0) {
-      return {
-        type: "optimal" as const,
-        icon: CheckCircle2,
-        message: `Equilibrium Achieved: All execution vectors are operating in harmony with your ${protocol.needs}/${protocol.savings}/${protocol.wants} strategy protocol.`,
-        badge: "PROTOCOL ALIGNED",
-        badgeStyle: "bg-emerald-500/10 text-emerald-500 border-emerald-500/20",
-        bannerStyle:
-          "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300",
-      };
-    }
-
-    if (savingsDeficit === maxDeficit && savingsDeficit > 0) {
-      const gapAmount = strategyMetrics.income * (savingsDeficit / 100);
-      return {
-        type: "savings" as const,
-        icon: TrendingUp,
-        message: `Savings Deficit Alert: Savings is trailing by ${savingsDeficit.toFixed(1)}% (${formatCurrency(gapAmount)} gap). Increase savings allocations to hit your ${protocol.savings}% protocol target.`,
-        badge: "SAVINGS FOCUS",
-        badgeStyle: "bg-indigo-500/10 text-indigo-400 border-indigo-500/20",
-        bannerStyle:
-          "bg-indigo-500/10 border-indigo-500/30 text-indigo-700 dark:text-indigo-300",
-      };
-    }
-
-    if (needsOverrun === maxDeficit && needsOverrun > 0) {
-      const excessAmount = strategyMetrics.income * (needsOverrun / 100);
-      return {
-        type: "needs" as const,
-        icon: AlertTriangle,
-        message: `Needs Drift Alert: Fixed costs consume ${strategyMetrics.needsPct.toFixed(1)}% of flow (+${needsOverrun.toFixed(1)}% over target, ${formatCurrency(excessAmount)} excess). Review recurring overhead to restore buffer.`,
-        badge: "NEEDS FOCUS",
-        badgeStyle: "bg-amber-500/10 text-amber-500 border-amber-500/20",
-        bannerStyle:
-          "bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300",
-      };
-    }
-
-    if (wantsOverrun === maxDeficit && wantsOverrun > 0) {
-      const luxuryExcess = strategyMetrics.income * (wantsOverrun / 100);
-      return {
-        type: "wants" as const,
-        icon: AlertCircle,
-        message: `Lifestyle Drift Alert: Discretionary Wants consume ${strategyMetrics.wantsPct.toFixed(1)}% of flow (+${wantsOverrun.toFixed(1)}% over protocol, ${formatCurrency(luxuryExcess)} excess). Constrain lifestyle inflation.`,
-        badge: "WANTS FOCUS",
-        badgeStyle: "bg-rose-500/10 text-rose-500 border-rose-500/20",
-        bannerStyle:
-          "bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300",
-      };
-    }
-
-    return {
-      type: "optimal" as const,
-      icon: CheckCircle2,
-      message:
-        "Execution vectors are in healthy alignment with target protocol benchmarks.",
-      badge: "OPTIMAL FLOW",
-      badgeStyle: "bg-emerald-500/10 text-emerald-500 border-emerald-500/20",
-      bannerStyle:
-        "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300",
-    };
-  }, [hasData, protocol, strategyMetrics]);
+    return over && over.by > 0
+      ? { label: over.label, style: watch }
+      : { label: "On target", style: good };
+  })();
 
   const handleAddEntry = async () => {
     if (!newEntry.amount || parseFloat(newEntry.amount) <= 0) {
-      toast.error("Valid positive amount is required.");
+      toast.error("Enter an amount above 0.");
       return;
     }
     if (!newEntry.description.trim()) {
-      toast.error("Description is required.");
+      toast.error("Enter a description.");
       return;
     }
     if (!newEntry.accountId) {
-      toast.error("Account routing is required.");
+      toast.error("Choose an account.");
       return;
     }
 
     const selectedAcc = accounts.find((a) => a.id === newEntry.accountId);
     if (!selectedAcc) {
-      toast.error("Invalid account routing.");
+      toast.error("Account not found. Choose another one.");
       return;
     }
 
@@ -770,22 +723,22 @@ export default function StrategiesPage() {
 
     if (newEntry.type === "transfer") {
       if (!newEntry.toAccountId) {
-        toast.error("Destination account is required for transfers.");
+        toast.error("Choose the account the money goes to.");
         return;
       }
       if (newEntry.accountId === newEntry.toAccountId) {
-        toast.error("Source and destination accounts must be different.");
+        toast.error("Choose two different accounts.");
         return;
       }
       toAcc = accounts.find((a) => a.id === newEntry.toAccountId);
       if (!toAcc) {
-        toast.error("Invalid destination account.");
+        toast.error("Account not found. Choose another one.");
         return;
       }
     } else {
       selectedCat = categories.find((c) => c.id === newEntry.categoryId);
       if (!selectedCat) {
-        toast.error("Classification category is required.");
+        toast.error("Choose a category.");
         return;
       }
     }
@@ -802,7 +755,7 @@ export default function StrategiesPage() {
       isMonthly: newEntry.isMonthly,
       description: newEntry.description.trim(),
       categoryId: selectedCat?.id || "transfer",
-      categoryName: selectedCat?.name || "Internal Transfer",
+      categoryName: selectedCat?.name || "Transfer",
       accountId: selectedAcc.id,
       accountName: selectedAcc.name,
       toAccountId: toAcc?.id,
@@ -839,14 +792,14 @@ export default function StrategiesPage() {
         await dispatch(
           updateStrategyEntry({ id: prevEditingId, data: entryData }),
         ).unwrap();
-        toast.success("Vector updated.");
+        toast.success("Entry saved");
       } else {
         await dispatch(addStrategyEntry(entryData)).unwrap();
-        toast.success("Vector recorded.");
+        toast.success("Entry added");
       }
     } catch (err) {
-      console.error("Failed to persist vector:", err);
-      toast.error("Failed to save vector to cloud.");
+      console.error("Failed to save entry:", err);
+      toast.error("The entry could not be saved. Please try again.");
       setEntries(prevEntries);
       setEditingId(prevEditingId);
       setNewEntry(prevForm);
@@ -866,7 +819,7 @@ export default function StrategiesPage() {
       type: entry.type,
       isMonthly: entry.isMonthly ?? true,
     });
-    setMobileTab("controls");
+    setMobileTab("edit");
   };
 
   const handleRemoveEntry = async (id: string) => {
@@ -874,11 +827,11 @@ export default function StrategiesPage() {
     setEntries((prev) => prev.filter((o) => o.id !== id));
     try {
       await dispatch(removeStrategyEntry(id)).unwrap();
-      toast.success("Vector removed.");
+      toast.success("Entry deleted");
     } catch (err) {
-      console.error("Failed to remove vector:", err);
+      console.error("Failed to delete entry:", err);
       setEntries(backup);
-      toast.error("Failed to remove vector from cloud.");
+      toast.error("The entry could not be deleted. Please try again.");
     }
   };
 
@@ -913,7 +866,7 @@ export default function StrategiesPage() {
               </div>
             </div>
           </div>
-          <div className="flex-1 w-full bg-white dark:bg-slate-900 p-3 sm:p-5 rounded-none sm:rounded-[2rem] border border-slate-100 dark:border-white/5 min-h-[600px] space-y-6">
+          <div className="flex-1 w-full bg-white dark:bg-slate-900 p-3 sm:p-5 rounded-2xl border border-slate-100 dark:border-white/5 min-h-[600px] space-y-6">
             <div className="flex justify-between items-center border-b border-slate-50 dark:border-white/5 pb-4">
               <div className="flex items-center gap-3">
                 <Skeleton className="size-10 rounded-xl" />
@@ -969,61 +922,37 @@ export default function StrategiesPage() {
   return (
     <PageContainer>
       <PageHeader
-        title="Strategies Hub"
-        subtitle="Standalone sandbox for real-time predictive financial modeling."
+        title="Strategies"
+        subtitle="Plan your income and spending"
         actions={
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
-            <div className="hidden sm:flex items-center gap-1 bg-slate-100 dark:bg-white/5 p-1 rounded-xl border border-slate-200 dark:border-white/5">
-              <button
-                onClick={() => handleBasisToggle("monthly")}
-                className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-2 ${(current?.basis || "monthly") === "monthly" ? "bg-white dark:bg-slate-800 text-primary shadow-sm" : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"}`}
-              >
-                <Clock className="size-3" /> Monthly
-              </button>
-              <button
-                onClick={() => handleBasisToggle("yearly")}
-                className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-2 ${current?.basis === "yearly" ? "bg-white dark:bg-slate-800 text-primary shadow-sm" : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"}`}
-              >
-                <Calendar className="size-3" /> Yearly
-              </button>
-            </div>
-
-            <div className="sm:hidden flex items-center gap-1 bg-slate-100 dark:bg-white/5 p-1 rounded-xl border border-slate-200 dark:border-white/5 h-11">
-              <button
-                onClick={() => handleBasisToggle("monthly")}
-                className={`flex-1 h-full flex items-center justify-center gap-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${(current?.basis || "monthly") === "monthly" ? "bg-white dark:bg-slate-800 text-primary shadow-sm" : "text-slate-500"}`}
-              >
-                <Clock className="size-3.5" /> Monthly
-              </button>
-              <button
-                onClick={() => handleBasisToggle("yearly")}
-                className={`flex-1 h-full flex items-center justify-center gap-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${current?.basis === "yearly" ? "bg-white dark:bg-slate-800 text-primary shadow-sm" : "text-slate-500"}`}
-              >
-                <Calendar className="size-3.5" /> Yearly
-              </button>
-            </div>
-
-            <div className="lg:hidden flex bg-white/50 dark:bg-slate-900/50 backdrop-blur-md p-1 rounded-xl border border-slate-200/50 dark:border-white/5 shadow-sm sm:w-[240px] h-11">
-              <button
-                onClick={() => setMobileTab("matrix")}
-                className={`flex-1 h-full text-[9px] font-black uppercase tracking-widest rounded-lg transition-all ${mobileTab === "matrix" ? "bg-primary text-white shadow-md shadow-primary/20" : "text-slate-500 hover:text-slate-700"}`}
-              >
-                Matrix
-              </button>
-              <button
-                onClick={() => setMobileTab("controls")}
-                className={`flex-1 h-full text-[9px] font-black uppercase tracking-widest rounded-lg transition-all ${mobileTab === "controls" ? "bg-primary text-white shadow-md shadow-primary/20" : "text-slate-500 hover:text-slate-700"}`}
-              >
-                Editor
-              </button>
-            </div>
+          <div className="grid w-full grid-cols-1 gap-2 min-[360px]:grid-cols-2 sm:flex sm:w-auto">
+            <Segmented
+              label="Show amounts for"
+              className="lg:w-52"
+              options={[
+                { value: "monthly", label: "Monthly" },
+                { value: "yearly", label: "Yearly" },
+              ]}
+              value={current?.basis === "yearly" ? "yearly" : "monthly"}
+              onChange={handleBasisToggle}
+            />
+            <Segmented
+              label="View"
+              className="lg:hidden"
+              options={[
+                { value: "overview", label: "Overview" },
+                { value: "edit", label: "Edit plan" },
+              ]}
+              value={mobileTab}
+              onChange={setMobileTab}
+            />
           </div>
         }
       />
 
       <div className="flex flex-col lg:flex-row gap-6 lg:gap-4 items-start">
         <div
-          className={`lg:w-[380px] shrink-0 flex flex-col gap-4 sm:gap-4 lg:gap-5 w-full min-w-0 ${mobileTab === "controls" ? "flex" : "hidden lg:flex"}`}
+          className={`lg:w-[380px] shrink-0 flex flex-col gap-4 sm:gap-4 lg:gap-5 w-full min-w-0 ${mobileTab === "edit" ? "flex" : "hidden lg:flex"}`}
         >
           <Card className="p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-slate-900 shadow-sm w-full space-y-3.5">
             <div className="flex p-1 mb-1 bg-slate-100 dark:bg-slate-800/50 rounded-xl border border-slate-200 dark:border-white/5">
@@ -1031,34 +960,34 @@ export default function StrategiesPage() {
                 onClick={() =>
                   setNewEntry({ ...newEntry, type: "income", categoryId: "" })
                 }
-                className={`flex-1 py-2 rounded-xl font-black text-[10px] uppercase tracking-[0.15em] transition-all ${
+                className={`flex-1 min-h-10 lg:min-h-9 whitespace-nowrap rounded-xl font-bold text-xs transition-all ${
                   newEntry.type === "income"
-                    ? "bg-white dark:bg-emerald-500 text-emerald-600 dark:text-white shadow-sm ring-1 ring-black/5 dark:ring-white/10"
-                    : "text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
+                    ? "bg-white dark:bg-slate-700 text-primary shadow-sm ring-1 ring-black/5 dark:ring-white/10"
+                    : "text-slate-500 dark:text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
                 }`}
               >
-                Inflow
+                Income
               </button>
               <button
                 onClick={() =>
                   setNewEntry({ ...newEntry, type: "outflow", categoryId: "" })
                 }
-                className={`flex-1 py-2 rounded-xl font-black text-[10px] uppercase tracking-[0.15em] transition-all ${
+                className={`flex-1 min-h-10 lg:min-h-9 whitespace-nowrap rounded-xl font-bold text-xs transition-all ${
                   newEntry.type === "outflow"
-                    ? "bg-white dark:bg-rose-500 text-rose-600 dark:text-white shadow-sm ring-1 ring-black/5 dark:ring-white/10"
-                    : "text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
+                    ? "bg-white dark:bg-slate-700 text-primary shadow-sm ring-1 ring-black/5 dark:ring-white/10"
+                    : "text-slate-500 dark:text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
                 }`}
               >
-                Outflow
+                Spending
               </button>
               <button
                 onClick={() =>
                   setNewEntry({ ...newEntry, type: "transfer", categoryId: "" })
                 }
-                className={`flex-1 py-2 rounded-xl font-black text-[10px] uppercase tracking-[0.15em] transition-all ${
+                className={`flex-1 min-h-10 lg:min-h-9 whitespace-nowrap rounded-xl font-bold text-xs transition-all ${
                   newEntry.type === "transfer"
-                    ? "bg-white dark:bg-sky-500 text-sky-600 dark:text-white shadow-sm ring-1 ring-black/5 dark:ring-white/10"
-                    : "text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
+                    ? "bg-white dark:bg-slate-700 text-primary shadow-sm ring-1 ring-black/5 dark:ring-white/10"
+                    : "text-slate-500 dark:text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
                 }`}
               >
                 Transfer
@@ -1067,63 +996,62 @@ export default function StrategiesPage() {
 
             <div className="space-y-3">
               <div className="space-y-1">
-                <label className="text-[9px] font-black uppercase tracking-widest text-slate-400 px-0.5">
+                <label className="block px-0.5 text-[13px] font-medium text-slate-600 dark:text-slate-300">
                   Amount
                 </label>
                 <div className="relative group">
                   <Input
                     type="number"
-                    placeholder={`Enter amount...`}
+                    placeholder={"Amount"}
                     value={newEntry.amount}
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                       setNewEntry({ ...newEntry, amount: e.target.value })
                     }
-                    className={`font-mono h-9 text-xs font-bold pr-16 ${newEntry.type === "income" ? "text-emerald-500" : newEntry.type === "transfer" ? "text-sky-500" : "text-rose-500"}`}
+                    className="pr-36"
                   />
                   <div className="absolute right-1 top-1 bottom-1 flex items-center bg-slate-100 dark:bg-slate-800 rounded-xl p-0.5 border border-slate-200 dark:border-white/5">
                     <button
                       onClick={() =>
                         setNewEntry({ ...newEntry, isMonthly: true })
                       }
-                      className={`px-2 py-1 text-[8px] font-black uppercase rounded-xl transition-all ${newEntry.isMonthly ? "bg-white dark:bg-slate-700 text-primary shadow-sm" : "text-slate-500"}`}
+                      className={`min-h-8 px-2.5 text-xs font-bold rounded-lg transition-all ${newEntry.isMonthly ? "bg-white dark:bg-slate-700 text-primary shadow-sm" : "text-slate-500"}`}
                     >
-                      MO
+                      Monthly
                     </button>
                     <button
                       onClick={() =>
                         setNewEntry({ ...newEntry, isMonthly: false })
                       }
-                      className={`px-2 py-1 text-[8px] font-black uppercase rounded-xl transition-all ${!newEntry.isMonthly ? "bg-white dark:bg-slate-700 text-primary shadow-sm" : "text-slate-500"}`}
+                      className={`min-h-8 px-2.5 text-xs font-bold rounded-lg transition-all ${!newEntry.isMonthly ? "bg-white dark:bg-slate-700 text-primary shadow-sm" : "text-slate-500"}`}
                     >
-                      YR
+                      Yearly
                     </button>
                   </div>
                 </div>
               </div>
 
               <div className="space-y-1">
-                <label className="text-[9px] font-black uppercase tracking-widest text-slate-400 px-0.5">
+                <label className="block px-0.5 text-[13px] font-medium text-slate-600 dark:text-slate-300">
                   Description
                 </label>
                 <Input
                   placeholder={
                     newEntry.type === "transfer"
-                      ? "E.g., Transfer to SBI, Emergency fund split..."
-                      : "E.g., Salary, Rent..."
+                      ? "Transfer to savings"
+                      : "Salary, rent, groceries"
                   }
                   value={newEntry.description}
                   onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                     setNewEntry({ ...newEntry, description: e.target.value })
                   }
-                  className="h-9 text-xs"
                 />
               </div>
 
               {newEntry.type === "transfer" ? (
                 <div className="flex flex-row gap-2">
                   <div className="flex-1 space-y-1 min-w-0">
-                    <label className="text-[9px] font-black uppercase tracking-widest text-slate-400 px-0.5">
-                      From Account
+                    <label className="block px-0.5 text-[13px] font-medium text-slate-600 dark:text-slate-300">
+                      From account
                     </label>
                     <Select
                       value={newEntry.accountId}
@@ -1131,8 +1059,8 @@ export default function StrategiesPage() {
                         setNewEntry({ ...newEntry, accountId: val })
                       }
                     >
-                      <SelectTrigger className="h-9 text-xs font-bold truncate">
-                        <SelectValue placeholder="Source..." />
+                      <SelectTrigger className="h-11 truncate">
+                        <SelectValue placeholder="Choose" />
                       </SelectTrigger>
                       <SelectContent className="max-h-60">
                         {filteredAccounts.map((acc: Account) => (
@@ -1148,8 +1076,8 @@ export default function StrategiesPage() {
                     </Select>
                   </div>
                   <div className="flex-1 space-y-1 min-w-0">
-                    <label className="text-[9px] font-black uppercase tracking-widest text-slate-400 px-0.5">
-                      To Account
+                    <label className="block px-0.5 text-[13px] font-medium text-slate-600 dark:text-slate-300">
+                      To account
                     </label>
                     <Select
                       value={newEntry.toAccountId}
@@ -1157,8 +1085,8 @@ export default function StrategiesPage() {
                         setNewEntry({ ...newEntry, toAccountId: val })
                       }
                     >
-                      <SelectTrigger className="h-9 text-xs font-bold truncate">
-                        <SelectValue placeholder="Destination..." />
+                      <SelectTrigger className="h-11 truncate">
+                        <SelectValue placeholder="Choose" />
                       </SelectTrigger>
                       <SelectContent className="max-h-60">
                         {filteredAccounts.map((acc: Account) => (
@@ -1177,8 +1105,8 @@ export default function StrategiesPage() {
               ) : (
                 <div className="flex flex-row gap-2">
                   <div className="flex-1 space-y-1 min-w-0">
-                    <label className="text-[9px] font-black uppercase tracking-widest text-slate-400 px-0.5">
-                      Routing
+                    <label className="block px-0.5 text-[13px] font-medium text-slate-600 dark:text-slate-300">
+                      Account
                     </label>
                     <Select
                       value={newEntry.accountId}
@@ -1186,8 +1114,8 @@ export default function StrategiesPage() {
                         setNewEntry({ ...newEntry, accountId: val })
                       }
                     >
-                      <SelectTrigger className="h-9 text-xs font-bold truncate">
-                        <SelectValue placeholder="Account..." />
+                      <SelectTrigger className="h-11 truncate">
+                        <SelectValue placeholder="Choose" />
                       </SelectTrigger>
                       <SelectContent className="max-h-60">
                         {filteredAccounts.map((acc: Account) => (
@@ -1199,8 +1127,8 @@ export default function StrategiesPage() {
                     </Select>
                   </div>
                   <div className="flex-1 space-y-1 min-w-0">
-                    <label className="text-[9px] font-black uppercase tracking-widest text-slate-400 px-0.5">
-                      Classification
+                    <label className="block px-0.5 text-[13px] font-medium text-slate-600 dark:text-slate-300">
+                      Category
                     </label>
                     <Select
                       value={newEntry.categoryId}
@@ -1208,8 +1136,8 @@ export default function StrategiesPage() {
                         setNewEntry({ ...newEntry, categoryId: val })
                       }
                     >
-                      <SelectTrigger className="h-9 text-xs font-bold truncate">
-                        <SelectValue placeholder="Category..." />
+                      <SelectTrigger className="h-11 truncate">
+                        <SelectValue placeholder="Choose" />
                       </SelectTrigger>
                       <SelectContent className="max-h-60">
                         {filteredCategories.map((cat) => (
@@ -1225,13 +1153,7 @@ export default function StrategiesPage() {
               <Button
                 onClick={handleAddEntry}
                 disabled={isSavingEntry}
-                className={`w-full h-9 rounded-xl font-black uppercase tracking-widest text-[10px] mt-0.5 gap-2 shadow-lg transition-all ${
-                  newEntry.type === "income"
-                    ? "bg-emerald-500 hover:bg-emerald-600 shadow-emerald-500/20 text-white"
-                    : newEntry.type === "transfer"
-                      ? "bg-sky-500 hover:bg-sky-600 shadow-sky-500/20 text-white"
-                      : "bg-rose-500 hover:bg-rose-600 shadow-rose-500/20 text-white"
-                }`}
+                className="w-full h-9 rounded-xl font-bold text-xs mt-0.5 gap-2"
               >
                 {isSavingEntry ? (
                   <>
@@ -1240,12 +1162,12 @@ export default function StrategiesPage() {
                   </>
                 ) : (
                   <>
-                    {editingId ? "Update" : "Inject"}{" "}
+                    {editingId ? "Save" : "Add"}{" "}
                     {newEntry.type === "income"
-                      ? "Income"
+                      ? "income"
                       : newEntry.type === "transfer"
-                        ? "Transfer"
-                        : "Outflow"}{" "}
+                        ? "transfer"
+                        : "spending"}{" "}
                     <ArrowRight className="size-3.5" />
                   </>
                 )}
@@ -1265,9 +1187,9 @@ export default function StrategiesPage() {
                       isMonthly: true,
                     });
                   }}
-                  className="w-full h-8 text-[10px] font-bold text-slate-400 mt-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  className="w-full h-8 text-xs font-bold text-slate-500 dark:text-slate-400 mt-1 hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
-                  Cancel Edit
+                  Cancel
                 </Button>
               )}
             </div>
@@ -1276,17 +1198,17 @@ export default function StrategiesPage() {
               <div className="pt-3 border-t border-slate-100 dark:border-white/5 space-y-2.5">
                 <div className="flex flex-col gap-2 px-0.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 flex items-center gap-1.5">
-                      <span>Traction Matrix</span>
-                      <span className="px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[8px] font-mono font-bold text-slate-500">
-                        {filteredMatrixEntries.length}
+                    <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                      <span>Your entries</span>
+                      <span className="px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-xs tabular-nums font-bold text-slate-500">
+                        {filteredEntries.length}
                         {selectedDeductFilter !== "all" ||
                         selectedCategoryFilter !== "all"
                           ? `/${entries.length}`
                           : ""}
                       </span>
                       {isSavingEntry && (
-                        <span className="inline-flex items-center gap-1 text-[8px] font-bold text-primary">
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-primary">
                           <Loader2 className="size-2.5 animate-spin" />
                           Syncing
                         </span>
@@ -1300,9 +1222,9 @@ export default function StrategiesPage() {
                           setSelectedDeductFilter("all");
                           setSelectedCategoryFilter("all");
                         }}
-                        className="text-[9px] font-bold text-primary hover:underline transition-all cursor-pointer"
+                        className="min-h-8 px-1 text-xs font-bold whitespace-nowrap text-primary hover:underline transition-all cursor-pointer"
                       >
-                        Reset Filters
+                        Clear filters
                       </button>
                     )}
                   </div>
@@ -1317,45 +1239,37 @@ export default function StrategiesPage() {
                         value: "all",
                         label: "All",
                         count: categoryCounts.all,
-                        activeClass:
-                          "bg-primary text-white shadow-sm shadow-primary/20",
                       },
                       {
                         value: "needs",
+                        color: PLAN_COLORS.needs.color,
                         label: "Needs",
                         count: categoryCounts.needs,
-                        activeClass:
-                          "bg-amber-500 text-white shadow-sm shadow-amber-500/20",
                       },
                       {
                         value: "wants",
+                        color: PLAN_COLORS.wants.color,
                         label: "Wants",
                         count: categoryCounts.wants,
-                        activeClass:
-                          "bg-rose-500 text-white shadow-sm shadow-rose-500/20",
                       },
                       {
                         value: "savings",
+                        color: PLAN_COLORS.savings.color,
                         label: "Savings",
                         count: categoryCounts.savings,
-                        activeClass:
-                          "bg-indigo-500 text-white shadow-sm shadow-indigo-500/20",
                       },
                       {
                         value: "transfer",
                         label: "Transfers",
                         count: categoryCounts.transfer,
-                        activeClass:
-                          "bg-sky-500 text-white shadow-sm shadow-sky-500/20",
                       },
                       ...(categoryCounts.income > 0
                         ? [
                             {
                               value: "income",
+                              color: PLAN_COLORS.income.color,
                               label: "Income",
                               count: categoryCounts.income,
-                              activeClass:
-                                "bg-emerald-500 text-white shadow-sm shadow-emerald-500/20",
                             },
                           ]
                         : []),
@@ -1369,15 +1283,22 @@ export default function StrategiesPage() {
                             haptics.tick();
                             setSelectedCategoryFilter(cat.value);
                           }}
-                          className={`px-2 sm:px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider shrink-0 transition-all flex items-center gap-1 cursor-pointer ${
+                          className={`px-2 sm:px-2.5 min-h-8 whitespace-nowrap rounded-lg text-xs font-semibold shrink-0 transition-all flex items-center gap-1 cursor-pointer ${
                             isSelected
-                              ? cat.activeClass
+                              ? "bg-primary text-white"
                               : "bg-slate-100 dark:bg-white/5 text-slate-500 hover:text-slate-900 dark:hover:text-white border border-slate-200/60 dark:border-white/5"
                           }`}
                         >
+                          {"color" in cat && (
+                            <span
+                              aria-hidden
+                              className="size-2 rounded-full"
+                              style={{ backgroundColor: cat.color }}
+                            />
+                          )}
                           <span>{cat.label}</span>
                           <span
-                            className={`text-[8px] font-mono px-1 py-0.2 rounded-md ${
+                            className={`text-xs tabular-nums px-1 py-0.2 rounded-md ${
                               isSelected
                                 ? "bg-white/20 text-white"
                                 : "bg-slate-200/80 dark:bg-white/10 text-slate-500 dark:text-slate-400"
@@ -1399,15 +1320,15 @@ export default function StrategiesPage() {
                           setSelectedDeductFilter(val);
                         }}
                       >
-                        <SelectTrigger className="h-8 text-[11px] font-bold bg-slate-50/80 dark:bg-slate-800/60 border-slate-200/80 dark:border-white/10 rounded-xl px-2.5 py-0 shadow-none">
+                        <SelectTrigger className="h-8 text-xs font-bold bg-slate-50/80 dark:bg-slate-800/60 border-slate-200/80 dark:border-white/10 rounded-xl px-2.5 py-0 shadow-none">
                           <div className="flex items-center gap-1.5 truncate">
-                            <Filter className="size-3 text-slate-400 shrink-0" />
-                            <SelectValue placeholder="Filter by deduct account..." />
+                            <Filter className="size-3 text-slate-500 dark:text-slate-400 shrink-0" />
+                            <SelectValue placeholder="Filter by account" />
                           </div>
                         </SelectTrigger>
                         <SelectContent className="max-h-56">
                           <SelectItem value="all" className="text-xs font-bold">
-                            All Deduct Accounts ({entries.length})
+                            All accounts ({entries.length})
                           </SelectItem>
                           {deductAccountOptions.map((acc) => {
                             const count = entries.filter(
@@ -1429,10 +1350,18 @@ export default function StrategiesPage() {
                   )}
                 </div>
 
-                <div className="max-h-[320px] overflow-y-auto pr-1 space-y-2 pb-2 no-scrollbar">
-                  {filteredMatrixEntries.length === 0 ? (
+                {filteredEntries.length > 0 && (
+                  <EntryTotals
+                    totals={filteredTotals}
+                    count={filteredEntries.length}
+                    period={current?.basis === "yearly" ? "year" : "month"}
+                  />
+                )}
+
+                <div className="-mr-1.5 max-h-[290px] overflow-y-auto pr-1.5">
+                  {filteredEntries.length === 0 ? (
                     <div className="py-8 px-3 text-center rounded-xl bg-slate-50/50 dark:bg-slate-800/20 border border-dashed border-slate-200 dark:border-white/10">
-                      <p className="text-[10px] font-bold text-slate-400">
+                      <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
                         No entries match the selected filters.
                       </p>
                       <Button
@@ -1443,104 +1372,64 @@ export default function StrategiesPage() {
                           setSelectedDeductFilter("all");
                           setSelectedCategoryFilter("all");
                         }}
-                        className="mt-2 h-7 text-[9px] font-bold text-primary cursor-pointer"
+                        className="mt-2 text-xs font-bold text-primary cursor-pointer"
                       >
-                        Reset All Filters
+                        Clear filters
                       </Button>
                     </div>
                   ) : (
-                    <AnimatePresence mode="popLayout">
-                      {filteredMatrixEntries.map((entry) => (
-                        <motion.div
-                          key={entry.id}
-                          layout
-                          initial={{ opacity: 0, scale: 0.95 }}
-                          animate={{ opacity: 1, scale: 1 }}
-                          exit={{ opacity: 0, scale: 0.95 }}
-                          className="flex items-center justify-between p-3 rounded-xl bg-white dark:bg-slate-800/40 border border-slate-100 dark:border-white/5 shadow-sm group/item"
-                        >
-                          <div className="flex flex-col flex-1 min-w-0 pr-2">
-                            <span className="text-[11px] font-black text-slate-900 dark:text-white break-words leading-snug">
-                              {entry.description || "Internal Transfer"}
-                            </span>
-                            <div className="flex items-center flex-wrap gap-1.5 mt-0.5">
-                              <span
-                                className={`text-[9px] font-black uppercase tracking-widest ${entry.type === "transfer" ? "text-sky-500" : getProtocolColor(entry.parentType)}`}
-                              >
-                                {entry.type === "transfer" ? (
-                                  <span className="flex items-center gap-1">
-                                    <span>{entry.accountName}</span>
-                                    <span className="opacity-40">➔</span>
-                                    <span>
-                                      {entry.toAccountName || "Account"}
-                                    </span>
-                                  </span>
-                                ) : (
-                                  <>
-                                    {entry.categoryName}{" "}
-                                    <span className="opacity-30">/</span>{" "}
-                                    {entry.accountName}
-                                  </>
-                                )}
-                              </span>
-                              {entry.id?.startsWith("yearly-transfer-") && (
-                                <span className="text-[7px] font-black uppercase tracking-wider px-1 py-0.5 rounded bg-sky-500/10 text-sky-500 border border-sky-500/20 leading-none shrink-0">
-                                  Yearly
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <div className="text-right mr-2 sm:mr-3">
-                              <div
-                                className={`text-[11px] font-mono font-black ${
-                                  entry.type === "income"
-                                    ? "text-emerald-500"
-                                    : entry.type === "transfer"
-                                      ? "text-sky-500"
-                                      : getProtocolColor(entry.parentType)
-                                }`}
-                              >
-                                {entry.type === "income"
-                                  ? "+"
-                                  : entry.type === "transfer"
-                                    ? "⇄ "
-                                    : "-"}
-                                {formatCurrency(parseFloat(entry.amount) || 0)}
-                              </div>
-                              <div className="text-[8px] font-black uppercase tracking-tighter text-slate-400 opacity-70">
-                                {(entry.isMonthly ?? true)
-                                  ? "Monthly"
-                                  : "Yearly"}{" "}
-                                Flow
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-0.5 opacity-100 transition-opacity">
-                              <button
-                                onClick={() => {
-                                  haptics.tap();
-                                  handleEditEntry(entry);
-                                }}
-                                aria-label="Edit entry"
-                                className="min-w-[30px] min-h-[30px] flex items-center justify-center p-1.5 text-slate-400 hover:text-primary hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors active:scale-95"
-                              >
-                                <Edit2 className="size-3.5" />
-                              </button>
-                              <button
-                                onClick={() => {
-                                  haptics.impact();
-                                  handleRemoveEntry(entry.id);
-                                }}
-                                aria-label="Delete entry"
-                                className="min-w-[30px] min-h-[30px] flex items-center justify-center p-1.5 text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 rounded-xl transition-colors active:scale-95"
-                              >
-                                <Trash2 className="size-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                        </motion.div>
-                      ))}
-                    </AnimatePresence>
+                    <ListGrid layout="single">
+                      {filteredEntries.map((entry) => {
+                        const { icon, tone } = entryLook(entry, categories);
+                        return (
+                          <ListCard
+                            key={entry.id}
+                            icon={icon}
+                            tone={tone}
+                            title={entry.description || "Transfer"}
+                            subtitle={
+                              entry.type === "transfer"
+                                ? `${entry.accountName} → ${entry.toAccountName || "Account"}`
+                                : [entry.categoryName, entry.accountName]
+                                    .filter(Boolean)
+                                    .join(" · ")
+                            }
+                            value={`${entry.type === "income" ? "+" : ""}${formatCurrency(parseFloat(entry.amount) || 0)}`}
+                            note={
+                              (entry.isMonthly ?? true) ? "a month" : "a year"
+                            }
+                            {...(isYearlyTransfer(entry)
+                              ? {
+                                  // Its amount follows the yearly bills.
+                                  badge: (
+                                    <Badge tone="violet" icon={Lock}>
+                                      Yearly bills
+                                    </Badge>
+                                  ),
+                                  href: "/plans?tab=Yearly",
+                                  actions: [
+                                    {
+                                      label: "Change in Yearly bills",
+                                      icon: CalendarDays,
+                                      onClick: () =>
+                                        router.push("/plans?tab=Yearly"),
+                                    },
+                                  ],
+                                }
+                              : {
+                                  onEdit: () => {
+                                    haptics.tap();
+                                    handleEditEntry(entry);
+                                  },
+                                  onDelete: () => {
+                                    haptics.impact();
+                                    setEntryToDelete(entry);
+                                  },
+                                })}
+                          />
+                        );
+                      })}
+                    </ListGrid>
                   )}
                 </div>
               </div>
@@ -1554,17 +1443,17 @@ export default function StrategiesPage() {
                   <Target className="size-5 text-primary" />
                 </div>
                 <div>
-                  <h3 className="text-xs font-black uppercase tracking-widest text-slate-900 dark:text-white">
-                    Target Protocol
+                  <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                    Your targets
                   </h3>
-                  <p className="text-[10px] font-bold text-slate-400">
-                    Sandbox constraints
+                  <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                    Share of your income
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-2">
                 <div
-                  className={`text-xs font-black ${isProtocolValid ? "text-emerald-500" : "text-rose-500"}`}
+                  className={`text-xs font-bold ${isProtocolValid ? "text-emerald-700 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}
                 >
                   {protocol.needs + protocol.savings + protocol.wants}%
                 </div>
@@ -1573,34 +1462,23 @@ export default function StrategiesPage() {
 
             <div className="space-y-3">
               {(["needs", "savings", "wants"] as const).map((key) => {
-                const item = {
-                  needs: {
-                    label: "Needs",
-                    theme: "text-amber-500",
-                    bg: "bg-amber-500/10",
-                    border: "border-amber-500/20",
-                  },
-                  savings: {
-                    label: "Savings",
-                    theme: "text-indigo-500",
-                    bg: "bg-indigo-500/10",
-                    border: "border-indigo-500/20",
-                  },
-                  wants: {
-                    label: "Wants",
-                    theme: "text-rose-500",
-                    bg: "bg-rose-500/10",
-                    border: "border-rose-500/20",
-                  },
+                const label = {
+                  needs: "Needs",
+                  savings: "Savings",
+                  wants: "Wants",
                 }[key];
+                const { color } = PLAN_COLORS[key];
                 const target = protocol[key];
                 return (
                   <div key={key} className="space-y-2">
                     <div className="flex justify-between items-center px-0.5">
-                      <span
-                        className={`text-[10px] font-black uppercase tracking-widest ${item.theme}`}
-                      >
-                        {item.label} Target
+                      <span className="flex items-center gap-2 text-[13px] font-semibold text-slate-900 dark:text-white">
+                        <span
+                          aria-hidden
+                          className="size-2.5 rounded-full"
+                          style={{ backgroundColor: color }}
+                        />
+                        {label}
                       </span>
                       <div className="flex items-center gap-2">
                         <Input
@@ -1615,11 +1493,10 @@ export default function StrategiesPage() {
                             const val = parseInt(e.target.value) || 0;
                             handleProtocolChange(key, val);
                           }}
-                          className={`w-16 h-8 text-[11px] font-black ${item.bg} ${item.border} ${item.theme} text-center rounded-xl border-2 transition-all focus:ring-2 focus:ring-white/20`}
+                          aria-label={`${label} in percent`}
+                          className="h-8 w-16 rounded-lg text-center text-xs font-bold"
                         />
-                        <span
-                          className={`text-[10px] font-black ${item.theme} opacity-60`}
-                        >
+                        <span className="text-xs text-slate-500 dark:text-slate-400">
                           %
                         </span>
                       </div>
@@ -1634,7 +1511,9 @@ export default function StrategiesPage() {
                         onChange={(e) =>
                           handleProtocolChange(key, parseInt(e.target.value))
                         }
-                        className={`w-full h-1.5 ${item.bg} rounded-xl appearance-none cursor-pointer accent-primary`}
+                        aria-label={label}
+                        style={sliderStyle(target, color)}
+                        className="slider"
                       />
                     </div>
                   </div>
@@ -1642,12 +1521,12 @@ export default function StrategiesPage() {
               })}
 
               {!isProtocolValid && (
-                <div className="flex items-center gap-3 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-[10px] font-bold text-rose-400 leading-tight">
+                <div className="flex items-center gap-3 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs font-bold text-rose-600 dark:text-rose-400 leading-tight">
                   <div className="size-6 rounded-full bg-rose-500/20 flex items-center justify-center shrink-0">
                     <AlertCircle className="size-4" />
                   </div>
                   <span>
-                    Protocol distribution must total 100% current:{" "}
+                    The three shares must add up to 100%. Now:{" "}
                     {protocol.needs + protocol.savings + protocol.wants}%
                   </span>
                 </div>
@@ -1657,799 +1536,90 @@ export default function StrategiesPage() {
                 variant="primary"
                 onClick={handleSaveProtocol}
                 isLoading={strategyLoading}
-                className={`w-full h-11 rounded-xl font-black uppercase tracking-[0.2em] text-[10px] mt-1 gap-2 shadow-2xl transition-all ${isProtocolDirty ? "bg-primary text-white shadow-primary/20 hover:opacity-90" : "bg-slate-100 dark:bg-white/5 text-slate-400 shadow-none border border-slate-200 dark:border-white/5"} hover:scale-[1.02] active:scale-95 disabled:opacity-50 disabled:scale-100`}
+                className={`w-full h-11 rounded-xl font-semibold text-xs mt-1 gap-2 shadow-2xl transition-all ${isProtocolDirty ? "bg-primary text-white shadow-primary/20 hover:opacity-90" : "bg-slate-100 dark:bg-white/5 text-slate-500 dark:text-slate-400 shadow-none border border-slate-200 dark:border-white/5"} hover:scale-[1.02] active:scale-95 disabled:opacity-50 disabled:scale-100`}
               >
-                <Save className="size-4" /> Finalize Protocol
+                <Save className="size-4" /> Save targets
               </Button>
             </div>
           </Card>
         </div>
 
         <div
-          className={`flex-1 w-full min-w-0 ${mobileTab === "matrix" ? "block" : "hidden lg:block"}`}
+          className={`flex-1 w-full min-w-0 ${mobileTab === "overview" ? "block" : "hidden lg:block"}`}
         >
-          <Card className="h-auto sm:h-full min-h-[400px] sm:min-h-[500px] flex flex-col pt-0 px-3 pb-3 sm:p-3 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-2xl rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-5 sm:space-y-4">
-            {isSwitching ? (
-              <div className="flex-1 flex flex-col items-center justify-center text-center p-8 space-y-6">
-                <div className="size-24 rounded-xl bg-slate-50 dark:bg-slate-800/30 flex items-center justify-center border border-dashed border-slate-200 dark:border-white/10 relative">
-                  <Activity className="size-10 text-primary/40" />
+          <div>
+            {!isProtocolValid ? (
+              <div className="flex flex-col items-center justify-center text-center rounded-2xl border border-slate-200/70 bg-white px-4 py-12 space-y-5 shadow-sm dark:border-white/10 dark:bg-slate-900">
+                <div className="size-16 rounded-2xl bg-rose-500/10 flex items-center justify-center border border-dashed border-rose-500/30">
+                  <AlertCircle className="size-7 text-rose-600 dark:text-rose-400" />
                 </div>
                 <div className="max-w-sm space-y-2">
-                  <h4 className="text-sm font-black text-slate-900 dark:text-white">
-                    Syncing Timeline...
+                  <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Your targets add up to{" "}
+                    {protocol.needs + protocol.wants + protocol.savings}%
                   </h4>
-                  <p className="text-[10px] sm:text-xs font-bold text-slate-400">
-                    Processing vector re-hydration.
-                  </p>
-                </div>
-              </div>
-            ) : !isProtocolValid ? (
-              <div className="flex-1 flex flex-col items-center justify-center text-center p-8 space-y-6">
-                <div className="size-24 rounded-xl bg-rose-500/10 flex items-center justify-center border border-dashed border-rose-500/30">
-                  <AlertCircle className="size-10 text-rose-500" />
-                </div>
-                <div className="max-w-sm space-y-2">
-                  <h4 className="text-sm font-black text-slate-900 dark:text-white">
-                    Protocol Invalid (
-                    {protocol.needs + protocol.wants + protocol.savings}%)
-                  </h4>
-                  <p className="text-[10px] sm:text-xs font-bold text-slate-400">
-                    Strategy allocations must total exactly 100%.
+                  <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                    Needs, savings and wants must make 100% together.
                   </p>
                 </div>
               </div>
             ) : entries.length === 0 ? (
-              <div className="flex-1 flex flex-col items-center justify-center text-center p-8 space-y-6">
-                <div className="size-24 rounded-xl bg-slate-50 dark:bg-slate-800/30 flex items-center justify-center border border-dashed border-slate-200 dark:border-white/10 relative">
-                  <Activity className="size-10 text-slate-300 dark:text-slate-600" />
+              <div className="flex flex-col items-center justify-center text-center rounded-2xl border border-slate-200/70 bg-white px-4 py-12 space-y-5 shadow-sm dark:border-white/10 dark:bg-slate-900">
+                <div className="size-16 rounded-2xl bg-slate-50 dark:bg-slate-800/30 flex items-center justify-center border border-dashed border-slate-200 dark:border-white/10 relative">
+                  <Activity className="size-7 text-slate-500 dark:text-slate-400" />
                 </div>
                 <div className="max-w-sm space-y-2">
-                  <h4 className="text-sm font-black text-slate-900 dark:text-white">
-                    Awaiting Injection
+                  <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Start your plan
                   </h4>
-                  <p className="text-[10px] sm:text-xs font-bold text-slate-400">
-                    Add Income and Outflow vectors to start building your
-                    strategy model.
+                  <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                    Add your income and spending to see what is left.
                   </p>
                 </div>
               </div>
             ) : (
-              <div className="space-y-3 sm:space-y-4 animate-in fade-in slide-in-from-bottom-4 duration-700 w-full">
-                {/* 1. Primary & Intelligence Metrics Grid */}
-                <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-2.5 mb-2 sm:mb-3">
-                  {/* Card 1: Net Flow (Clickable for Accounts) */}
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => {
-                      haptics.impact();
-                      setIsNetFlowModalOpen(true);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        haptics.impact();
-                        setIsNetFlowModalOpen(true);
-                      }
-                    }}
-                    className={`min-w-0 p-2.5 sm:p-3 rounded-xl border transition-all duration-200 flex flex-col justify-between min-h-[92px] cursor-pointer group hover:shadow-md active:scale-[0.98] select-none relative overflow-hidden ${
-                      strategyMetrics.surplus < 0
-                        ? "bg-rose-50/60 dark:bg-rose-500/10 border-rose-200/80 dark:border-rose-500/20 hover:border-rose-400/50"
-                        : "bg-emerald-50/60 dark:bg-emerald-500/10 border-emerald-200/80 dark:border-emerald-500/20 hover:border-emerald-400/50"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1 w-full">
-                      <span className="text-[9px] font-black uppercase tracking-[0.15em] text-slate-500 dark:text-slate-400 truncate">
-                        Net {current?.basis === "yearly" ? "Annual" : "Monthly"}
-                      </span>
-                      <span className="flex items-center gap-0.5 text-[8px] font-black uppercase tracking-wider text-primary group-hover:translate-x-0.5 transition-transform bg-primary/10 dark:bg-primary/20 px-1.5 py-0.5 rounded-full shrink-0">
-                        <span>Accounts</span>
-                        <ArrowRight className="size-2" />
-                      </span>
-                    </div>
-                    <div className="mt-auto pt-1.5">
-                      <div
-                        className={`text-base sm:text-lg font-mono font-black tracking-tight tabular-nums break-words ${strategyMetrics.surplus < 0 ? "text-rose-500" : "text-emerald-500"}`}
-                      >
-                        {strategyMetrics.surplus > 0 ? "+" : ""}
-                        {formatCurrency(strategyMetrics.surplus)}
-                      </div>
-                      <div className="flex items-center justify-between text-[8px] font-bold text-slate-400 mt-0.5">
-                        <span className="uppercase tracking-wider">
-                          {strategyMetrics.surplus >= 0 ? "Surplus" : "Deficit"}
-                        </span>
-                        <span
-                          className={`font-mono font-black ${strategyMetrics.surplus >= 0 ? "text-emerald-500" : "text-rose-500"}`}
-                        >
-                          {strategyMetrics.income > 0
-                            ? `${strategyMetrics.surplus >= 0 ? "+" : ""}${((strategyMetrics.surplus / strategyMetrics.income) * 100).toFixed(1)}%`
-                            : "0%"}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Card 2: 1-Year Net Savings */}
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => {
-                      haptics.impact();
-                      setIsSavingsModalOpen(true);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        haptics.impact();
-                        setIsSavingsModalOpen(true);
-                      }
-                    }}
-                    className="min-w-0 p-2.5 sm:p-3 rounded-xl bg-slate-50/60 dark:bg-slate-800/30 border border-slate-200/70 dark:border-white/10 hover:border-indigo-400/50 transition-all cursor-pointer group hover:shadow-md active:scale-[0.98] select-none flex flex-col justify-between min-h-[104px] space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-[9px] font-black uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400 truncate">
-                        1Y Savings
-                      </span>
-                      <span className="flex items-center gap-0.5 text-[8px] font-black px-1.5 py-0.5 rounded-full uppercase tracking-wider bg-indigo-500/10 text-indigo-400 shrink-0">
-                        <span>12M</span>
-                        <ArrowRight className="size-2 group-hover:translate-x-0.5 transition-transform" />
-                      </span>
-                    </div>
-                    <div className="space-y-1.5 mt-auto">
-                      <div className="text-base sm:text-lg font-mono font-black text-indigo-500 dark:text-indigo-400 tabular-nums truncate leading-none">
-                        +{formatCurrency(strategyIntelligence.annualWealthGain)}
-                      </div>
-                      <div className="space-y-0.5 text-[8px] sm:text-[9px] font-bold text-slate-500 dark:text-slate-400">
-                        <div className="flex items-center justify-between gap-1">
-                          <span>Savings</span>
-                          <span className="font-mono text-slate-700 dark:text-slate-200 tabular-nums truncate">
-                            +
-                            {formatCurrency(strategyIntelligence.annualSavings)}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between gap-1">
-                          <span>Surplus</span>
-                          <span className="font-mono text-emerald-500 tabular-nums truncate">
-                            +
-                            {formatCurrency(strategyIntelligence.annualSurplus)}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Card 3: Emergency Runway */}
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => {
-                      haptics.impact();
-                      setIsRunwayModalOpen(true);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        haptics.impact();
-                        setIsRunwayModalOpen(true);
-                      }
-                    }}
-                    className="min-w-0 p-2.5 sm:p-3 rounded-xl bg-slate-50/60 dark:bg-slate-800/30 border border-slate-200/70 dark:border-white/10 hover:border-primary/40 transition-all cursor-pointer group hover:shadow-md active:scale-[0.98] select-none flex flex-col justify-between min-h-[104px] space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-[9px] font-black uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400 truncate">
-                        Runway
-                      </span>
-                      <span
-                        className={`flex items-center gap-0.5 text-[8px] font-black px-1.5 py-0.5 rounded-full uppercase tracking-wider shrink-0 ${
-                          strategyIntelligence.runwayMonths >= 6
-                            ? "bg-emerald-500/10 text-emerald-500"
-                            : "bg-amber-500/10 text-amber-500"
-                        }`}
-                      >
-                        <span>
-                          {strategyIntelligence.runwayMonths >= 6
-                            ? "6M+ Safe"
-                            : "6M Goal"}
-                        </span>
-                        <ArrowRight className="size-2 group-hover:translate-x-0.5 transition-transform" />
-                      </span>
-                    </div>
-                    <div className="space-y-1.5 mt-auto">
-                      <div className="text-base sm:text-lg font-mono font-black text-slate-900 dark:text-white tabular-nums leading-none">
-                        {strategyIntelligence.targetEF > 0
-                          ? `${strategyIntelligence.runwayMonths.toFixed(1)} mo`
-                          : "—"}
-                      </div>
-                      <div className="w-full h-1.5 bg-slate-200/70 dark:bg-white/10 rounded-full overflow-hidden">
-                        <div
-                          style={{
-                            width: `${Math.min(100, strategyIntelligence.targetEF > 0 ? (strategyIntelligence.liquidReserves / strategyIntelligence.targetEF) * 100 : 0)}%`,
-                          }}
-                          className={`h-full rounded-full transition-all duration-300 ${
-                            strategyIntelligence.runwayMonths >= 6
-                              ? "bg-emerald-500"
-                              : "bg-amber-400"
-                          }`}
-                        />
-                      </div>
-                      <div className="space-y-0.5 text-[8px] sm:text-[9px] font-bold text-slate-500 dark:text-slate-400">
-                        <div className="flex items-center justify-between gap-1">
-                          <span>Liquid</span>
-                          <span className="font-mono text-slate-700 dark:text-slate-200 tabular-nums truncate">
-                            {formatCurrency(
-                              strategyIntelligence.liquidReserves,
-                            )}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between gap-1">
-                          <span>6M Need</span>
-                          <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums truncate">
-                            {formatCurrency(strategyIntelligence.targetEF)}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Card 4: Flow Magnitude + Daily Burn */}
-                  <div className="min-w-0 p-2.5 sm:p-3 rounded-xl bg-slate-50/60 dark:bg-slate-800/30 border border-slate-200/70 dark:border-white/10 flex flex-col justify-between min-h-[104px]">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-[9px] font-black uppercase tracking-[0.15em] text-slate-500 dark:text-slate-400 truncate">
-                        Cashflow
-                      </span>
-                      <span className="text-[8px] font-mono font-bold text-slate-400 shrink-0">
-                        {formatCurrency(strategyIntelligence.dailyBurn)}/d
-                      </span>
-                    </div>
-                    <div className="space-y-1 mt-auto pt-1">
-                      <div className="flex items-center justify-between gap-1 text-[10px] sm:text-xs font-mono font-black text-emerald-500">
-                        <span className="text-[8px] font-sans uppercase text-slate-400">
-                          In
-                        </span>
-                        <span className="tabular-nums truncate">
-                          +{formatCurrency(strategyMetrics.income)}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-1 text-[10px] sm:text-xs font-mono font-black text-rose-500">
-                        <span className="text-[8px] font-sans uppercase text-slate-400">
-                          Out
-                        </span>
-                        <span className="tabular-nums truncate">
-                          -{formatCurrency(strategyMetrics.totalOutflows)}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Card 5: Biggest Expense */}
-                  <div className="min-w-0 p-2.5 sm:p-3 rounded-xl bg-slate-50/60 dark:bg-slate-800/30 border border-slate-200/70 dark:border-white/10 flex flex-col justify-between min-h-[104px] space-y-1.5">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-[9px] font-black uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400 truncate">
-                        Top Expense
-                      </span>
-                      {strategyIntelligence.topCategory &&
-                        strategyMetrics.totalOutflows > 0 && (
-                          <span className="text-[8px] font-mono font-black px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-500 shrink-0">
-                            {(
-                              (strategyIntelligence.topCategory.amount /
-                                strategyMetrics.totalOutflows) *
-                              100
-                            ).toFixed(0)}
-                            %
-                          </span>
-                        )}
-                    </div>
-                    <div className="space-y-1 mt-auto">
-                      {strategyIntelligence.topCategory ? (
-                        <>
-                          <div className="text-base sm:text-lg font-mono font-black text-rose-500 tabular-nums truncate leading-none">
-                            {formatCurrency(
-                              strategyIntelligence.topCategory.amount,
-                            )}
-                          </div>
-                          <div className="text-[9px] font-bold text-slate-700 dark:text-slate-200 truncate">
-                            {strategyIntelligence.topCategory.name}
-                          </div>
-                          <div className="text-[8px] font-bold text-slate-400 truncate">
-                            {strategyMetrics.income > 0
-                              ? `${((strategyIntelligence.topCategory.amount / strategyMetrics.income) * 100).toFixed(1)}% of income`
-                              : "Top outflow"}
-                          </div>
-                        </>
-                      ) : (
-                        <div className="text-[9px] font-bold text-slate-400">
-                          No outflows
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Card 6: Protocol Efficiency */}
-                  <div className="min-w-0 p-2.5 sm:p-3 rounded-xl bg-slate-50/60 dark:bg-slate-800/30 border border-slate-200/70 dark:border-white/10 flex flex-col justify-between min-h-[92px]">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-[9px] font-black uppercase tracking-[0.15em] text-slate-500 dark:text-slate-400 truncate">
-                        Efficiency
-                      </span>
-                      {strategyIntelligence.transferTotal > 0 && (
-                        <span className="text-[8px] font-mono font-bold text-sky-500 shrink-0">
-                          {formatCurrency(strategyIntelligence.transferTotal)}{" "}
-                          xfr
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-auto pt-1">
-                      <div className="flex items-baseline justify-start w-full">
-                        <div className="text-base sm:text-lg font-mono font-black text-primary tracking-tight mr-1">
-                          {strategyMetrics.efficiency}
-                        </div>
-                        <div className="text-[9px] font-black text-slate-400">
-                          / 100
-                        </div>
-                      </div>
-                      <div className="w-full h-1.5 bg-slate-200 dark:bg-white/10 rounded-full overflow-hidden mt-1.5">
-                        <motion.div
-                          initial={{ width: 0 }}
-                          animate={{
-                            width: `${strategyMetrics.efficiency}%`,
-                          }}
-                          className="h-full bg-primary shadow-[0_0_8px_rgba(19,91,236,0.3)]"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* 2. Horizon Composition Matrix */}
-                <div className="space-y-4 sm:space-y-3 mb-2">
-                  <div className="flex flex-wrap items-center justify-between gap-1.5 py-1 mb-1 border-b border-slate-100 dark:border-white/5 sm:border-none">
-                    <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 flex items-center gap-2.5">
-                      <Activity className="size-4 text-primary shrink-0" />{" "}
-                      Horizon Composition Matrix
-                    </h4>
-                    <span className="text-[9px] font-mono font-bold text-slate-400">
-                      Outflow:{" "}
-                      <span className="text-slate-700 dark:text-slate-200 tabular-nums">
-                        {formatCurrency(strategyMetrics.totalOutflows)}
-                      </span>
-                      {" · "}
-                      {current?.basis === "yearly" ? "Yearly" : "Monthly"}
-                    </span>
-                  </div>
-
-                  <div className="space-y-3 pb-2">
-                    <div className="p-3 sm:p-3.5 rounded-2xl bg-slate-50/50 dark:bg-slate-900/40 border border-slate-200/80 dark:border-white/10 space-y-3.5 shadow-sm">
-                      {/* Dual Stream Header & Dynamic Attention Sentinel Badge */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/60 dark:border-white/5 pb-2.5">
-                        <div className="flex items-center gap-2">
-                          <div className="p-1 rounded-md bg-primary/10 text-primary">
-                            <GitCompare className="size-3.5" />
-                          </div>
-                          <div>
-                            <span className="text-[10px] font-black uppercase tracking-widest text-slate-700 dark:text-slate-200 block">
-                              Allocation Dual Stream
-                            </span>
-                            <span className="text-[8px] font-bold text-slate-400 uppercase tracking-wider block">
-                              Target Protocol vs Live Reality
-                            </span>
-                          </div>
-                        </div>
-                        <span
-                          className={`text-[9px] font-black px-2.5 py-1 rounded-full border uppercase tracking-wider shadow-sm transition-all ${sentinelInsight.badgeStyle}`}
-                        >
-                          {sentinelInsight.badge}
-                        </span>
-                      </div>
-
-                      {/* Stream 1: Target Protocol Baseline */}
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between text-[9px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                          <div className="flex items-center gap-1.5">
-                            <Target className="size-3 text-primary" />
-                            <span>Target Protocol Baseline</span>
-                          </div>
-                          <span className="font-mono text-slate-500 dark:text-slate-300">
-                            {protocol.needs}% Needs · {protocol.savings}%
-                            Savings · {protocol.wants}% Wants
-                          </span>
-                        </div>
-                        <div className="flex h-5 w-full rounded-lg overflow-hidden bg-slate-200/50 dark:bg-white/5 border border-slate-300/60 dark:border-white/10 p-0.5 gap-0.5">
-                          <div
-                            style={{
-                              width: `${(protocol.needs / (protocol.needs + protocol.savings + protocol.wants || 100)) * 100}%`,
-                            }}
-                            className="h-full rounded-sm bg-amber-400/80 dark:bg-amber-500/80 flex items-center justify-center group relative cursor-help transition-all hover:brightness-110"
-                            title={`Target Needs: ${protocol.needs}%`}
-                          >
-                            <span className="text-[8px] font-black text-amber-950 truncate px-1 tracking-wider">
-                              {protocol.needs}% N
-                            </span>
-                          </div>
-                          <div
-                            style={{
-                              width: `${(protocol.savings / (protocol.needs + protocol.savings + protocol.wants || 100)) * 100}%`,
-                            }}
-                            className="h-full rounded-sm bg-indigo-400/80 dark:bg-indigo-500/80 flex items-center justify-center group relative cursor-help transition-all hover:brightness-110"
-                            title={`Target Savings: ${protocol.savings}%`}
-                          >
-                            <span className="text-[8px] font-black text-indigo-950 truncate px-1 tracking-wider">
-                              {protocol.savings}% S
-                            </span>
-                          </div>
-                          <div
-                            style={{
-                              width: `${(protocol.wants / (protocol.needs + protocol.savings + protocol.wants || 100)) * 100}%`,
-                            }}
-                            className="h-full rounded-sm bg-rose-400/80 dark:bg-rose-500/80 flex items-center justify-center group relative cursor-help transition-all hover:brightness-110"
-                            title={`Target Wants: ${protocol.wants}%`}
-                          >
-                            <span className="text-[8px] font-black text-rose-950 truncate px-1 tracking-wider">
-                              {protocol.wants}% W
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Category Allocation Breakdown (Needs, Savings, Wants) */}
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                        {[
-                          {
-                            key: "needs",
-                            label: "Needs",
-                            total: strategyMetrics.needsTotal,
-                            pct: strategyMetrics.needsPct,
-                            targetPct: protocol.needs,
-                            count: categoryCounts.needs,
-                            dotClass: "bg-amber-400",
-                            amountClass: "text-amber-500",
-                            barClass: "bg-amber-400",
-                            cardClass:
-                              "bg-amber-50/40 dark:bg-amber-500/5 border-amber-200/70 dark:border-amber-500/20",
-                            isSavings: false,
-                            alignedLabel: "ALIGNED",
-                          },
-                          {
-                            key: "savings",
-                            label: "Savings",
-                            total: strategyMetrics.savingsTotal,
-                            pct: strategyMetrics.savingsPct,
-                            targetPct: protocol.savings,
-                            count: categoryCounts.savings,
-                            dotClass: "bg-indigo-400",
-                            amountClass: "text-indigo-500 dark:text-indigo-400",
-                            barClass: "bg-indigo-400",
-                            cardClass:
-                              "bg-indigo-50/40 dark:bg-indigo-500/5 border-indigo-200/70 dark:border-indigo-500/20",
-                            isSavings: true,
-                            alignedLabel: "MET",
-                          },
-                          {
-                            key: "wants",
-                            label: "Wants",
-                            total: strategyMetrics.wantsTotal,
-                            pct: strategyMetrics.wantsPct,
-                            targetPct: protocol.wants,
-                            count: categoryCounts.wants,
-                            dotClass: "bg-rose-400",
-                            amountClass: "text-rose-500",
-                            barClass: "bg-rose-400",
-                            cardClass:
-                              "bg-rose-50/40 dark:bg-rose-500/5 border-rose-200/70 dark:border-rose-500/20",
-                            isSavings: false,
-                            alignedLabel: "CONTROLLED",
-                          },
-                        ].map((cat) => {
-                          const targetAmount =
-                            strategyMetrics.income * (cat.targetPct / 100);
-                          const diff = cat.total - targetAmount;
-                          const shareOfOutflows =
-                            strategyMetrics.totalOutflows > 0
-                              ? (cat.total / strategyMetrics.totalOutflows) *
-                                100
-                              : 0;
-                          const barWidth =
-                            targetAmount > 0
-                              ? Math.min(100, (cat.total / targetAmount) * 100)
-                              : Math.min(100, shareOfOutflows);
-                          const isOver = cat.isSavings
-                            ? cat.pct < cat.targetPct
-                            : cat.pct > cat.targetPct;
-                          const statusBadgeClass = !hasData
-                            ? "bg-slate-500/10 text-slate-400 border border-slate-500/20"
-                            : isOver
-                              ? cat.isSavings
-                                ? "bg-indigo-500/10 text-indigo-400 border border-indigo-500/20"
-                                : "bg-rose-500/10 text-rose-500 border border-rose-500/20"
-                              : "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20";
-                          const statusText = !hasData
-                            ? "ON TARGET"
-                            : cat.isSavings
-                              ? cat.pct >= cat.targetPct
-                                ? cat.alignedLabel
-                                : `-${(cat.targetPct - cat.pct).toFixed(1)}% DEFICIT`
-                              : cat.pct > cat.targetPct
-                                ? `+${(cat.pct - cat.targetPct).toFixed(1)}% OVER`
-                                : cat.alignedLabel;
-
-                          return (
-                            <div
-                              key={cat.key}
-                              className={`min-w-0 p-3 rounded-xl border flex flex-col justify-between space-y-2.5 ${cat.cardClass}`}
-                            >
-                              <div className="flex items-center justify-between gap-1.5">
-                                <div className="flex items-center gap-1.5 min-w-0">
-                                  <div
-                                    className={`size-2 rounded-full shrink-0 ${cat.dotClass}`}
-                                  />
-                                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-800 dark:text-slate-100 truncate">
-                                    {cat.label}
-                                  </span>
-                                  <span className="text-[8px] font-mono font-bold px-1.5 py-0.5 rounded bg-white/70 dark:bg-white/10 text-slate-500 dark:text-slate-300 shrink-0">
-                                    {cat.count}
-                                  </span>
-                                </div>
-                                <span
-                                  className={`text-[8px] font-black px-1.5 py-0.5 rounded uppercase tracking-wider shrink-0 ${statusBadgeClass}`}
-                                >
-                                  {statusText}
-                                </span>
-                              </div>
-
-                              <div className="space-y-0.5">
-                                <div
-                                  className={`text-lg sm:text-base font-mono font-black tracking-tight tabular-nums break-words ${cat.amountClass}`}
-                                >
-                                  {formatCurrency(cat.total)}
-                                </div>
-                                <div className="flex flex-wrap items-center justify-between gap-1 text-[9px] font-bold text-slate-500 dark:text-slate-400">
-                                  <span>
-                                    {hasData
-                                      ? `${cat.pct.toFixed(1)}%`
-                                      : `${cat.targetPct.toFixed(1)}%`}{" "}
-                                    / {cat.targetPct}% target
-                                  </span>
-                                  <span>
-                                    {shareOfOutflows.toFixed(1)}% of outflow
-                                  </span>
-                                </div>
-                              </div>
-
-                              <div className="space-y-1">
-                                <div className="w-full h-1.5 bg-slate-200/70 dark:bg-white/10 rounded-full overflow-hidden">
-                                  <div
-                                    style={{ width: `${barWidth}%` }}
-                                    className={`h-full rounded-full transition-all duration-300 ${cat.barClass}`}
-                                  />
-                                </div>
-                                {strategyMetrics.income > 0 && (
-                                  <div className="flex flex-wrap items-center justify-between gap-1 text-[8px] font-black uppercase tracking-wider">
-                                    <span className="text-slate-400 font-mono">
-                                      Target {formatCurrency(targetAmount)}
-                                    </span>
-                                    <span
-                                      className={`font-mono ${
-                                        cat.isSavings
-                                          ? diff >= 0
-                                            ? "text-emerald-500"
-                                            : "text-indigo-400"
-                                          : diff > 0
-                                            ? "text-rose-500"
-                                            : "text-emerald-500"
-                                      }`}
-                                    >
-                                      {diff === 0
-                                        ? "On Target"
-                                        : diff > 0
-                                          ? `+${formatCurrency(diff)} ${cat.isSavings ? "above" : "over"}`
-                                          : `${formatCurrency(Math.abs(diff))} ${cat.isSavings ? "short" : "left"}`}
-                                    </span>
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      {/* Dynamic Attention Sentinel Alert Banner */}
-                      <div
-                        className={`p-2.5 sm:p-3 rounded-xl border flex items-start gap-2.5 transition-all ${sentinelInsight.bannerStyle}`}
-                      >
-                        <sentinelInsight.icon className="size-4 shrink-0 mt-0.5" />
-                        <div className="flex-1 text-[10px] sm:text-[11px] leading-relaxed font-medium">
-                          <span className="font-black uppercase tracking-wider mr-1.5">
-                            {sentinelInsight.badge}:
-                          </span>
-                          {sentinelInsight.message}
-                        </div>
-                      </div>
-
-                      {/* Stress Test & Savings Velocity Diagnostics */}
-                      <div className="pt-2 border-t border-slate-200/60 dark:border-white/5 grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <div className="space-y-1 p-2 rounded-lg bg-slate-100/50 dark:bg-white/5 border border-slate-200/40 dark:border-white/5">
-                          <div className="text-[9px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
-                            <Zap className="size-3 text-amber-500" /> Stress
-                            Test Telemetry
-                          </div>
-                          <p className="text-[10px] font-bold text-slate-600 dark:text-slate-400 leading-tight">
-                            {hasData ? (
-                              <>
-                                If income drops by 20%, your Needs would consume{" "}
-                                <span className="text-rose-500">
-                                  {(
-                                    (strategyMetrics.needsTotal /
-                                      (strategyMetrics.income * 0.8 || 1)) *
-                                    100
-                                  ).toFixed(1)}
-                                  %
-                                </span>{" "}
-                                of total flow.
-                              </>
-                            ) : (
-                              <>
-                                At protocol baseline, a 20% income drop would
-                                elevate Needs to{" "}
-                                <span className="text-amber-500">
-                                  {(protocol.needs / 0.8).toFixed(1)}%
-                                </span>{" "}
-                                of total flow.
-                              </>
-                            )}
-                          </p>
-                        </div>
-                        <div className="space-y-1 p-2 rounded-lg bg-slate-100/50 dark:bg-white/5 border border-slate-200/40 dark:border-white/5">
-                          <div className="text-[9px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
-                            <TrendingUp className="size-3 text-indigo-500" />{" "}
-                            Savings Velocity
-                          </div>
-                          <p className="text-[10px] font-bold text-slate-600 dark:text-slate-400 leading-tight">
-                            {hasData && strategyMetrics.savingsTotal > 0 ? (
-                              <>
-                                At current rates, you reaching your next{" "}
-                                <span className="text-indigo-400">₹100k</span>{" "}
-                                goal in{" "}
-                                <span className="text-slate-900 dark:text-white">
-                                  {(
-                                    100000 / strategyMetrics.savingsTotal
-                                  ).toFixed(1)}{" "}
-                                  {current?.basis === "yearly"
-                                    ? "years"
-                                    : "months"}
-                                </span>
-                                .
-                              </>
-                            ) : (
-                              <>
-                                Goal timeline to next{" "}
-                                <span className="text-indigo-400">₹100k</span>{" "}
-                                will calculate dynamically as savings entries
-                                are added.
-                              </>
-                            )}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* 4. Strategem Insights */}
-                <div className="space-y-4 sm:space-y-3 mb-2">
-                  <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 flex items-center gap-2.5 py-1 mb-1 border-b border-slate-100 dark:border-white/5 sm:border-none w-full sm:w-auto">
-                    <Lightbulb className="size-4 text-primary" /> Insights Hub
-                  </h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
-                    {strategyMetrics.suggestions.length > 0 ? (
-                      strategyMetrics.suggestions.map((suggestion, i) => (
-                        <motion.div
-                          initial={{ opacity: 0, x: 10 }}
-                          animate={{ opacity: 1, x: 0 }}
-                          transition={{ delay: i * 0.1 }}
-                          key={i}
-                          className="flex items-start gap-2 p-3 rounded-xl bg-white dark:bg-slate-800/40 border border-slate-100 dark:border-white/5 shadow-sm min-h-[60px]"
-                        >
-                          <div className="size-5 rounded-full bg-primary/10 flex items-center justify-center shrink-0 mt-0.5">
-                            <ArrowRight className="size-3 text-primary" />
-                          </div>
-                          <p className="text-[9px] sm:text-[10px] font-bold text-slate-600 dark:text-slate-300 leading-tight">
-                            {suggestion}
-                          </p>
-                        </motion.div>
-                      ))
-                    ) : (
-                      <div className="col-span-full py-8 text-center bg-slate-50/50 dark:bg-slate-800/10 rounded-xl border border-dashed border-slate-200 dark:border-white/10">
-                        <p className="text-[10px] font-bold text-slate-400 text-center">
-                          All systems optimal. No adjustments required.
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* 5. Active Vector Flows (Consolidated) - Bottom */}
-                {strategyMetrics.activeAccounts.length > 0 && (
-                  <div className="pt-4 sm:pt-3 border-t border-slate-100 dark:border-white/5 space-y-4 sm:space-y-3">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-1 mb-1 border-b border-slate-100 dark:border-white/5 sm:border-none">
-                      <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 flex items-center gap-2.5 shrink-0">
-                        <Activity className="size-4 text-primary" /> Account
-                        Vectors ({projectionMonths} Month Projection)
-                      </h4>
-                      <div className="grid grid-cols-6 sm:flex sm:items-center gap-1 bg-slate-100 dark:bg-white/5 p-1 rounded-lg border border-slate-200 dark:border-white/5 w-full sm:w-auto">
-                        {Array.from({ length: 12 }, (_, i) => i + 1).map(
-                          (m) => (
-                            <button
-                              key={m}
-                              onClick={() => setProjectionMonths(m)}
-                              className={`min-w-[32px] sm:min-w-[28px] h-8 sm:h-auto px-1.5 py-1 sm:py-0.5 rounded-md text-[8px] font-black uppercase transition-all shrink-0 ${projectionMonths === m ? "bg-white dark:bg-slate-800 text-primary shadow-sm" : "text-slate-400 hover:text-slate-600"}`}
-                            >
-                              {m}m
-                            </button>
-                          ),
-                        )}
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
-                      {strategyMetrics.activeAccounts.map((acc) => (
-                        <motion.div
-                          initial={{ opacity: 0, scale: 0.9 }}
-                          animate={{ opacity: 1, scale: 1 }}
-                          key={acc.id}
-                          className="p-2.5 sm:p-3 border border-slate-100 dark:border-white/5 rounded-xl bg-white dark:bg-slate-800/40 shadow-sm flex flex-col justify-between"
-                        >
-                          <div className="text-[9px] font-black text-slate-700 dark:text-slate-200 uppercase tracking-widest mb-2.5 truncate flex items-center gap-1.5 min-w-0">
-                            <div className="w-1.5 h-1.5 rounded-full bg-primary shrink-0" />{" "}
-                            <span className="truncate">{acc.name}</span>
-                          </div>
-                          <div className="space-y-1.5">
-                            <div className="flex items-center justify-between p-1.5 rounded-md bg-emerald-500/5 dark:bg-emerald-500/10 border border-emerald-500/10 min-w-0">
-                              <span className="text-[7px] font-black text-emerald-500 uppercase tracking-widest truncate mr-1">
-                                In
-                              </span>
-                              <span className="text-[9px] font-mono font-black text-emerald-500 shrink-0">
-                                +{formatCurrency(acc.income)}
-                              </span>
-                            </div>
-                            <div className="flex items-center justify-between p-1.5 rounded-md bg-rose-500/5 dark:bg-rose-500/10 border border-rose-500/10 min-w-0">
-                              <span className="text-[7px] font-black text-rose-500 uppercase tracking-widest truncate mr-1">
-                                Out
-                              </span>
-                              <span className="text-[9px] font-mono font-black text-rose-500 shrink-0">
-                                -{formatCurrency(acc.outflow)}
-                              </span>
-                            </div>
-                            <div className="pt-1 border-t border-slate-100 dark:border-white/5 flex items-center justify-between px-0.5 mt-1 min-w-0">
-                              <span className="text-[7px] font-black text-slate-400 uppercase tracking-widest truncate mr-1">
-                                Net /{" "}
-                                {current?.basis === "yearly" ? "yr" : "mo"}
-                              </span>
-                              <span
-                                className={`text-[9px] font-mono font-black shrink-0 ${acc.netFlow >= 0 ? "text-emerald-500" : "text-rose-500"}`}
-                              >
-                                {acc.netFlow > 0 ? "+" : ""}
-                                {formatCurrency(acc.netFlow)}
-                              </span>
-                            </div>
-                            <div className="pt-1.5 mt-1 border-t border-dashed border-slate-100 dark:border-white/5">
-                              <div className="flex justify-between items-center px-0.5">
-                                <span className="text-[7px] font-black text-slate-400 uppercase tracking-widest">
-                                  Projected ({projectionMonths}M)
-                                </span>
-                                <span
-                                  className={`text-[10px] font-mono font-black ${acc.projectedBalance >= 0 ? "text-emerald-500" : "text-rose-500"}`}
-                                >
-                                  {acc.projectedBalance > 0 ? "+" : ""}
-                                  {formatCurrency(acc.projectedBalance)}
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-                        </motion.div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
+              <PlanOverview
+                yearly={current?.basis === "yearly"}
+                income={strategyMetrics.income}
+                spending={strategyMetrics.totalOutflows}
+                surplus={strategyMetrics.surplus}
+                score={strategyMetrics.efficiency}
+                buckets={[
+                  {
+                    key: "needs",
+                    total: strategyMetrics.needsTotal,
+                    target: protocol.needs,
+                    count: categoryCounts.needs,
+                  },
+                  {
+                    key: "savings",
+                    total: strategyMetrics.savingsTotal,
+                    target: protocol.savings,
+                    count: categoryCounts.savings,
+                  },
+                  {
+                    key: "wants",
+                    total: strategyMetrics.wantsTotal,
+                    target: protocol.wants,
+                    count: categoryCounts.wants,
+                  },
+                ]}
+                verdict={verdict}
+                savedInYear={strategyIntelligence.annualWealthGain}
+                dailySpending={strategyIntelligence.dailyBurn}
+                biggest={strategyIntelligence.topCategory}
+                runwayMonths={strategyIntelligence.runwayMonths}
+                reserves={strategyIntelligence.liquidReserves}
+                suggestions={strategyMetrics.suggestions}
+                accounts={strategyMetrics.activeAccounts}
+                months={projectionMonths}
+                onMonths={setProjectionMonths}
+                onLeftOver={() => setIsNetFlowModalOpen(true)}
+                onSaved={() => setIsSavingsModalOpen(true)}
+                onRunway={() => setIsRunwayModalOpen(true)}
+              />
             )}
-          </Card>
+          </div>
         </div>
       </div>
 
@@ -2464,26 +1634,25 @@ export default function StrategiesPage() {
               <Wallet className="size-4.5" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white leading-tight truncate">
-                Net {current?.basis === "yearly" ? "Annual" : "Monthly"} Flow
-                Breakdown
+              <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white leading-tight truncate">
+                What is left over
               </h3>
-              <p className="text-[10px] font-bold text-slate-400">
-                Account distribution & liquidity trajectory
+              <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                For each account in your plan
               </p>
             </div>
           </div>
         }
         footer={
           <div className="flex items-center justify-between gap-3 w-full">
-            <div className="text-[10px] font-bold text-slate-400 hidden sm:block">
+            <div className="text-xs font-bold text-slate-500 dark:text-slate-400 hidden sm:block">
               {strategyMetrics.activeAccounts.length} active account
               {strategyMetrics.activeAccounts.length === 1 ? "" : "s"}
             </div>
             <Button
               variant="primary"
               onClick={() => setIsNetFlowModalOpen(false)}
-              className="w-full sm:w-auto px-6 h-9 text-xs font-black uppercase tracking-wider rounded-xl"
+              className="w-full sm:w-auto px-6 h-9 text-xs font-bold rounded-xl"
             >
               Done
             </Button>
@@ -2500,27 +1669,24 @@ export default function StrategiesPage() {
             }`}
           >
             <div className="flex items-center justify-between gap-2 mb-1">
-              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400">
-                Total Net {current?.basis === "yearly" ? "Annual" : "Monthly"}{" "}
-                Flow
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Left over each {current?.basis === "yearly" ? "year" : "month"}
               </span>
               <span
-                className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                className={`text-xs font-bold px-2 py-0.5 rounded-full border ${
                   strategyMetrics.surplus < 0
-                    ? "bg-rose-500/10 text-rose-500 border-rose-500/20"
-                    : "bg-emerald-500/10 text-emerald-500 border-emerald-500/20"
+                    ? "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20"
+                    : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20"
                 }`}
               >
-                {strategyMetrics.surplus >= 0
-                  ? "Surplus Buffer"
-                  : "Deficit Warning"}
+                {strategyMetrics.surplus >= 0 ? "Money left" : "Short"}
               </span>
             </div>
             <div
-              className={`text-2xl sm:text-3xl font-black font-mono tracking-tight my-1 ${
+              className={`text-2xl sm:text-3xl font-bold tabular-nums tracking-tight my-1 ${
                 strategyMetrics.surplus < 0
-                  ? "text-rose-500"
-                  : "text-emerald-500"
+                  ? "text-rose-600 dark:text-rose-400"
+                  : "text-emerald-700 dark:text-emerald-400"
               }`}
             >
               {strategyMetrics.surplus > 0 ? "+" : ""}
@@ -2528,18 +1694,18 @@ export default function StrategiesPage() {
             </div>
             <div className="grid grid-cols-2 gap-2 pt-2.5 mt-2 border-t border-slate-200/60 dark:border-white/5">
               <div className="flex flex-col">
-                <span className="text-[8px] font-black uppercase tracking-wider text-slate-400">
-                  Total Inflows
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  Income
                 </span>
-                <span className="text-xs font-mono font-black text-emerald-500">
+                <span className="text-xs tabular-nums font-bold text-emerald-700 dark:text-emerald-400">
                   +{formatCurrency(strategyMetrics.income)}
                 </span>
               </div>
               <div className="flex flex-col text-right">
-                <span className="text-[8px] font-black uppercase tracking-wider text-slate-400">
-                  Total Outflows
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  Spending
                 </span>
-                <span className="text-xs font-mono font-black text-rose-500">
+                <span className="text-xs tabular-nums font-bold text-rose-600 dark:text-rose-400">
                   -{formatCurrency(strategyMetrics.totalOutflows)}
                 </span>
               </div>
@@ -2549,27 +1715,26 @@ export default function StrategiesPage() {
           {/* Account Breakdown List */}
           <div className="space-y-3">
             <div className="flex items-center justify-between px-1">
-              <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400 flex items-center gap-1.5">
+              <h4 className="text-xs font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                 <Building2 className="size-3.5 text-primary" />
-                <span>Account Balances & Monthly Allocations</span>
+                <span>Accounts</span>
               </h4>
-              <span className="text-[9px] font-mono font-bold text-slate-400">
-                {current?.basis === "yearly" ? "Yearly View" : "Monthly View"}
+              <span className="text-xs tabular-nums font-bold text-slate-500 dark:text-slate-400">
+                {current?.basis === "yearly" ? "A year" : "A month"}
               </span>
             </div>
 
             {strategyMetrics.activeAccounts.length === 0 ? (
               <div className="py-8 px-4 text-center rounded-2xl bg-slate-50 dark:bg-slate-800/20 border border-dashed border-slate-200 dark:border-white/10 space-y-2">
-                <p className="text-xs font-black text-slate-700 dark:text-slate-300">
-                  No accounts linked to vectors yet
+                <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  No account in your plan yet
                 </p>
-                <p className="text-[10px] font-bold text-slate-400 max-w-xs mx-auto">
-                  Assign specific bank or cash accounts when adding inflows and
-                  outflows to see per-account balance trajectories.
+                <p className="text-xs font-bold text-slate-500 dark:text-slate-400 max-w-xs mx-auto">
+                  Choose an account for each entry.
                 </p>
               </div>
             ) : (
-              <div className="space-y-2.5 max-h-[50vh] overflow-y-auto pr-1 no-scrollbar">
+              <div className="space-y-2.5">
                 {strategyMetrics.activeAccounts.map((acc) => {
                   const accountObj = accounts.find((a) => a.id === acc.id);
                   const currentBalance = accountObj?.balance ?? 0;
@@ -2590,21 +1755,21 @@ export default function StrategiesPage() {
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-xs font-black text-slate-900 dark:text-white truncate">
+                            <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
                               {acc.name}
                             </span>
                             {institution && (
-                              <span className="text-[8px] font-bold px-1.5 py-0.5 rounded bg-slate-200/60 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300">
+                              <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-slate-200/60 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300">
                                 {institution}
                               </span>
                             )}
                             {accountType && (
-                              <span className="text-[8px] font-bold uppercase tracking-wider text-slate-400">
+                              <span className="capitalize text-xs font-bold text-slate-500 dark:text-slate-400">
                                 · {accountType}
                               </span>
                             )}
                           </div>
-                          <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                          <div className="text-xs tabular-nums text-slate-500 dark:text-slate-400 mt-0.5">
                             Current balance:{" "}
                             <span className="font-bold text-slate-600 dark:text-slate-300">
                               {formatCurrency(currentBalance)}
@@ -2615,38 +1780,39 @@ export default function StrategiesPage() {
                         {/* Net Account Delta */}
                         <div className="text-right shrink-0">
                           <div
-                            className={`text-sm font-mono font-black ${
+                            className={`text-sm tabular-nums font-bold ${
                               acc.netFlow > 0
-                                ? "text-emerald-500"
+                                ? "text-emerald-700 dark:text-emerald-400"
                                 : acc.netFlow < 0
-                                  ? "text-rose-500"
-                                  : "text-slate-400"
+                                  ? "text-rose-600 dark:text-rose-400"
+                                  : "text-slate-500 dark:text-slate-400"
                             }`}
                           >
                             {acc.netFlow > 0 ? "+" : ""}
                             {formatCurrency(acc.netFlow)}
                           </div>
-                          <div className="text-[8px] font-black uppercase tracking-wider text-slate-400">
-                            Net / {current?.basis === "yearly" ? "yr" : "mo"}
+                          <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                            each{" "}
+                            {current?.basis === "yearly" ? "year" : "month"}
                           </div>
                         </div>
                       </div>
 
                       {/* Inflow vs Outflow Mini Summary Bar */}
-                      <div className="grid grid-cols-2 gap-1.5 p-2 rounded-xl bg-white/70 dark:bg-slate-900/60 border border-slate-200/60 dark:border-white/5 text-[9px] font-mono">
+                      <div className="grid grid-cols-2 gap-1.5 p-2 rounded-xl bg-white/70 dark:bg-slate-900/60 border border-slate-200/60 dark:border-white/5 text-xs tabular-nums">
                         <div className="flex items-center justify-between px-1">
-                          <span className="text-[8px] font-black uppercase text-emerald-600 dark:text-emerald-400">
-                            Inflow
+                          <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                            In
                           </span>
-                          <span className="font-bold text-emerald-500">
+                          <span className="font-bold text-emerald-700 dark:text-emerald-400">
                             +{formatCurrency(acc.income)}
                           </span>
                         </div>
                         <div className="flex items-center justify-between px-1 border-l border-slate-200/60 dark:border-white/5">
-                          <span className="text-[8px] font-black uppercase text-rose-600 dark:text-rose-400">
-                            Outflow
+                          <span className="text-xs font-bold text-rose-600 dark:text-rose-400">
+                            Out
                           </span>
-                          <span className="font-bold text-rose-500">
+                          <span className="font-bold text-rose-600 dark:text-rose-400">
                             -{formatCurrency(acc.outflow)}
                           </span>
                         </div>
@@ -2655,8 +1821,8 @@ export default function StrategiesPage() {
                       {/* Entries Breakdown List for this Account */}
                       {relevantEntries.length > 0 && (
                         <div className="pt-1.5 space-y-1.5 border-t border-slate-200/40 dark:border-white/5">
-                          <span className="text-[8px] font-black uppercase tracking-wider text-slate-400 block px-0.5">
-                            Active Vectors ({relevantEntries.length}):
+                          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block px-0.5">
+                            Entries
                           </span>
                           <div className="space-y-1">
                             {relevantEntries.map((entry) => {
@@ -2673,7 +1839,7 @@ export default function StrategiesPage() {
                               return (
                                 <div
                                   key={entry.id}
-                                  className="flex items-center justify-between py-1 px-2 rounded-lg bg-white/40 dark:bg-slate-900/40 text-[10px]"
+                                  className="flex items-center justify-between py-1 px-2 rounded-lg bg-white/40 dark:bg-slate-900/40 text-xs"
                                 >
                                   <div className="flex items-center gap-1.5 min-w-0 pr-2">
                                     <div
@@ -2681,7 +1847,7 @@ export default function StrategiesPage() {
                                         isInflow
                                           ? "bg-emerald-500"
                                           : entry.type === "transfer"
-                                            ? "bg-sky-500"
+                                            ? "bg-slate-500"
                                             : "bg-rose-500"
                                       }`}
                                     />
@@ -2691,24 +1857,24 @@ export default function StrategiesPage() {
                                         "Entry"}
                                     </span>
                                     {entry.type === "transfer" ? (
-                                      <span className="text-[8px] text-sky-500 font-bold shrink-0">
+                                      <span className="text-xs text-slate-600 dark:text-slate-300 font-bold shrink-0">
                                         {isTransferSource
                                           ? `➔ ${entry.toAccountName || "Transfer"}`
                                           : `⇠ ${entry.accountName || "Transfer"}`}
                                       </span>
                                     ) : (
                                       entry.categoryName && (
-                                        <span className="text-[8px] text-slate-400 truncate">
+                                        <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
                                           ({entry.categoryName})
                                         </span>
                                       )
                                     )}
                                   </div>
                                   <span
-                                    className={`font-mono font-black shrink-0 ${
+                                    className={`tabular-nums font-bold shrink-0 ${
                                       isInflow
-                                        ? "text-emerald-500"
-                                        : "text-rose-500"
+                                        ? "text-emerald-700 dark:text-emerald-400"
+                                        : "text-rose-600 dark:text-rose-400"
                                     }`}
                                   >
                                     {isInflow ? "+" : "-"}
@@ -2729,36 +1895,49 @@ export default function StrategiesPage() {
         </div>
       </Modal>
 
-      {/* Emergency Runway Calculation Modal */}
+      <ConfirmModal
+        isOpen={!!entryToDelete}
+        title="Delete entry"
+        message={`Delete "${entryToDelete?.description || "Transfer"}" of ${formatCurrency(parseFloat(entryToDelete?.amount ?? "") || 0)} from your plan? This cannot be undone.`}
+        confirmText="Delete"
+        onConfirm={async () => {
+          if (!entryToDelete) return;
+          await handleRemoveEntry(entryToDelete.id);
+          setEntryToDelete(null);
+        }}
+        onCancel={() => setEntryToDelete(null)}
+      />
+
+      {/* How long your savings last Modal */}
       <Modal
         isOpen={isRunwayModalOpen}
         onClose={() => setIsRunwayModalOpen(false)}
         maxWidth="max-w-lg"
         title={
           <div className="flex items-center gap-2.5">
-            <div className="size-9 rounded-xl bg-amber-500/10 text-amber-500 flex items-center justify-center shrink-0">
+            <div className="size-9 rounded-xl bg-amber-500/10 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0">
               <Clock className="size-4" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white leading-tight truncate">
-                Emergency Runway Calculation
+              <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white leading-tight truncate">
+                How long your savings last
               </h3>
-              <p className="text-[10px] font-bold text-slate-400">
-                Liquid cash reserves ÷ monthly essential needs
+              <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                Savings divided by monthly needs
               </p>
             </div>
           </div>
         }
         footer={
           <div className="flex items-center justify-between gap-3 w-full">
-            <div className="text-[10px] font-bold text-slate-400 hidden sm:block">
-              {strategyIntelligence.liquidAccounts.length} liquid account
+            <div className="text-xs font-bold text-slate-500 dark:text-slate-400 hidden sm:block">
+              {strategyIntelligence.liquidAccounts.length} account
               {strategyIntelligence.liquidAccounts.length === 1 ? "" : "s"}
             </div>
             <Button
               variant="primary"
               onClick={() => setIsRunwayModalOpen(false)}
-              className="w-full sm:w-auto px-6 h-9 text-xs font-black uppercase tracking-wider rounded-xl"
+              className="w-full sm:w-auto px-6 h-9 text-xs font-bold rounded-xl"
             >
               Done
             </Button>
@@ -2766,92 +1945,92 @@ export default function StrategiesPage() {
         }
       >
         <div className="space-y-4 py-1">
-          {/* Hero Runway Formula Card */}
+          {/* Months covered */}
           <div className="p-3.5 sm:p-4 rounded-2xl border bg-slate-50/80 dark:bg-slate-800/40 border-slate-200/80 dark:border-white/10 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400">
-                Runway Formula
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Months covered
               </span>
               <span
-                className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                className={`text-xs font-bold px-2 py-0.5 rounded-full border ${
                   strategyIntelligence.runwayMonths >= 6
-                    ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/20"
-                    : "bg-amber-500/10 text-amber-500 border-amber-500/20"
+                    ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20"
+                    : "bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20"
                 }`}
               >
                 {strategyIntelligence.runwayMonths >= 6
-                  ? "6M+ Covered"
-                  : "Building Buffer"}
+                  ? "6 months covered"
+                  : "Below 6 months"}
               </span>
             </div>
 
-            <div className="text-2xl sm:text-3xl font-black font-mono tracking-tight text-slate-900 dark:text-white tabular-nums">
+            <div className="text-2xl sm:text-3xl font-bold tabular-nums tracking-tight text-slate-900 dark:text-white">
               {strategyIntelligence.targetEF > 0
                 ? `${strategyIntelligence.runwayMonths.toFixed(1)} months`
                 : "—"}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2.5 border-t border-slate-200/60 dark:border-white/5">
+            <div className="grid grid-cols-3 gap-2 pt-2.5 border-t border-slate-200/60 dark:border-white/5">
               <div className="p-2 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200/60 dark:border-white/5">
-                <span className="text-[8px] font-black uppercase tracking-wider text-slate-400 block">
-                  Liquid Cash
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">
+                  Savings
                 </span>
-                <span className="text-xs font-mono font-black text-emerald-500 tabular-nums">
-                  {formatCurrency(strategyIntelligence.liquidReserves)}
+                <span className="text-xs tabular-nums font-bold text-emerald-700 dark:text-emerald-400">
+                  {money.short(strategyIntelligence.liquidReserves)}
                 </span>
               </div>
               <div className="p-2 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200/60 dark:border-white/5">
-                <span className="text-[8px] font-black uppercase tracking-wider text-slate-400 block">
-                  Monthly Needs
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">
+                  Needs
                 </span>
-                <span className="text-xs font-mono font-black text-amber-500 tabular-nums">
+                <span className="text-xs tabular-nums font-bold text-amber-700 dark:text-amber-400">
                   {formatCurrency(strategyIntelligence.monthlyNeeds)}
                 </span>
               </div>
               <div className="p-2 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200/60 dark:border-white/5">
-                <span className="text-[8px] font-black uppercase tracking-wider text-slate-400 block">
-                  6-Month Target
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">
+                  6 months
                 </span>
-                <span className="text-xs font-mono font-black text-slate-700 dark:text-slate-200 tabular-nums">
-                  {formatCurrency(strategyIntelligence.targetEF)}
+                <span className="text-xs tabular-nums font-bold text-slate-700 dark:text-slate-200">
+                  {money.short(strategyIntelligence.targetEF)}
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Liquid Accounts Included */}
+          {/* Accounts counted */}
           <div className="space-y-2">
             <div className="flex items-center justify-between px-1">
-              <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400 flex items-center gap-1.5">
+              <h4 className="text-xs font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                 <Building2 className="size-3.5 text-primary" />
-                <span>Liquid Accounts Included</span>
+                <span>Counted</span>
               </h4>
-              <span className="text-[9px] font-mono font-bold text-slate-400">
-                Excludes debt, cards & assets
+              <span className="text-xs tabular-nums font-bold text-slate-500 dark:text-slate-400">
+                No loans or property
               </span>
             </div>
 
             {strategyIntelligence.liquidAccounts.length === 0 ? (
-              <div className="py-6 px-4 text-center rounded-2xl bg-slate-50 dark:bg-slate-800/20 border border-dashed border-slate-200 dark:border-white/10 text-[10px] font-bold text-slate-400">
-                No active liquid accounts found.
+              <div className="py-6 px-4 text-center rounded-2xl bg-slate-50 dark:bg-slate-800/20 border border-dashed border-slate-200 dark:border-white/10 text-xs font-bold text-slate-500 dark:text-slate-400">
+                No bank, cash or investment account yet.
               </div>
             ) : (
-              <div className="space-y-1.5 max-h-[36vh] overflow-y-auto pr-1 no-scrollbar">
+              <div className="space-y-1.5">
                 {strategyIntelligence.liquidAccounts.map((acc) => (
                   <div
                     key={acc.id}
                     className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200/70 dark:border-white/5"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="text-xs font-black text-slate-800 dark:text-slate-100 truncate">
+                      <div className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
                         {acc.name}
                       </div>
-                      <div className="text-[9px] font-bold text-slate-400 uppercase tracking-wider truncate">
+                      <div className="text-xs font-bold text-slate-500 dark:text-slate-400 truncate capitalize">
                         {acc.type}
                         {acc.institutionName ? ` · ${acc.institutionName}` : ""}
                       </div>
                     </div>
-                    <span className="text-xs font-mono font-black text-emerald-500 tabular-nums shrink-0">
+                    <span className="text-xs tabular-nums font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
                       {formatCurrency(acc.balance || 0)}
                     </span>
                   </div>
@@ -2862,36 +2041,38 @@ export default function StrategiesPage() {
         </div>
       </Modal>
 
-      {/* 1-Year Net Savings Calculation Modal */}
+      {/* Saved in a year Modal */}
       <Modal
         isOpen={isSavingsModalOpen}
         onClose={() => setIsSavingsModalOpen(false)}
         maxWidth="max-w-lg"
         title={
           <div className="flex items-center gap-2.5">
-            <div className="size-9 rounded-xl bg-indigo-500/10 text-indigo-500 flex items-center justify-center shrink-0">
+            <div className="size-9 rounded-xl bg-violet-500/10 text-violet-700 dark:text-violet-400 flex items-center justify-center shrink-0">
               <TrendingUp className="size-4" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white leading-tight truncate">
-                1-Year Net Savings Calculation
+              <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white leading-tight truncate">
+                Saved in a year
               </h3>
-              <p className="text-[10px] font-bold text-slate-400">
-                12-month projection of planned savings + unspent surplus
+              <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                Planned savings plus what is left over
               </p>
             </div>
           </div>
         }
         footer={
           <div className="flex items-center justify-between gap-3 w-full">
-            <div className="text-[10px] font-bold text-slate-400 hidden sm:block">
-              {strategyIntelligence.savingsBreakdown.length} savings vector
-              {strategyIntelligence.savingsBreakdown.length === 1 ? "" : "s"}
+            <div className="text-xs font-bold text-slate-500 dark:text-slate-400 hidden sm:block">
+              {strategyIntelligence.savingsBreakdown.length} savings{" "}
+              {strategyIntelligence.savingsBreakdown.length === 1
+                ? "entry"
+                : "entries"}
             </div>
             <Button
               variant="primary"
               onClick={() => setIsSavingsModalOpen(false)}
-              className="w-full sm:w-auto px-6 h-9 text-xs font-black uppercase tracking-wider rounded-xl"
+              className="w-full sm:w-auto px-6 h-9 text-xs font-bold rounded-xl"
             >
               Done
             </Button>
@@ -2899,42 +2080,39 @@ export default function StrategiesPage() {
         }
       >
         <div className="space-y-4 py-1">
-          {/* Hero 1Y Savings Formula Card */}
-          <div className="p-3.5 sm:p-4 rounded-2xl border bg-indigo-50/50 dark:bg-indigo-500/10 border-indigo-200/80 dark:border-indigo-500/20 space-y-3">
+          {/* Hero Saved in a year Formula Card */}
+          <div className="p-3.5 sm:p-4 rounded-2xl border bg-violet-50/50 dark:bg-violet-500/10 border-violet-200/80 dark:border-violet-500/20 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400">
-                12-Month Projection
-              </span>
-              <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border bg-indigo-500/10 text-indigo-400 border-indigo-500/20">
-                12M Horizon
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                In 12 months
               </span>
             </div>
 
-            <div className="text-2xl sm:text-3xl font-black font-mono tracking-tight text-indigo-500 dark:text-indigo-400 tabular-nums">
-              +{formatCurrency(strategyIntelligence.annualWealthGain)}
+            <div className="text-2xl sm:text-3xl font-bold tabular-nums tracking-tight text-violet-700 dark:text-violet-400">
+              +{money.short(strategyIntelligence.annualWealthGain)}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2.5 border-t border-indigo-200/50 dark:border-white/5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2.5 border-t border-violet-200/50 dark:border-white/5">
               <div className="p-2.5 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200/60 dark:border-white/5 space-y-0.5">
-                <span className="text-[8px] font-black uppercase tracking-wider text-slate-400 block">
-                  Planned Savings × 12
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">
+                  Planned savings
                 </span>
-                <span className="text-xs font-mono font-black text-indigo-500 dark:text-indigo-400 tabular-nums block">
-                  +{formatCurrency(strategyIntelligence.annualSavings)}
+                <span className="text-xs tabular-nums font-bold text-violet-700 dark:text-violet-400 block">
+                  +{money.short(strategyIntelligence.annualSavings)}
                 </span>
-                <span className="text-[9px] font-mono text-slate-400 block">
-                  {formatCurrency(strategyIntelligence.monthlySavings)}/mo × 12
+                <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400 block">
+                  {formatCurrency(strategyIntelligence.monthlySavings)} a month
                 </span>
               </div>
               <div className="p-2.5 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200/60 dark:border-white/5 space-y-0.5">
-                <span className="text-[8px] font-black uppercase tracking-wider text-slate-400 block">
-                  Unspent Surplus × 12
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">
+                  Left over
                 </span>
-                <span className="text-xs font-mono font-black text-emerald-500 tabular-nums block">
-                  +{formatCurrency(strategyIntelligence.annualSurplus)}
+                <span className="text-xs tabular-nums font-bold text-emerald-700 dark:text-emerald-400 block">
+                  +{money.short(strategyIntelligence.annualSurplus)}
                 </span>
-                <span className="text-[9px] font-mono text-slate-400 block">
-                  {formatCurrency(strategyIntelligence.monthlySurplus)}/mo × 12
+                <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400 block">
+                  {formatCurrency(strategyIntelligence.monthlySurplus)} a month
                 </span>
               </div>
             </div>
@@ -2943,36 +2121,35 @@ export default function StrategiesPage() {
           {/* Planned Savings Vectors List */}
           <div className="space-y-2">
             <div className="flex items-center justify-between px-1">
-              <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400 flex items-center gap-1.5">
-                <Wallet className="size-3.5 text-indigo-500" />
-                <span>Savings Entries Breakdown</span>
+              <h4 className="text-xs font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                <Wallet className="size-3.5 text-violet-700 dark:text-violet-400" />
+                <span>Savings entries</span>
               </h4>
-              <span className="text-[9px] font-mono font-bold text-slate-400">
-                Monthly → 12M
+              <span className="text-xs tabular-nums font-bold text-slate-500 dark:text-slate-400">
+                In 12 months
               </span>
             </div>
 
             {strategyIntelligence.savingsBreakdown.length === 0 ? (
-              <div className="py-6 px-4 text-center rounded-2xl bg-slate-50 dark:bg-slate-800/20 border border-dashed border-slate-200 dark:border-white/10 text-[10px] font-bold text-slate-400">
-                No dedicated savings entries yet. Unspent monthly surplus is
-                still projected above.
+              <div className="py-6 px-4 text-center rounded-2xl bg-slate-50 dark:bg-slate-800/20 border border-dashed border-slate-200 dark:border-white/10 text-xs font-bold text-slate-500 dark:text-slate-400">
+                No savings entries yet.
               </div>
             ) : (
-              <div className="space-y-1.5 max-h-[36vh] overflow-y-auto pr-1 no-scrollbar">
+              <div className="space-y-1.5">
                 {strategyIntelligence.savingsBreakdown.map((item) => (
                   <div
                     key={item.id}
                     className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200/70 dark:border-white/5"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="text-xs font-black text-slate-800 dark:text-slate-100 truncate">
+                      <div className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
                         {item.label}
                       </div>
-                      <div className="text-[9px] font-mono text-slate-400">
-                        {formatCurrency(item.monthlyAmount)}/mo × 12
+                      <div className="text-xs tabular-nums text-slate-500 dark:text-slate-400">
+                        {formatCurrency(item.monthlyAmount)} a month
                       </div>
                     </div>
-                    <span className="text-xs font-mono font-black text-indigo-500 dark:text-indigo-400 tabular-nums shrink-0">
+                    <span className="text-xs tabular-nums font-bold text-violet-700 dark:text-violet-400 shrink-0">
                       +{formatCurrency(item.annualAmount)}
                     </span>
                   </div>
@@ -2983,5 +2160,94 @@ export default function StrategiesPage() {
         </div>
       </Modal>
     </PageContainer>
+  );
+}
+
+/** Colour and icon of an entry, the same as its filter. */
+/** Added from the yearly bills in Plans, and kept up to date from there. */
+const isYearlyTransfer = (entry: StrategyEntry) =>
+  !!entry.id?.startsWith("yearly-transfer-");
+
+/** The colour says what the entry counts as, the icon what it is for. */
+function entryLook(
+  entry: StrategyEntry,
+  categories: Category[],
+): { icon: LucideIcon; tone: Tone } {
+  if (entry.type === "transfer") return { icon: ArrowRightLeft, tone: "slate" };
+  const pick = (fallback: LucideIcon) =>
+    iconFor(
+      categories.find((c) => c.id === entry.categoryId)?.icon,
+      [entry.description, entry.categoryName],
+      fallback,
+    );
+  if (entry.type === "income") {
+    return { icon: pick(ArrowDownLeft), tone: "blue" };
+  }
+  if (entry.parentType === "wants") return { icon: pick(Heart), tone: "pink" };
+  if (entry.parentType === "savings") {
+    return { icon: pick(PiggyBank), tone: "violet" };
+  }
+  return { icon: pick(ShoppingBasket), tone: "amber" };
+}
+
+/** What the filtered entries add up to. */
+function EntryTotals({
+  totals,
+  count,
+  period,
+}: {
+  totals: { income: number; out: number; transfer: number };
+  count: number;
+  period: "month" | "year";
+}) {
+  const money = useMoney();
+  const parts = [
+    { label: "Money in", value: totals.income },
+    { label: "Money out", value: totals.out },
+    { label: "Transfers", value: totals.transfer },
+  ].filter((p) => p.value > 0);
+  const single = parts.length <= 1;
+
+  return (
+    <div
+      aria-live="polite"
+      className="rounded-xl bg-primary/5 px-3 py-2.5 dark:bg-primary/15"
+    >
+      {single ? (
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-xs text-slate-600 dark:text-slate-300">
+            Total of {count} {count === 1 ? "entry" : "entries"}
+          </span>
+          <span className="text-base font-bold whitespace-nowrap tabular-nums text-slate-900 dark:text-white">
+            {money.fit(parts[0]?.value ?? 0)}
+            <span className="ml-1 text-xs font-medium text-slate-500 dark:text-slate-400">
+              a {period}
+            </span>
+          </span>
+        </div>
+      ) : (
+        <>
+          <p className="text-xs text-slate-600 dark:text-slate-300">
+            Total of {count} entries a {period}
+          </p>
+          <dl
+            className={`mt-1.5 grid gap-3 ${parts.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}
+          >
+            {parts.map((p) => (
+              <div key={p.label} className="min-w-0">
+                <dt className="text-xs whitespace-nowrap text-slate-500 dark:text-slate-400">
+                  {p.label}
+                </dt>
+                <dd className="text-sm font-bold whitespace-nowrap tabular-nums text-slate-900 dark:text-white">
+                  {parts.length === 3
+                    ? money.short(p.value)
+                    : money.fit(p.value)}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </>
+      )}
+    </div>
   );
 }

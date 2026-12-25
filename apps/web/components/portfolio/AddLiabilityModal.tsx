@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { AmountInput } from "@/components/ui/AmountInput";
 import { Input } from "@/components/ui/Input";
 import toast from "react-hot-toast";
+import { getErrorMessage } from "@/lib/validation";
 
 interface AddLiabilityModalProps {
   isOpen: boolean;
@@ -70,22 +71,26 @@ export function AddLiabilityModal({
 
   const handleSubmit = async () => {
     if (!formData.name.trim()) {
-      toast.error("Please enter a loan or liability name");
+      toast.error("Please enter a name");
       return;
     }
     const totalLoanNum = parseFloat(formData.initialAmount);
     if (!formData.initialAmount || isNaN(totalLoanNum) || totalLoanNum <= 0) {
-      toast.error("Please enter a valid total loan amount");
+      toast.error("Please enter the loan amount");
       return;
     }
     const repaidNum = parseFloat(formData.repaidCapital);
     if (isNaN(repaidNum) || repaidNum < 0) {
-      toast.error("Please enter a valid paid actual amount (0 or more)");
+      toast.error("Please enter the amount paid (0 or more)");
+      return;
+    }
+    if (repaidNum > totalLoanNum) {
+      toast.error("The amount paid cannot be more than the loan");
       return;
     }
     const interestNum = parseFloat(formData.burnedInterest);
     if (isNaN(interestNum) || interestNum < 0) {
-      toast.error("Please enter a valid paid interest amount (0 or more)");
+      toast.error("Please enter the interest paid (0 or more)");
       return;
     }
 
@@ -94,8 +99,7 @@ export function AddLiabilityModal({
       await onSave(formData);
       onClose();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to save loan";
-      toast.error(msg);
+      toast.error(getErrorMessage(err, "Could not save the loan"));
     } finally {
       setIsSaving(false);
     }
@@ -105,7 +109,7 @@ export function AddLiabilityModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={liability ? "Edit Loan / Liability" : "Add Loan / Liability"}
+      title={liability ? "Edit loan" : "Add loan"}
       maxWidth="max-w-sm"
       footer={
         <div className="flex gap-3 w-full">
@@ -123,72 +127,69 @@ export function AddLiabilityModal({
             className="flex-[2]"
             leftIcon={<Home className="w-4 h-4" />}
           >
-            Save Loan
+            Save
           </Button>
         </div>
       }
     >
       <div className="space-y-4">
         <div className="space-y-1.5">
-          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-            Loan / Liability Name
+          <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+            Name
           </label>
           <Input
             type="text"
             value={formData.name}
             onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-            placeholder="e.g. Home Loan, Car Loan, Personal Loan"
-            className="h-10 text-xs"
+            placeholder="e.g. Home loan, car loan"
           />
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-            Total Amount (₹)
+          <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+            Loan amount (₹)
           </label>
           <AmountInput
             value={formData.initialAmount}
             onChange={(val) => setFormData({ ...formData, initialAmount: val })}
-            placeholder="0.00"
+            placeholder="0"
           />
         </div>
 
         <div className="flex flex-wrap gap-3">
           <div className="flex-1 min-w-[120px] space-y-1.5">
-            <label className="text-[10px] font-black text-emerald-500 uppercase tracking-widest pl-1">
-              Paid Actual Amount (₹)
+            <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+              Loan repaid (₹)
             </label>
             <AmountInput
               value={formData.repaidCapital}
               onChange={(val) =>
                 setFormData({ ...formData, repaidCapital: val })
               }
-              placeholder="0.00"
-              className="bg-emerald-50 dark:bg-emerald-500/10 text-emerald-500 ring-emerald-500/20 focus:ring-emerald-500"
+              placeholder="0"
             />
           </div>
           <div className="flex-1 min-w-[120px] space-y-1.5">
-            <label className="text-[10px] font-black text-orange-500 uppercase tracking-widest pl-1">
-              Paid Interest (₹)
+            <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+              Interest paid (₹)
             </label>
             <AmountInput
               value={formData.burnedInterest}
               onChange={(val) =>
                 setFormData({ ...formData, burnedInterest: val })
               }
-              placeholder="0.00"
-              className="bg-orange-50 dark:bg-orange-500/10 text-orange-500 ring-orange-500/20 focus:ring-orange-500"
+              placeholder="0"
             />
           </div>
         </div>
 
         {/* Real-time Summary Card */}
         <div className="p-3 bg-slate-50 dark:bg-slate-950 rounded-xl space-y-2 border border-slate-100 dark:border-white/5">
-          <div className="flex justify-between items-center text-[10px]">
-            <span className="font-bold text-slate-400 uppercase tracking-wider">
-              Total Amount Paid
+          <div className="flex justify-between items-center text-[13px]">
+            <span className="text-slate-500 dark:text-slate-400">
+              Paid so far
             </span>
-            <span className="font-black text-emerald-600 dark:text-emerald-400">
+            <span className="font-bold text-slate-900 dark:text-white">
               ₹
               {(
                 (parseFloat(formData.repaidCapital) || 0) +
@@ -196,11 +197,11 @@ export function AddLiabilityModal({
               ).toLocaleString("en-IN")}
             </span>
           </div>
-          <div className="flex justify-between items-center text-[10px]">
-            <span className="font-bold text-slate-400 uppercase tracking-wider">
-              Net Balance Remaining
+          <div className="flex justify-between items-center text-[13px]">
+            <span className="text-slate-500 dark:text-slate-400">
+              Still to pay
             </span>
-            <span className="font-black text-rose-500">
+            <span className="font-bold text-slate-900 dark:text-white">
               ₹
               {Math.max(
                 0,
@@ -237,11 +238,11 @@ export function AddLiabilityModal({
             />
           </button>
           <div className="flex flex-col">
-            <label className="text-[10px] font-black text-slate-700 dark:text-slate-300 uppercase tracking-widest leading-none">
-              Exclude from Analytics
+            <label className="block leading-none text-[13px] font-medium text-slate-600 dark:text-slate-300">
+              Leave out of totals
             </label>
-            <span className="text-[8px] text-slate-400 font-medium">
-              Hides loan from net worth & dashboard
+            <span className="text-xs text-slate-400 font-medium">
+              Not counted in net worth, totals or past charts
             </span>
           </div>
         </div>

@@ -2,76 +2,51 @@
 
 import * as React from "react";
 import { RotateCw } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { motion, useAnimation } from "framer-motion";
+import { useDispatch, useStore } from "react-redux";
 import toast from "react-hot-toast";
-import { getActiveReduxPersistenceKey } from "@/store";
+import { useAuth } from "@/components/auth/AuthProvider";
+import type { AppDispatch, RootState } from "@/store";
+import { refreshData } from "@/lib/refresh";
+import { cn } from "@/lib/utils";
+import { HEADER_ICON } from "@/components/navigation/headerIcon";
 
-export function RefreshButton() {
-  const router = useRouter();
-  const controls = useAnimation();
+export function RefreshButton({ className = "" }: { className?: string }) {
+  const dispatch = useDispatch<AppDispatch>();
+  const store = useStore<RootState>();
+  const { user } = useAuth();
   const [isRefreshing, setIsRefreshing] = React.useState(false);
 
   const handleRefresh = async () => {
     if (isRefreshing) return;
-
+    // Admin pages load their own data, so they need a full reload.
+    if (user?.role === "admin") {
+      window.location.reload();
+      return;
+    }
     setIsRefreshing(true);
-
-    // Start the spinning animation
-    await controls.start({
-      rotate: 360,
-      transition: { duration: 0.5, ease: "easeInOut" },
-    });
-
-    // Reset rotation for next click without animation
-    controls.set({ rotate: 0 });
-
     try {
-      // Clear user scoped cache so reload fetches completely fresh server state
-      if (typeof window !== "undefined") {
-        const key = getActiveReduxPersistenceKey();
-        try {
-          localStorage.removeItem(key);
-        } catch {
-          // ignore storage error
-        }
+      const complete = await refreshData(dispatch, store.getState);
+      if (complete) toast.success("Up to date", { id: "refresh" });
+      else {
+        toast.error("Could not refresh everything. Try again.", {
+          id: "refresh",
+        });
       }
-
-      // Refresh Next.js server fragments
-      router.refresh();
-
-      // Short delay to allow user to see the animation and for router.refresh to start
-      // Then trigger a full reload to ensure Redux and other client states are reset
-      setTimeout(() => {
-        window.location.reload();
-      }, 100);
-    } catch (error) {
-      console.error("Refresh failed:", error);
-      toast.error("Failed to refresh data");
+    } finally {
       setIsRefreshing(false);
     }
   };
 
   return (
-    <motion.button
+    <button
+      type="button"
       onClick={handleRefresh}
-      className="relative rounded-xl p-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors active:scale-90 flex items-center justify-center group"
+      disabled={isRefreshing}
+      className={cn(HEADER_ICON, className)}
       aria-label="Refresh data"
-      whileHover={{ y: -1 }}
-      whileTap={{ scale: 0.9 }}
+      title="Refresh data"
     >
-      <motion.div animate={controls}>
-        <RotateCw
-          className={`h-5 w-5 text-slate-600 dark:text-slate-400 group-hover:text-primary transition-colors ${
-            isRefreshing ? "opacity-50" : "opacity-100"
-          }`}
-        />
-      </motion.div>
-
-      {/* Tooltip for desktop */}
-      <span className="absolute -bottom-8 left-1/2 -translate-x-1/2 px-2 py-1 bg-slate-900 text-white text-[10px] font-black uppercase tracking-widest rounded opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-50 shadow-xl border border-white/10 hidden sm:block">
-        Refresh Data
-      </span>
-    </motion.button>
+      <RotateCw className={cn("size-[18px]", isRefreshing && "animate-spin")} />
+    </button>
   );
 }

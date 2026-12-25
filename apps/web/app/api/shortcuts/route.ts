@@ -6,6 +6,7 @@ interface ApiAccount {
   type?: string;
   balance?: number | string;
   isClosed?: boolean;
+  excludeFromAnalytics?: boolean;
 }
 
 interface ApiExpiry {
@@ -29,93 +30,77 @@ export async function GET(req: NextRequest) {
       req.nextUrl.searchParams.get("token") ||
       (authHeader?.startsWith("Bearer ") ? authHeader.substring(7) : null);
 
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
+    // Without a valid sign-in there is nothing to show. Answering "₹0" would
+    // look like a real balance on a widget or when read out by Siri.
+    if (!token) {
+      return NextResponse.json(
+        { status: "error", message: "Sign-in token missing." },
+        { status: 401 },
+      );
+    }
+
+    const request = {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store" as const,
     };
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
+    const [accountsRes, expiriesRes] = await Promise.all([
+      fetch(`${API_BASE_URL}/finance/accounts`, request),
+      fetch(`${API_BASE_URL}/finance/expiries`, request),
+    ]);
+    const failed = [accountsRes, expiriesRes].find((res) => !res.ok);
+    if (failed) {
+      const signedOut = failed.status === 401 || failed.status === 403;
+      return NextResponse.json(
+        {
+          status: "error",
+          message: signedOut
+            ? "Sign-in expired. Copy a new token from FinEase settings."
+            : "FinEase could not load your figures. Please try again.",
+        },
+        { status: signedOut ? 401 : 502 },
+      );
     }
 
-    // Attempt to fetch live stats from API if token is provided
-    let netWorth = 0;
+    const accounts = (await accountsRes.json()) as ApiAccount[];
+    const expiries = (await expiriesRes.json()) as ApiExpiry[];
+
+    // Same rules as the dashboard, so both show the same net worth.
+    let assets = 0;
+    let liabilities = 0;
     let liquidReserves = 0;
-    let upcomingExpiries: Array<{
-      name: string;
-      type: string;
-      daysLeft: number;
-      renewalAmount: number;
-    }> = [];
-
-    if (token) {
-      try {
-        const [accountsRes, expiriesRes] = await Promise.all([
-          fetch(`${API_BASE_URL}/finance/accounts`, {
-            headers,
-            next: { revalidate: 30 },
-          }),
-          fetch(`${API_BASE_URL}/finance/expiries`, {
-            headers,
-            next: { revalidate: 30 },
-          }),
-        ]);
-
-        if (accountsRes.ok) {
-          const accounts = await accountsRes.json();
-          if (Array.isArray(accounts)) {
-            let assets = 0;
-            let liabilities = 0;
-            let liquid = 0;
-            for (const item of accounts) {
-              const acc = item as ApiAccount;
-              if (acc.isClosed) continue;
-              const bal = Number(acc.balance) || 0;
-              if (acc.type === "card" || acc.type === "debt") {
-                liabilities += Math.abs(bal);
-              } else {
-                assets += bal;
-                if (acc.type === "bank" || acc.type === "cash") {
-                  liquid += bal;
-                }
-              }
-            }
-            netWorth = assets - liabilities;
-            liquidReserves = liquid;
-          }
-        }
-
-        if (expiriesRes.ok) {
-          const expiries = await expiriesRes.json();
-          if (Array.isArray(expiries)) {
-            const now = Date.now();
-            upcomingExpiries = expiries
-              .map((item: unknown) => {
-                const exp = item as ApiExpiry;
-                const diff = new Date(exp.expiryDate).getTime() - now;
-                const daysLeft = Math.ceil(diff / (1000 * 60 * 60 * 24));
-                return {
-                  name: exp.name || "Commitment",
-                  type: exp.type || "policy",
-                  daysLeft,
-                  renewalAmount: Number(exp.renewalAmount) || 0,
-                };
-              })
-              .filter((exp) => exp.daysLeft >= 0 && exp.daysLeft <= 45)
-              .sort((a, b) => a.daysLeft - b.daysLeft)
-              .slice(0, 3);
-          }
-        }
-      } catch (err) {
-        console.warn("Shortcut API proxy error:", err);
+    for (const acc of accounts) {
+      if (acc.isClosed || acc.excludeFromAnalytics) continue;
+      const balance = Number(acc.balance) || 0;
+      if (acc.type === "card" || acc.type === "debt") {
+        liabilities += Math.abs(balance);
+        continue;
       }
+      assets += Math.max(0, balance);
+      if (acc.type === "bank" || acc.type === "cash") liquidReserves += balance;
     }
+    const netWorth = assets - liabilities;
+
+    const now = Date.now();
+    const upcomingExpiries = expiries
+      .map((exp) => ({
+        name: exp.name || "Renewal",
+        type: exp.type || "policy",
+        daysLeft: Math.ceil(
+          (new Date(exp.expiryDate).getTime() - now) / (1000 * 60 * 60 * 24),
+        ),
+        renewalAmount: Number(exp.renewalAmount) || 0,
+      }))
+      .filter((exp) => exp.daysLeft >= 0 && exp.daysLeft <= 45)
+      .sort((a, b) => a.daysLeft - b.daysLeft)
+      .slice(0, 3);
 
     const netWorthFormatted = `₹${netWorth.toLocaleString("en-IN")}`;
     const liquidReservesFormatted = `₹${liquidReserves.toLocaleString("en-IN")}`;
 
     const siriSpeechText =
       upcomingExpiries.length > 0
-        ? `Your Net Worth is ${netWorthFormatted}, with ${liquidReservesFormatted} in liquid reserves. Next expiry is ${upcomingExpiries[0]!.name} in ${upcomingExpiries[0]!.daysLeft} days.`
-        : `Your Net Worth is ${netWorthFormatted}, with ${liquidReservesFormatted} in liquid reserves. All commitments are clear.`;
+        ? `Your net worth is ${netWorthFormatted}, with ${liquidReservesFormatted} in cash and bank. Next renewal is ${upcomingExpiries[0]!.name} in ${upcomingExpiries[0]!.daysLeft} days.`
+        : `Your net worth is ${netWorthFormatted}, with ${liquidReservesFormatted} in cash and bank. Nothing to renew soon.`;
 
     return NextResponse.json({
       status: "success",

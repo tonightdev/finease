@@ -9,6 +9,7 @@ import type { AxiosError } from "axios";
 import { toast } from "react-hot-toast";
 import { Button } from "@/components/ui/Button";
 import { PasswordInput } from "@/components/ui/PasswordInput";
+import { Modal } from "@/components/ui/Modal";
 import { Input } from "@/components/ui/Input";
 
 function LoginContent() {
@@ -66,13 +67,17 @@ function LoginContent() {
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetEmail || !currentPassword || !newPassword) {
-      toast.error("Please provide email, current password, and new password");
+      toast.error("Please fill in all three fields");
+      return;
+    }
+    if (newPassword.length < 8) {
+      toast.error("New password must be at least 8 characters");
       return;
     }
     setIsResetting(true);
     try {
       await resetPassword(resetEmail, newPassword, currentPassword);
-      toast.success("Password reset successfully! You can now log in.");
+      toast.success("Password changed. You can sign in now.");
       setIsForgotModalOpen(false);
       setResetEmail("");
       setCurrentPassword("");
@@ -90,37 +95,37 @@ function LoginContent() {
 
   return (
     <div className="flex-1 flex flex-col items-center justify-center bg-background-light dark:bg-background-dark p-4 sm:p-8">
-      <div className="w-full max-w-md bg-white dark:bg-surface-dark border border-slate-200 dark:border-border-dark p-8 rounded-2xl shadow-xl flex flex-col gap-6 -mt-8 sm:-mt-12">
+      <div className="w-full max-w-md bg-white dark:bg-surface-dark border border-slate-200 dark:border-border-dark p-6 sm:p-8 rounded-2xl shadow-sm flex flex-col gap-6 ">
         <div className="flex flex-col items-center mb-2 gap-3 text-center">
           <Logo className="w-12 h-12 mb-2" />
-          <h1 className="text-2xl font-black text-slate-900 dark:text-white">
-            {isAddMode ? "Authorize New Node" : "Welcome back."}
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
+            {isAddMode ? "Add another account" : "Welcome back"}
           </h1>
           <p className="text-sm font-medium text-slate-500">
             {isAddMode
-              ? "Link another identity to your local bridge."
-              : "Sign in to your FinEase command center."}
+              ? "Sign in, then switch between accounts any time."
+              : "Sign in to see your money."}
           </p>
         </div>
 
         {isAddMode && (
           <button
             onClick={() => router.push("/dashboard")}
-            className="text-[10px] font-black uppercase text-primary hover:underline -mt-4 text-center"
+            className="text-[13px] font-semibold text-primary hover:underline -mt-4 text-center"
           >
-            Cancel & Return to Dashboard
+            Back to dashboard
           </button>
         )}
 
         <form onSubmit={handleLogin} className="flex flex-col gap-4">
           {error && (
-            <div className="bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-900/30 p-3 rounded-xl text-xs font-bold text-red-500 text-center animate-shake">
+            <div className="border border-rose-500/20 bg-rose-500/10 p-3 rounded-xl text-[13px] font-medium text-rose-600 dark:text-rose-400 text-center">
               {error}
             </div>
           )}
           <div className="flex flex-col gap-2">
-            <label className="text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest">
-              Email Address
+            <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+              Email
             </label>
             <Input
               type="email"
@@ -131,7 +136,7 @@ function LoginContent() {
           </div>
 
           <div className="flex flex-col gap-2">
-            <label className="text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest flex items-center justify-between">
+            <label className="flex items-center justify-between text-[13px] font-medium text-slate-600 dark:text-slate-300">
               <span>Password</span>
               <button
                 type="button"
@@ -139,24 +144,20 @@ function LoginContent() {
                   setResetEmail(userEmail);
                   setIsForgotModalOpen(true);
                 }}
-                className="text-primary hover:underline lowercase font-medium tracking-normal"
+                className="text-primary hover:underline"
               >
-                Forgot?
+                Change password
               </button>
             </label>
             <PasswordInput
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter your password"
+              placeholder="Your password"
             />
           </div>
 
-          <Button
-            type="submit"
-            isLoading={isLoading}
-            className="w-full mt-2 h-10"
-          >
-            {isAddMode ? "Authorize Identity" : "Sign In Securely"}
+          <Button type="submit" isLoading={isLoading} className="w-full mt-2">
+            {isAddMode ? "Add account" : "Sign in"}
           </Button>
         </form>
 
@@ -171,79 +172,69 @@ function LoginContent() {
         </p>
       </div>
 
-      {isForgotModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
-          <div className="bg-white dark:bg-surface-dark w-full max-w-sm rounded-3xl overflow-hidden shadow-2xl border border-slate-200 dark:border-border-dark flex flex-col p-6 animate-scale-in">
-            <h2 className="text-lg font-black text-slate-900 dark:text-white mb-2">
-              Reset Password
-            </h2>
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-6">
-              Enter your email and a new password to reset your account.
-            </p>
-
-            <form
-              onSubmit={handleResetPassword}
-              className="flex flex-col gap-4"
-            >
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-bold text-slate-500 tracking-tight ml-1">
-                  Email
-                </label>
-                <Input
-                  type="email"
-                  value={resetEmail}
-                  onChange={(e) => setResetEmail(e.target.value)}
-                  placeholder="you@example.com"
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-bold text-slate-500 tracking-tight ml-1">
-                  Current Password
-                </label>
-                <PasswordInput
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  placeholder="Enter current password"
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-bold text-slate-500 tracking-tight ml-1">
-                  New Password
-                </label>
-                <PasswordInput
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Create a strong password"
-                />
-              </div>
-
-              <div className="flex gap-3 mt-4">
-                <button
-                  type="button"
-                  onClick={() => setIsForgotModalOpen(false)}
-                  className="flex-1 py-3 px-4 rounded-xl font-bold bg-slate-100 hover:bg-slate-200 text-slate-600 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300 transition-all active:scale-[0.98]"
-                >
-                  Cancel
-                </button>
-                <Button
-                  type="submit"
-                  isLoading={isResetting}
-                  className="flex-1 py-3 px-4 h-auto"
-                >
-                  Reset
-                </Button>
-              </div>
-            </form>
+      <Modal
+        isOpen={isForgotModalOpen}
+        onClose={() => setIsForgotModalOpen(false)}
+        title="Change password"
+        maxWidth="max-w-sm"
+      >
+        <p className="mb-4 text-[13px] text-slate-500 dark:text-slate-400">
+          You need your current password for this.
+        </p>
+        <form onSubmit={handleResetPassword} className="flex flex-col gap-4">
+          <div className="flex flex-col gap-1.5">
+            <label className="block tracking-tight text-[13px] font-medium text-slate-600 dark:text-slate-300">
+              Email
+            </label>
+            <Input
+              type="email"
+              value={resetEmail}
+              onChange={(e) => setResetEmail(e.target.value)}
+              placeholder="you@example.com"
+            />
           </div>
-        </div>
-      )}
+          <div className="flex flex-col gap-1.5">
+            <label className="block tracking-tight text-[13px] font-medium text-slate-600 dark:text-slate-300">
+              Current password
+            </label>
+            <PasswordInput
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              placeholder="Current password"
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label className="block tracking-tight text-[13px] font-medium text-slate-600 dark:text-slate-300">
+              New password
+            </label>
+            <PasswordInput
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="At least 8 characters"
+            />
+          </div>
+
+          <div className="flex gap-3 mt-4">
+            <button
+              type="button"
+              onClick={() => setIsForgotModalOpen(false)}
+              className="flex-1 h-11 px-4 rounded-xl text-sm font-semibold bg-slate-100 hover:bg-slate-200 text-slate-600 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300 transition-all active:scale-[0.98]"
+            >
+              Cancel
+            </button>
+            <Button type="submit" isLoading={isResetting} className="flex-1">
+              Save
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={<div>Loading...</div>}>
+    <Suspense fallback={null}>
       <LoginContent />
     </Suspense>
   );

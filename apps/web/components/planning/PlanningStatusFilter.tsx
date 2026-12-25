@@ -25,7 +25,7 @@ export function PlanningStatusFilter<T extends string>({
         <button
           key={option.value}
           onClick={() => onChange(option.value)}
-          className={`flex-1 sm:flex-initial px-3 py-1 rounded-lg text-[8px] font-black uppercase tracking-widest transition-all relative ${
+          className={`flex-1 sm:flex-initial min-h-9 px-3 rounded-lg text-xs font-bold whitespace-nowrap sm:min-h-8 transition-all relative ${
             activeStatus === option.value
               ? "text-primary "
               : "text-slate-500 hover:text-slate-900 dark:hover:text-white"

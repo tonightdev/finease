@@ -1,10 +1,5 @@
-import { createSlice, createAsyncThunk, PayloadAction } from "@reduxjs/toolkit";
-import {
-  Account,
-  BatchSyncAccountsDto,
-  WealthSnapshot,
-  MonthlyDebrief,
-} from "@repo/types";
+import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
+import { Account, BatchSyncAccountsDto, WealthSnapshot } from "@repo/types";
 import api from "@/lib/api";
 import { shouldFetchSlice } from "../cache";
 
@@ -16,9 +11,6 @@ export interface AccountsState {
   snapshots: WealthSnapshot[];
   snapshotsLoading: boolean;
   snapshotsLastFetched: number | null;
-  debrief: MonthlyDebrief | null;
-  debriefLoading: boolean;
-  debriefLastFetched: number | null;
 }
 
 const initialState: AccountsState = {
@@ -29,9 +21,6 @@ const initialState: AccountsState = {
   snapshots: [],
   snapshotsLoading: false,
   snapshotsLastFetched: null,
-  debrief: null,
-  debriefLoading: false,
-  debriefLastFetched: null,
 };
 
 export const fetchAccounts = createAsyncThunk<
@@ -110,26 +99,6 @@ export const fetchSnapshots = createAsyncThunk<
   },
 );
 
-export const fetchMonthlyDebrief = createAsyncThunk<
-  MonthlyDebrief,
-  { force?: boolean } | void
->(
-  "accounts/fetchDebrief",
-  async () => {
-    const response = await api.get<MonthlyDebrief>("/finance/debrief");
-    return response.data;
-  },
-  {
-    condition: (arg, { getState }) => {
-      if (arg?.force) return true;
-      const state = getState() as { accounts: AccountsState };
-      // Prevent duplicate concurrent requests in-flight
-      if (state.accounts.debriefLoading) return false;
-      return true;
-    },
-  },
-);
-
 export const deleteSnapshotAction = createAsyncThunk(
   "accounts/deleteSnapshot",
   async (snapshotId: string) => {
@@ -162,20 +131,7 @@ export const updateSnapshotAction = createAsyncThunk(
 export const accountsSlice = createSlice({
   name: "accounts",
   initialState,
-  reducers: {
-    optimisticUpdateBalances: (
-      state,
-      action: PayloadAction<{ accountId: string; balance: number }[]>,
-    ) => {
-      action.payload.forEach(({ accountId, balance }) => {
-        const item = state.items.find((a) => a.id === accountId);
-        if (item) {
-          item.balance = balance;
-          item.lastSyncedAt = new Date().toISOString();
-        }
-      });
-    },
-  },
+  reducers: {},
   extraReducers: (builder) => {
     builder
       .addCase(fetchAccounts.pending, (state) => {
@@ -264,29 +220,8 @@ export const accountsSlice = createSlice({
             }
           });
         }
-      })
-      .addCase(fetchMonthlyDebrief.pending, (state) => {
-        state.debriefLoading = true;
-      })
-      .addCase(fetchMonthlyDebrief.fulfilled, (state, action) => {
-        state.debriefLoading = false;
-        state.debrief = action.payload;
-        state.debriefLastFetched = Date.now();
-      })
-      .addCase(fetchMonthlyDebrief.rejected, (state) => {
-        state.debriefLoading = false;
-      })
-      .addMatcher(
-        (action) =>
-          action.type.startsWith("transactions/") &&
-          action.type.endsWith("/fulfilled") &&
-          action.type !== "transactions/fetchAll/fulfilled",
-        (state) => {
-          state.lastFetched = null;
-        },
-      );
+      });
   },
 });
 
-export const { optimisticUpdateBalances } = accountsSlice.actions;
 export default accountsSlice.reducer;

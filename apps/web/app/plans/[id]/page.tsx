@@ -1,830 +1,523 @@
 "use client";
 
-import { useState, useEffect, use, useMemo } from "react";
+import { useState, useEffect, use, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { useSelector, useDispatch } from "react-redux";
-import { RootState } from "@/store";
-import { AppDispatch } from "@/store";
+import toast from "react-hot-toast";
+import { CheckCircle2, Landmark, Plus, Receipt, RefreshCw } from "lucide-react";
+import type { SimAccount, SimExpense, Simulation } from "@repo/types";
+import type { AppDispatch, RootState } from "@/store";
 import {
   updateSimulationAction,
   fetchSimulations,
 } from "@/store/slices/simulationsSlice";
-import { SimAccount, SimExpense } from "@repo/types";
-import {
-  Plus,
-  Trash2,
-  Wallet,
-  Receipt,
-  TrendingUp,
-  CheckCircle2,
-  RefreshCw,
-  Loader2,
-  Edit2,
-} from "lucide-react";
+import { parseMoney } from "@/lib/validation";
+import { useMoney } from "@/lib/useMoney";
 import { Button } from "@/components/ui/Button";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { Input } from "@/components/ui/Input";
+import { ListCard, ListGrid } from "@/components/ui/ListCard";
+import { NativeSelect } from "@/components/ui/NativeSelect";
 import { PageContainer } from "@/components/ui/PageContainer";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { motion, AnimatePresence } from "framer-motion";
-import toast from "react-hot-toast";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/Select";
+import { EmptyNote, Panel } from "@/components/wealth/Panel";
 
-export default function TacticalSimulationPage({
+type Item =
+  | { kind: "account"; item: SimAccount }
+  | { kind: "expense"; item: SimExpense };
+
+const FIELD = "h-11 rounded-xl text-sm font-medium sm:h-10 sm:rounded-xl";
+
+const newId = () => Math.random().toString(36).substring(7);
+
+export default function SimulationPage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const resolvedParams = use(params);
-  const planId = resolvedParams.id;
+  const { id: planId } = use(params);
   const router = useRouter();
   const dispatch = useDispatch<AppDispatch>();
+  const money = useMoney();
 
-  const { items, loading } = useSelector(
+  const { items, loading, lastFetched, error } = useSelector(
     (state: RootState) => state.simulations,
   );
+  // Opened from a link, the list is not there yet; that is not "not found".
+  const hasLoaded = !!lastFetched || !!error;
   const plan = items.find((p) => p.id === planId);
 
-  const sortedPlanAccounts = useMemo(() => {
-    return [...(plan?.accounts || [])].sort((a, b) =>
-      (a.name || "").localeCompare(b.name || "", undefined, {
-        sensitivity: "base",
-      }),
-    );
-  }, [plan?.accounts]);
-
   const [planName, setPlanName] = useState(plan?.name || "");
-  const [newAccName, setNewAccName] = useState("");
-  const [newAccBalance, setNewAccBalance] = useState("");
-
-  const [newExpName, setNewExpName] = useState("");
-  const [newExpAmount, setNewExpAmount] = useState("");
-  const [newExpAccount, setNewExpAccount] = useState("");
-  const [isProcessing, setIsProcessing] = useState(false);
-
-  // Editing state
-  const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
-  const [editNodeForm, setEditNodeForm] = useState({ name: "", balance: "" });
-  const [editingVectorId, setEditingVectorId] = useState<string | null>(null);
-  const [editVectorForm, setEditVectorForm] = useState({
-    name: "",
-    amount: "",
-    accountId: "",
-  });
+  const [editing, setEditing] = useState<string | null>(null);
+  const [toDelete, setToDelete] = useState<Item | null>(null);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     dispatch(fetchSimulations());
   }, [dispatch]);
 
   useEffect(() => {
-    if (!plan && typeof window !== "undefined" && !loading) {
-      router.push("/plans?tab=Simulations");
+    if (!plan && !loading && hasLoaded) {
+      router.replace("/plans?tab=Simulations");
     }
-  }, [plan, router, loading]);
+  }, [plan, router, loading, hasLoaded]);
 
+  const savedName = plan?.name;
   useEffect(() => {
-    if (plan) setPlanName(plan.name);
-  }, [plan]);
+    if (savedName) setPlanName(savedName);
+  }, [savedName]);
 
-  if (loading && !plan) {
+  if (!plan) {
+    if (!loading && hasLoaded) return null;
     return (
       <PageContainer>
-        <div className="space-y-3 mb-8">
-          <Skeleton className="h-8 w-48" />
-          <Skeleton className="h-4 w-64" />
-        </div>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
-          <div className="space-y-6">
-            <Skeleton className="h-[400px] w-full rounded-[2.5rem]" />
-          </div>
-          <div className="space-y-6">
-            <Skeleton className="h-[400px] w-full rounded-[2.5rem]" />
-          </div>
+        <Skeleton className="h-10 w-56 rounded-xl" />
+        <Skeleton className="h-24 w-full rounded-2xl" />
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <Skeleton className="h-80 w-full rounded-2xl" />
+          <Skeleton className="h-80 w-full rounded-2xl" />
         </div>
       </PageContainer>
     );
   }
 
-  if (!plan) return null;
+  const save = async (data: Partial<Simulation>, done: string) => {
+    setSaving(true);
+    try {
+      await dispatch(updateSimulationAction({ id: planId, data })).unwrap();
+      toast.success(done);
+      return true;
+    } catch {
+      toast.error("Could not save. Please try again.");
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
 
-  const handleSaveName = async () => {
-    const newName = planName.trim();
-    if (!newName) {
-      toast.error("Plan name cannot be empty");
+  const saveName = async () => {
+    const name = planName.trim();
+    if (!name) {
+      toast.error("Please enter a name");
       setPlanName(plan.name);
-      return;
-    }
-    if (newName !== plan.name) {
-      setIsProcessing(true);
-      try {
-        await dispatch(
-          updateSimulationAction({ id: planId, data: { name: newName } }),
-        ).unwrap();
-        toast.success("Renamed simulation");
-      } catch {
-        toast.error("Failed to rename simulation");
-        setPlanName(plan.name);
-      } finally {
-        setIsProcessing(false);
-      }
+    } else if (name !== plan.name) {
+      if (!(await save({ name }, "Name saved"))) setPlanName(plan.name);
     }
   };
 
-  const handleAddAccount = async () => {
-    if (!newAccName || !newAccBalance) return;
-    setIsProcessing(true);
-    try {
-      const account: SimAccount = {
-        id: Math.random().toString(36).substring(7),
-        name: newAccName,
-        balance: parseFloat(newAccBalance),
-      };
-      await dispatch(
-        updateSimulationAction({
-          id: planId,
-          data: { accounts: [...plan.accounts, account] },
-        }),
-      ).unwrap();
-      setNewAccName("");
-      setNewAccBalance("");
-      toast.success("Liquidity node added");
-    } catch {
-      toast.error("Failed to add node");
-    } finally {
-      setIsProcessing(false);
-    }
+  const saveAccount = async (name: string, balance: number, id?: string) => {
+    const ok = await save(
+      {
+        accounts: id
+          ? plan.accounts.map((a) =>
+              a.id === id ? { ...a, name, balance } : a,
+            )
+          : [...plan.accounts, { id: newId(), name, balance }],
+      },
+      id ? "Account saved" : "Account added",
+    );
+    if (ok) setEditing(null);
+    return ok;
   };
 
-  const handleUpdateNode = async (id: string) => {
-    if (!editNodeForm.name || !editNodeForm.balance) return;
-    setIsProcessing(true);
-    try {
-      const updatedAccounts = plan!.accounts.map((a) =>
-        a.id === id
-          ? {
-              ...a,
-              name: editNodeForm.name,
-              balance: parseFloat(editNodeForm.balance),
-            }
-          : a,
-      );
-      await dispatch(
-        updateSimulationAction({
-          id: planId,
-          data: { accounts: updatedAccounts },
-        }),
-      ).unwrap();
-      setEditingNodeId(null);
-      toast.success("Node configuration updated");
-    } catch {
-      toast.error("Failed to update node");
-    } finally {
-      setIsProcessing(false);
-    }
+  const saveExpense = async (
+    name: string,
+    amount: number,
+    id?: string,
+    accountId = "",
+  ) => {
+    const ok = await save(
+      {
+        expenses: id
+          ? plan.expenses.map((e) =>
+              e.id === id ? { ...e, name, amount, accountId } : e,
+            )
+          : [
+              ...plan.expenses,
+              { id: newId(), name, amount, accountId, isPaid: false },
+            ],
+      },
+      id ? "Expense saved" : "Expense added",
+    );
+    if (ok) setEditing(null);
+    return ok;
   };
 
-  const handleUpdateVector = async (id: string) => {
-    if (
-      !editVectorForm.name ||
-      !editVectorForm.amount ||
-      !editVectorForm.accountId
-    )
-      return;
-    setIsProcessing(true);
-    try {
-      const updatedExpenses = plan!.expenses.map((e) =>
-        e.id === id
-          ? {
-              ...e,
-              name: editVectorForm.name,
-              amount: parseFloat(editVectorForm.amount),
-              accountId: editVectorForm.accountId,
-            }
-          : e,
-      );
-      await dispatch(
-        updateSimulationAction({
-          id: planId,
-          data: { expenses: updatedExpenses },
-        }),
-      ).unwrap();
-      setEditingVectorId(null);
-      toast.success("Vector parameters updated");
-    } catch {
-      toast.error("Failed to update vector");
-    } finally {
-      setIsProcessing(false);
-    }
+  const remove = async () => {
+    if (!toDelete) return;
+    const { id } = toDelete.item;
+    const ok = await save(
+      toDelete.kind === "account"
+        ? {
+            accounts: plan.accounts.filter((a) => a.id !== id),
+            expenses: plan.expenses.map((e) =>
+              e.accountId === id ? { ...e, accountId: "" } : e,
+            ),
+          }
+        : { expenses: plan.expenses.filter((e) => e.id !== id) },
+      toDelete.kind === "account" ? "Account removed" : "Expense removed",
+    );
+    if (ok) setToDelete(null);
   };
 
-  const handleAddExpense = async () => {
-    if (!newExpName || !newExpAmount || !newExpAccount) return;
-    setIsProcessing(true);
-    try {
-      const expense: SimExpense = {
-        id: Math.random().toString(36).substring(7),
-        name: newExpName,
-        amount: parseFloat(newExpAmount),
-        accountId: newExpAccount,
-        isPaid: false,
-      };
-      await dispatch(
-        updateSimulationAction({
-          id: planId,
-          data: { expenses: [...plan.expenses, expense] },
-        }),
-      ).unwrap();
-      setNewExpName("");
-      setNewExpAmount("");
-      setNewExpAccount("");
-      toast.success("Expense vector added");
-    } catch {
-      toast.error("Failed to add vector");
-    } finally {
-      setIsProcessing(false);
-    }
-  };
-
-  const totalBalance = plan.accounts.reduce((sum, a) => sum + a.balance, 0);
-  const totalExpenses = plan.expenses.reduce((sum, e) => sum + e.amount, 0);
-  const remainingLiquidity = totalBalance - totalExpenses;
-
-  // Compute stats per account
-  const accountStats = plan.accounts.map((acc) => {
-    const accExpenses = plan.expenses.filter((e) => e.accountId === acc.id);
-    const spent = accExpenses.reduce((sum, e) => sum + e.amount, 0);
-    const remaining = acc.balance - spent;
-    const pct =
-      acc.balance > 0
-        ? Math.min(100, Math.max(0, (spent / acc.balance) * 100))
-        : 100;
-    return { ...acc, spent, remaining, pct };
-  });
+  const completed = plan.status === "completed";
+  const total = plan.accounts.reduce((sum, a) => sum + a.balance, 0);
+  const spent = plan.expenses.reduce((sum, e) => sum + e.amount, 0);
+  const left = total - spent;
+  const accounts = [...plan.accounts].sort((a, b) =>
+    (a.name || "").localeCompare(b.name || "", undefined, {
+      sensitivity: "base",
+    }),
+  );
 
   return (
     <PageContainer>
       <PageHeader
         backHref="/plans?tab=Simulations"
-        backLabel="Back to Simulations"
+        backLabel="Back to simulations"
         title={
           <Input
             type="text"
+            aria-label="Simulation name"
             value={planName}
             onChange={(e) => setPlanName(e.target.value)}
-            onBlur={handleSaveName}
-            className="bg-transparent text-[15px] md:text-lg font-black tracking-tight border-none outline-none w-auto max-w-[240px] shrink truncate focus-visible:ring-0 p-0 h-auto"
+            onBlur={saveName}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur();
+            }}
+            className="-ml-2 h-10 w-full max-w-md truncate rounded-lg border-transparent bg-transparent px-2 text-xl font-bold tracking-tight hover:border-slate-200 sm:h-10 sm:rounded-lg sm:text-2xl dark:bg-transparent dark:hover:border-white/10"
           />
         }
-        subtitle=""
+        subtitle={completed ? "Completed" : "Your real accounts do not change"}
         actions={
-          <div className="flex items-center gap-2 w-full sm:w-auto h-11 sm:h-auto">
-            {plan.status === "completed" && (
-              <span className="shrink-0 px-2.5 py-1 bg-slate-100 dark:bg-white/10 text-slate-500 text-[9px] font-black uppercase tracking-widest rounded-lg border border-slate-200 dark:border-white/10">
-                Completed
-              </span>
-            )}
-            <Button
-              size="sm"
-              variant={plan.status === "completed" ? "outline" : "primary"}
-              disabled={isProcessing}
-              onClick={async () => {
-                setIsProcessing(true);
-                try {
-                  const newStatus: "ongoing" | "completed" =
-                    plan.status === "completed" ? "ongoing" : "completed";
-                  await dispatch(
-                    updateSimulationAction({
-                      id: planId,
-                      data: { status: newStatus },
-                    }),
-                  ).unwrap();
-                  toast.success(
-                    newStatus === "completed"
-                      ? "Simulation marked as completed"
-                      : "Simulation reopened",
-                  );
-                } catch {
-                  toast.error("Failed to update simulation state");
-                } finally {
-                  setIsProcessing(false);
-                }
-              }}
-              className="flex-1 sm:flex-initial shrink-0 h-full sm:h-8 text-[9px] font-black uppercase tracking-widest px-4 shadow-sm"
-              leftIcon={
-                isProcessing ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : plan.status === "completed" ? (
-                  <RefreshCw className="size-3.5" />
-                ) : (
-                  <CheckCircle2 className="size-3.5" />
-                )
-              }
-            >
-              {isProcessing
-                ? "Processing..."
-                : plan.status === "completed"
-                  ? "Reopen Simulation"
-                  : "Mark as Completed"}
-            </Button>
-          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            isLoading={saving}
+            onClick={() =>
+              save(
+                { status: completed ? "ongoing" : "completed" },
+                completed ? "Simulation reopened" : "Simulation completed",
+              )
+            }
+            className="w-full md:w-auto"
+            leftIcon={
+              completed ? (
+                <RefreshCw className="size-4" />
+              ) : (
+                <CheckCircle2 className="size-4" />
+              )
+            }
+          >
+            {completed ? "Reopen" : "Mark as completed"}
+          </Button>
         }
-        className="mb-1"
       />
 
-      <div className="space-y-6 sm:space-y-4 mt-2">
-        {/* Top Section: Flow Visualizer */}
-        <div
-          className={`pt-2 px-3 pb-3 sm:p-5 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-[2rem] rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-4 border-t-4 ${plan.status === "completed" ? "sm:border-t-slate-400" : "sm:border-t-emerald-500"} ${plan.status === "completed" ? "opacity-90" : ""}`}
-        >
-          <div className="flex items-center gap-2.5 py-1 mb-2 border-b border-slate-100 dark:border-white/5 sm:border-none">
-            <TrendingUp className="size-5 text-emerald-500" />
-            <h3 className="text-xs font-black uppercase tracking-widest text-slate-900 dark:text-white">
-              Flow Visualizer
-            </h3>
+      <div className="grid grid-cols-3 divide-x divide-slate-200/70 rounded-2xl border border-slate-200/70 bg-white py-3 shadow-sm sm:py-4 dark:divide-white/10 dark:border-white/10 dark:bg-slate-900">
+        {[
+          ["Available", total],
+          ["Planned", spent],
+          [left < 0 ? "Short by" : "Left over", Math.abs(left)],
+        ].map(([label, value], index) => (
+          <div key={label} className="min-w-0 px-3 sm:px-5">
+            <p className="text-xs text-slate-500 sm:text-[13px] dark:text-slate-400">
+              {label}
+            </p>
+            <p
+              className={`mt-0.5 text-base font-bold tabular-nums sm:text-xl ${
+                index === 2 && left < 0
+                  ? "text-rose-600 dark:text-rose-400"
+                  : "text-slate-900 dark:text-white"
+              }`}
+            >
+              <span className="sm:hidden">{money.short(Number(value))}</span>
+              <span className="hidden sm:inline">
+                {money.full(Number(value))}
+              </span>
+            </p>
           </div>
-
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-            <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-center">
-              <p className="text-[9px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400 mb-1">
-                Total Liquidity
-              </p>
-              <p className="text-sm font-black font-mono text-emerald-700 dark:text-emerald-300">
-                ₹{totalBalance.toLocaleString("en-IN")}
-              </p>
-            </div>
-            <div className="p-4 rounded-2xl bg-slate-100 dark:bg-slate-800/50 border border-slate-200 dark:border-white/5 text-center">
-              <p className="text-[9px] font-black uppercase tracking-wider text-slate-500 mb-1">
-                Net Flow
-              </p>
-              <p
-                className={`text-sm font-black font-mono ${remainingLiquidity >= 0 ? "text-slate-700 dark:text-white" : "text-rose-500"}`}
-              >
-                ₹{remainingLiquidity.toLocaleString("en-IN")}
-              </p>
-            </div>
-            <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-center">
-              <p className="text-[9px] font-black uppercase tracking-wider text-rose-600 dark:text-rose-400 mb-1">
-                Burn Rate
-              </p>
-              <p className="text-sm font-black font-mono text-rose-700 dark:text-rose-300">
-                ₹{totalExpenses.toLocaleString("en-IN")}
-              </p>
-            </div>
-            <div className="p-4 rounded-2xl bg-primary/10 border border-primary/20 text-center">
-              <p className="text-[9px] font-black uppercase tracking-wider text-primary mb-1">
-                Nodes Active
-              </p>
-              <p className="text-sm font-black font-mono text-primary">
-                {plan.accounts.length}
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {accountStats.map((stat) => (
-              <div key={stat.id} className="space-y-2">
-                <div className="flex justify-between items-end">
-                  <div>
-                    <p className="text-[10px] font-black uppercase tracking-wider">
-                      {stat.name}
-                    </p>
-                    <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">
-                      Spent: ₹{stat.spent.toLocaleString("en-IN")}
-                    </p>
-                  </div>
-                  <p
-                    className={`text-[11px] font-black font-mono ${stat.remaining >= 0 ? "text-emerald-500" : "text-rose-500"}`}
-                  >
-                    {stat.remaining >= 0 ? "Balance" : "Deficit"}: ₹
-                    {Math.abs(stat.remaining).toLocaleString("en-IN")}
-                  </p>
-                </div>
-
-                <div className="h-2 w-full bg-slate-100 dark:bg-white/5 rounded-full overflow-hidden relative">
-                  <motion.div
-                    initial={{ width: 0 }}
-                    animate={{
-                      width: `${Math.min(100, Math.max(0, 100 - stat.pct))}%`,
-                    }}
-                    className={`absolute top-0 bottom-0 left-0 ${stat.remaining >= 0 ? "bg-emerald-500" : "bg-rose-500"}`}
-                  />
-                  <motion.div
-                    initial={{ width: 0 }}
-                    animate={{ width: `${stat.pct}%` }}
-                    className="absolute top-0 bottom-0 right-0 bg-rose-400/50"
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          {/* Left Column: Accounts */}
-          <div className="lg:col-span-6 space-y-4">
-            <div className="pt-2 px-3 pb-3 sm:p-5 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-[2rem] rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-4">
-              <div className="flex items-center gap-2.5 py-1 mb-2 border-b border-slate-100 dark:border-white/5 sm:border-none">
-                <Wallet className="size-5 text-primary" />
-                <h3 className="text-xs font-black uppercase tracking-widest text-slate-900 dark:text-white">
-                  Nodes (Liquidity)
-                </h3>
-              </div>
-
-              <div className="space-y-3 mb-2">
-                <AnimatePresence>
-                  {plan.accounts.map((acc) => (
-                    <motion.div
-                      layout
-                      key={acc.id}
-                      initial={{ opacity: 0, y: -10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, scale: 0.9 }}
-                      className="p-3 rounded-2xl bg-white dark:bg-slate-800/60 border border-slate-100 dark:border-white/5 shadow-sm"
-                    >
-                      {editingNodeId === acc.id ? (
-                        <div className="space-y-2">
-                          <Input
-                            autoFocus
-                            type="text"
-                            value={editNodeForm.name}
-                            onChange={(e) =>
-                              setEditNodeForm({
-                                ...editNodeForm,
-                                name: e.target.value,
-                              })
-                            }
-                            className="w-full text-[10px] font-black h-8 rounded-lg"
-                          />
-                          <Input
-                            type="text"
-                            name="balance"
-                            inputMode="decimal"
-                            pattern="[0-9]*"
-                            value={editNodeForm.balance}
-                            onChange={(e) =>
-                              setEditNodeForm({
-                                ...editNodeForm,
-                                balance: e.target.value,
-                              })
-                            }
-                            className="w-full text-[10px] font-black h-8 rounded-lg"
-                          />
-                          <div className="flex gap-1 pt-1">
-                            <Button
-                              size="sm"
-                              onClick={() => handleUpdateNode(acc.id)}
-                              className="h-7 text-[8px] flex-1"
-                            >
-                              Save
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setEditingNodeId(null)}
-                              className="h-7 text-[8px] flex-1"
-                            >
-                              Cancel
-                            </Button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex items-center justify-between">
-                          <div className="min-w-0 pr-2">
-                            <p className="text-xs font-black uppercase tracking-wider leading-snug break-words">
-                              {acc.name}
-                            </p>
-                            <p className="text-[10px] font-bold text-slate-400 font-mono">
-                              ₹{acc.balance.toLocaleString("en-IN")}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              onClick={() => {
-                                setEditingNodeId(acc.id);
-                                setEditNodeForm({
-                                  name: acc.name,
-                                  balance: acc.balance.toString(),
-                                });
-                              }}
-                              className="p-2 text-slate-400 hover:text-primary bg-slate-100 dark:bg-white/10 rounded-xl transition-colors"
-                            >
-                              <Edit2 className="size-3.5" />
-                            </button>
-                            <button
-                              onClick={async () => {
-                                setIsProcessing(true);
-                                try {
-                                  await dispatch(
-                                    updateSimulationAction({
-                                      id: planId,
-                                      data: {
-                                        accounts: plan.accounts.filter(
-                                          (a) => a.id !== acc.id,
-                                        ),
-                                        expenses: plan.expenses.map((e) =>
-                                          e.accountId === acc.id
-                                            ? { ...e, accountId: "" }
-                                            : e,
-                                        ),
-                                      },
-                                    }),
-                                  ).unwrap();
-                                  toast.success("Node removed");
-                                } catch {
-                                  toast.error("Failed to remove node");
-                                } finally {
-                                  setIsProcessing(false);
-                                }
-                              }}
-                              disabled={isProcessing}
-                              className="p-2 text-rose-500 bg-rose-500/10 hover:bg-rose-500 hover:text-white transition-colors rounded-xl disabled:opacity-50"
-                            >
-                              {isProcessing ? (
-                                <Loader2 className="size-3.5 animate-spin" />
-                              ) : (
-                                <Trash2 className="size-3.5" />
-                              )}
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </motion.div>
-                  ))}
-                </AnimatePresence>
-                {plan.accounts.length === 0 && (
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 text-center py-4">
-                    No accounts listed
-                  </p>
-                )}
-              </div>
-
-              <div className="space-y-2 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-white/5">
-                <Input
-                  type="text"
-                  placeholder="Node Name (e.g. Savings)"
-                  value={newAccName}
-                  onChange={(e) => setNewAccName(e.target.value)}
-                  className="w-full text-[10px] font-bold h-9 rounded-xl"
-                />
-                <Input
-                  type="text"
-                  name="balance"
-                  inputMode="decimal"
-                  pattern="[0-9]*"
-                  placeholder="Balance Amount"
-                  value={newAccBalance}
-                  onChange={(e) => setNewAccBalance(e.target.value)}
-                  className="w-full text-[10px] font-bold font-mono h-9 rounded-xl"
-                />
-                <Button
-                  onClick={handleAddAccount}
-                  className="w-full mt-2 font-black text-[10px] uppercase tracking-wider h-9"
-                  disabled={!newAccName || !newAccBalance || isProcessing}
-                >
-                  {isProcessing ? (
-                    <Loader2 className="size-3.5 animate-spin mr-1" />
-                  ) : (
-                    <Plus className="size-3.5 mr-1" />
-                  )}
-                  {isProcessing ? "Adding..." : "Add Node"}
-                </Button>
-              </div>
-            </div>
-          </div>
-
-          {/* Center Column: Expenses */}
-          <div className="lg:col-span-6 space-y-4">
-            <div className="pt-2 px-3 pb-3 sm:p-5 sm:border sm:bg-white sm:dark:bg-slate-900 border-none bg-transparent shadow-none sm:shadow-sm sm:rounded-[2rem] rounded-none -mx-2 sm:mx-0 w-auto sm:w-full space-y-4 h-full">
-              <div className="flex items-center gap-2.5 py-1 mb-2 border-b border-slate-100 dark:border-white/5 sm:border-none">
-                <Receipt className="size-5 text-rose-500" />
-                <h3 className="text-xs font-black uppercase tracking-widest text-slate-900 dark:text-white">
-                  Vectors (Expenses)
-                </h3>
-              </div>
-
-              <div className="space-y-3 mb-2">
-                <AnimatePresence>
-                  {plan.expenses.map((exp) => {
-                    const linkedAcc = plan.accounts.find(
-                      (a) => a.id === exp.accountId,
-                    );
-                    return (
-                      <motion.div
-                        layout
-                        key={exp.id}
-                        initial={{ opacity: 0, y: -10 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, scale: 0.9 }}
-                        className="p-3 rounded-2xl bg-white dark:bg-slate-800/60 border border-slate-100 dark:border-white/5 shadow-sm"
-                      >
-                        {editingVectorId === exp.id ? (
-                          <div className="space-y-2">
-                            <Input
-                              autoFocus
-                              type="text"
-                              value={editVectorForm.name}
-                              onChange={(e) =>
-                                setEditVectorForm({
-                                  ...editVectorForm,
-                                  name: e.target.value,
-                                })
-                              }
-                              className="w-full text-[10px] font-black h-8 rounded-lg"
-                            />
-                            <div className="grid grid-cols-2 gap-2">
-                              <Input
-                                type="text"
-                                name="amount"
-                                inputMode="decimal"
-                                pattern="[0-9]*"
-                                value={editVectorForm.amount}
-                                onChange={(e) =>
-                                  setEditVectorForm({
-                                    ...editVectorForm,
-                                    amount: e.target.value,
-                                  })
-                                }
-                                className="w-full text-[10px] font-black h-8 rounded-lg"
-                              />
-                              <Select
-                                value={editVectorForm.accountId}
-                                onValueChange={(id) =>
-                                  setEditVectorForm({
-                                    ...editVectorForm,
-                                    accountId: id,
-                                  })
-                                }
-                              >
-                                <SelectTrigger className="h-8 text-[9px] font-black bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-white/10">
-                                  <SelectValue placeholder="Node..." />
-                                </SelectTrigger>
-                                <SelectContent className="bg-white dark:bg-slate-900 border-slate-200 dark:border-white/10">
-                                  {sortedPlanAccounts.map((acc) => (
-                                    <SelectItem
-                                      key={acc.id}
-                                      value={acc.id}
-                                      className="text-[10px]"
-                                    >
-                                      {acc.name}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            </div>
-                            <div className="flex gap-1 pt-1">
-                              <Button
-                                size="sm"
-                                onClick={() => handleUpdateVector(exp.id)}
-                                className="h-7 text-[8px] flex-1"
-                              >
-                                Save
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => setEditingVectorId(null)}
-                                className="h-7 text-[8px] flex-1"
-                              >
-                                Cancel
-                              </Button>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="flex items-center justify-between">
-                            <div className="min-w-0 pr-2">
-                              <p className="text-xs font-black uppercase tracking-wider leading-snug break-words">
-                                {exp.name}
-                              </p>
-                              <div className="flex gap-2 items-center mt-0.5">
-                                <span className="text-[10px] font-bold text-rose-500 font-mono">
-                                  ₹{exp.amount.toLocaleString("en-IN")}
-                                </span>
-                                <span className="text-[8px] bg-slate-100 dark:bg-slate-800/80 px-1.5 rounded text-slate-500 font-black uppercase tracking-widest truncate max-w-[80px]">
-                                  {linkedAcc?.name || "Unknown"}
-                                </span>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                onClick={() => {
-                                  setEditingVectorId(exp.id);
-                                  setEditVectorForm({
-                                    name: exp.name,
-                                    amount: exp.amount.toString(),
-                                    accountId: exp.accountId,
-                                  });
-                                }}
-                                className="p-2 text-slate-400 hover:text-primary bg-slate-100 dark:bg-white/10 rounded-xl transition-colors"
-                              >
-                                <Edit2 className="size-3.5" />
-                              </button>
-                              <button
-                                onClick={async () => {
-                                  setIsProcessing(true);
-                                  try {
-                                    await dispatch(
-                                      updateSimulationAction({
-                                        id: planId,
-                                        data: {
-                                          expenses: plan.expenses.filter(
-                                            (e) => e.id !== exp.id,
-                                          ),
-                                        },
-                                      }),
-                                    ).unwrap();
-                                    toast.success("Vector removed");
-                                  } catch {
-                                    toast.error("Failed to remove vector");
-                                  } finally {
-                                    setIsProcessing(false);
-                                  }
-                                }}
-                                disabled={isProcessing}
-                                className="p-2 text-rose-500 bg-rose-500/10 hover:bg-rose-500 hover:text-white transition-colors rounded-xl disabled:opacity-50"
-                              >
-                                {isProcessing ? (
-                                  <Loader2 className="size-3.5 animate-spin" />
-                                ) : (
-                                  <Trash2 className="size-3.5" />
-                                )}
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </motion.div>
-                    );
-                  })}
-                </AnimatePresence>
-                {plan.expenses.length === 0 && (
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 text-center py-4">
-                    No expenses listed
-                  </p>
-                )}
-              </div>
-
-              <div className="space-y-2 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-white/5">
-                <Input
-                  type="text"
-                  placeholder="Vector Name (e.g. Flight Ticket)"
-                  value={newExpName}
-                  onChange={(e) => setNewExpName(e.target.value)}
-                  className="w-full text-[10px] font-bold h-9 rounded-xl"
-                />
-                <Input
-                  type="text"
-                  name="amount"
-                  inputMode="decimal"
-                  pattern="[0-9]*"
-                  placeholder="Estimated Amount"
-                  value={newExpAmount}
-                  onChange={(e) => setNewExpAmount(e.target.value)}
-                  className="w-full text-[10px] font-bold font-mono h-9 rounded-xl"
-                />
-                <Select value={newExpAccount} onValueChange={setNewExpAccount}>
-                  <SelectTrigger className="w-full text-[10px] font-bold h-9 bg-white dark:bg-slate-900 border-slate-200 dark:border-white/10 rounded-xl">
-                    <SelectValue placeholder="Select Node Config..." />
-                  </SelectTrigger>
-                  <SelectContent className="bg-white dark:bg-slate-900 border-slate-200 dark:border-white/10 rounded-2xl">
-                    {sortedPlanAccounts.map((acc) => (
-                      <SelectItem
-                        key={acc.id}
-                        value={acc.id}
-                        className="text-[10px]"
-                      >
-                        {acc.name} (₹{acc.balance.toLocaleString("en-IN")})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Button
-                  onClick={handleAddExpense}
-                  variant="outline"
-                  className="w-full mt-2 font-black text-[10px] uppercase tracking-wider h-9 border-rose-500 text-rose-500 hover:bg-rose-500 hover:text-white"
-                  disabled={
-                    !newExpName ||
-                    !newExpAmount ||
-                    !newExpAccount ||
-                    isProcessing
-                  }
-                >
-                  {isProcessing ? (
-                    <Loader2 className="size-3.5 animate-spin mr-1" />
-                  ) : (
-                    <Plus className="size-3.5 mr-1" />
-                  )}
-                  {isProcessing ? "Adding..." : "Add Vector"}
-                </Button>
-              </div>
-            </div>
-          </div>
-        </div>
+        ))}
       </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Panel title="Accounts" subtitle="Where the money would come from">
+          <ListGrid layout="single" className="flex-1 content-start">
+            {accounts.map((account) =>
+              editing === account.id ? (
+                <li key={account.id}>
+                  <ItemForm
+                    item={account}
+                    amount={account.balance}
+                    amountLabel="Balance"
+                    saving={saving}
+                    onCancel={() => setEditing(null)}
+                    onSave={(name, balance) =>
+                      saveAccount(name, balance, account.id)
+                    }
+                  />
+                </li>
+              ) : (
+                <ListCard
+                  key={account.id}
+                  icon={Landmark}
+                  title={account.name}
+                  value={money.fit(account.balance)}
+                  deleteLabel="Remove"
+                  onEdit={() => setEditing(account.id)}
+                  onDelete={() =>
+                    setToDelete({ kind: "account", item: account })
+                  }
+                />
+              ),
+            )}
+          </ListGrid>
+          {accounts.length === 0 && (
+            <EmptyNote>Add an account to start with.</EmptyNote>
+          )}
+          <ItemForm
+            className="mt-3"
+            namePlaceholder="Account, e.g. Savings"
+            amountLabel="Balance"
+            saving={saving}
+            submitLabel="Add account"
+            onSave={(name, balance) => saveAccount(name, balance)}
+          />
+        </Panel>
+
+        <Panel title="Expenses" subtitle="What you are planning to pay for">
+          <ListGrid layout="single" className="flex-1 content-start">
+            {plan.expenses.map((expense) =>
+              editing === expense.id ? (
+                <li key={expense.id}>
+                  <ItemForm
+                    item={expense}
+                    amount={expense.amount}
+                    amountLabel="Amount"
+                    accounts={accounts}
+                    accountId={expense.accountId}
+                    saving={saving}
+                    onCancel={() => setEditing(null)}
+                    onSave={(name, amount, accountId) =>
+                      saveExpense(name, amount, expense.id, accountId)
+                    }
+                  />
+                </li>
+              ) : (
+                <ListCard
+                  key={expense.id}
+                  icon={Receipt}
+                  tone="rose"
+                  title={expense.name}
+                  value={money.fit(expense.amount)}
+                  deleteLabel="Remove"
+                  subtitle={
+                    plan.accounts.find((a) => a.id === expense.accountId)
+                      ?.name ?? "No account chosen"
+                  }
+                  onEdit={() => setEditing(expense.id)}
+                  onDelete={() =>
+                    setToDelete({ kind: "expense", item: expense })
+                  }
+                />
+              ),
+            )}
+          </ListGrid>
+          {plan.expenses.length === 0 && (
+            <EmptyNote>
+              {accounts.length === 0
+                ? "Add an account first."
+                : "No expenses yet."}
+            </EmptyNote>
+          )}
+          <ItemForm
+            className="mt-3"
+            namePlaceholder="Expense, e.g. Flight tickets"
+            amountLabel="Amount"
+            accounts={accounts}
+            saving={saving}
+            submitLabel="Add expense"
+            onSave={(name, amount, accountId) =>
+              saveExpense(name, amount, undefined, accountId)
+            }
+          />
+        </Panel>
+      </div>
+
+      {accounts.length > 0 && (
+        <Panel
+          title="What is left in each account"
+          subtitle="After all planned expenses are paid"
+        >
+          <ul className="grid gap-x-8 gap-y-4 sm:grid-cols-[repeat(auto-fit,minmax(260px,1fr))]">
+            {accounts.map((account) => {
+              const used = plan.expenses
+                .filter((e) => e.accountId === account.id)
+                .reduce((sum, e) => sum + e.amount, 0);
+              const rest = account.balance - used;
+              const share =
+                account.balance > 0
+                  ? Math.max(0, Math.min(100, (rest / account.balance) * 100))
+                  : 0;
+              return (
+                <li key={account.id} className="min-w-0">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                      {account.name}
+                    </span>
+                    <span
+                      className={`shrink-0 text-sm font-bold tabular-nums ${
+                        rest < 0
+                          ? "text-rose-600 dark:text-rose-400"
+                          : "text-slate-900 dark:text-white"
+                      }`}
+                    >
+                      {rest < 0 && "Short "}
+                      {money.full(Math.abs(rest))}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-100 dark:bg-white/10">
+                    <div
+                      className="h-full rounded-full bg-primary transition-[width] duration-300"
+                      style={{ width: `${share}%` }}
+                    />
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    {money.full(used)} planned of {money.full(account.balance)}
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+        </Panel>
+      )}
+
+      <ConfirmModal
+        isOpen={!!toDelete}
+        onCancel={() => setToDelete(null)}
+        onConfirm={remove}
+        title={
+          toDelete?.kind === "account" ? "Remove account?" : "Remove expense?"
+        }
+        message={
+          toDelete?.kind === "account"
+            ? `"${toDelete.item.name}" is removed from this simulation. Its expenses stay, without an account.`
+            : `"${toDelete?.item.name ?? ""}" is removed from this simulation.`
+        }
+        confirmText="Remove"
+      />
     </PageContainer>
+  );
+}
+
+/** Adds an item, or edits one when `item` is given. */
+function ItemForm({
+  item,
+  amount: startAmount,
+  amountLabel,
+  namePlaceholder = "Name",
+  accounts,
+  accountId: startAccount = "",
+  saving,
+  submitLabel = "Save",
+  onSave,
+  onCancel,
+  className = "",
+}: {
+  item?: { name: string };
+  amount?: number;
+  amountLabel: string;
+  namePlaceholder?: string;
+  accounts?: SimAccount[];
+  accountId?: string;
+  saving: boolean;
+  submitLabel?: string;
+  onSave: (name: string, amount: number, accountId: string) => Promise<boolean>;
+  onCancel?: () => void;
+  className?: string;
+}) {
+  const [name, setName] = useState(item?.name ?? "");
+  const [amount, setAmount] = useState(startAmount?.toString() ?? "");
+  const [accountId, setAccountId] = useState(startAccount);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const value = parseMoney(amount);
+    if (!name.trim()) return void toast.error("Please enter a name");
+    if (value === null || value < 0) {
+      return void toast.error(
+        `Please enter ${amountLabel === "Balance" ? "a balance" : "an amount"} of 0 or more`,
+      );
+    }
+    if (accounts && !accountId) {
+      return void toast.error("Please choose an account");
+    }
+    if ((await onSave(name.trim(), value, accountId)) && !item) {
+      setName("");
+      setAmount("");
+      setAccountId("");
+    }
+  };
+
+  return (
+    <form
+      onSubmit={submit}
+      className={`grid grid-cols-2 gap-2 rounded-xl border border-dashed border-slate-200 p-3 dark:border-white/15 ${className}`}
+    >
+      <Input
+        autoFocus={!!item}
+        aria-label="Name"
+        placeholder={namePlaceholder}
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        className={`${FIELD} ${accounts ? "col-span-2" : ""}`}
+      />
+      <Input
+        aria-label={amountLabel}
+        inputMode="decimal"
+        placeholder={`${amountLabel} (₹)`}
+        value={amount}
+        onChange={(e) => setAmount(e.target.value)}
+        className={`${FIELD} tabular-nums`}
+      />
+      {accounts && (
+        <NativeSelect
+          aria-label="Account"
+          value={accountId}
+          onChange={(e) => setAccountId(e.target.value)}
+          className={`${FIELD} px-3 pr-8`}
+        >
+          <option value="">Account</option>
+          {accounts.map((account) => (
+            <option key={account.id} value={account.id}>
+              {account.name}
+            </option>
+          ))}
+        </NativeSelect>
+      )}
+      <div className="col-span-2 flex gap-2">
+        {onCancel && (
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={onCancel}
+            className="flex-1"
+          >
+            Cancel
+          </Button>
+        )}
+        <Button
+          type="submit"
+          size="sm"
+          disabled={saving || (!!accounts && accounts.length === 0)}
+          className="flex-1"
+          leftIcon={item ? undefined : <Plus className="size-4" />}
+        >
+          {submitLabel}
+        </Button>
+      </div>
+    </form>
   );
 }

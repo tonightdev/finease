@@ -3,6 +3,8 @@
 import { useState, useEffect } from "react";
 import { Gem } from "lucide-react";
 import { type Account } from "@repo/types";
+import toast from "react-hot-toast";
+import { getErrorMessage, parseMoney } from "@/lib/validation";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { AmountInput } from "@/components/ui/AmountInput";
@@ -49,12 +51,20 @@ export function AddAssetModal({
   }, [asset, isOpen]);
 
   const handleSubmit = async () => {
+    if (!formData.name.trim()) {
+      toast.error("Please enter an asset name");
+      return;
+    }
+    if ((parseMoney(formData.balance) ?? -1) < 0) {
+      toast.error("Please enter the asset's value (0 or more)");
+      return;
+    }
     setIsSaving(true);
     try {
       await onSave(formData);
       onClose();
-    } catch {
-      // Error handled by parent
+    } catch (error) {
+      toast.error(getErrorMessage(error, "Could not save the asset"));
     } finally {
       setIsSaving(false);
     }
@@ -64,7 +74,7 @@ export function AddAssetModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={asset ? "Edit Asset" : "Add Asset"}
+      title={asset ? "Edit asset" : "Add asset"}
       maxWidth="max-w-sm"
       footer={
         <div className="flex gap-3 w-full">
@@ -82,35 +92,34 @@ export function AddAssetModal({
             className="flex-[2]"
             leftIcon={<Gem className="w-4 h-4" />}
           >
-            {asset ? "Update Asset" : "Save Asset"}
+            {asset ? "Save changes" : "Add asset"}
           </Button>
         </div>
       }
     >
       <div className="space-y-4">
         <div className="space-y-1.5">
-          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-            Asset Name
+          <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+            Name
           </label>
           <Input
             type="text"
             required
             value={formData.name}
             onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-            className="h-10 text-xs"
-            placeholder="e.g. Gold, Real Estate, Vehicle"
+            placeholder="e.g. Gold, flat, car"
           />
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-            Current Value (₹)
+          <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+            Value today (₹)
           </label>
           <AmountInput
             value={formData.balance}
             onChange={(val) => setFormData({ ...formData, balance: val })}
             disabled={isSaving}
-            placeholder="0.00"
+            placeholder="0"
           />
         </div>
 
@@ -140,11 +149,11 @@ export function AddAssetModal({
             />
           </button>
           <div className="flex flex-col">
-            <label className="text-[10px] font-black text-slate-700 dark:text-slate-300 uppercase tracking-widest leading-none">
-              Exclude from Analytics
+            <label className="block leading-none text-[13px] font-medium text-slate-600 dark:text-slate-300">
+              Leave out of totals
             </label>
-            <span className="text-[8px] text-slate-400 font-medium">
-              Hides asset from net worth & dashboard
+            <span className="text-xs text-slate-400 font-medium">
+              Not counted in net worth, totals or past charts
             </span>
           </div>
         </div>

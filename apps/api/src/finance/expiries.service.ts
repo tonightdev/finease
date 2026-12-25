@@ -1,8 +1,17 @@
 import * as admin from 'firebase-admin';
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { FirebaseAdminService } from '../common/services/firebase-admin.service';
 import { Expiry, ActivityType } from '@repo/types';
 import { ActivityLogService } from '../common/services/activity-log.service';
+import { parseAmount, parseDate, parseText, pick } from '../common/validation';
+
+const EDITABLE_FIELDS = [
+  'name',
+  'type',
+  'expiryDate',
+  'renewalAmount',
+  'metadata',
+] as const;
 
 @Injectable()
 export class ExpiriesService {
@@ -42,7 +51,25 @@ export class ExpiriesService {
       .filter((expiry) => !expiry.deletedAt);
   }
 
-  async createExpiry(userId: string, data: Partial<Expiry>): Promise<Expiry> {
+  /** Keeps only editable fields and checks every value that is present. */
+  private sanitize(data: Partial<Expiry>): Partial<Expiry> {
+    const clean = pick(data, EDITABLE_FIELDS);
+    if (clean.name !== undefined) clean.name = parseText(clean.name, 'Name');
+    if (clean.expiryDate !== undefined) {
+      parseDate(clean.expiryDate, 'Expiry date');
+    }
+    if (clean.renewalAmount !== undefined && clean.renewalAmount !== null) {
+      clean.renewalAmount = parseAmount(clean.renewalAmount, 'Renewal amount', {
+        min: 0,
+      });
+    }
+    return clean;
+  }
+
+  async createExpiry(userId: string, input: Partial<Expiry>): Promise<Expiry> {
+    parseText(input.name, 'Name');
+    parseDate(input.expiryDate, 'Expiry date');
+    const data = this.sanitize(input);
     const expiryRef = this.collection.doc();
     const now = new Date().toISOString();
     const newExpiry: Expiry = {
@@ -52,7 +79,7 @@ export class ExpiriesService {
       type: data.type ?? 'policy',
       expiryDate: data.expiryDate ?? now,
       renewalAmount: data.renewalAmount ?? 0,
-      metadata: (data.metadata as Record<string, unknown>) ?? {},
+      metadata: data.metadata ?? {},
       createdAt: now,
       deletedAt: null,
     };
@@ -69,12 +96,12 @@ export class ExpiriesService {
     const doc = await expiryRef.get();
 
     if (!doc.exists || doc.data()?.userId !== userId || doc.data()?.deletedAt) {
-      throw new Error('Expiry not found or unauthorized');
+      throw new NotFoundException('Expiry not found');
     }
 
     const prevExpiry = this.mapDocToExpiry(doc);
 
-    await expiryRef.update(data);
+    await expiryRef.update(this.sanitize(data));
     const updated = await expiryRef.get();
     const currentExpiry = this.mapDocToExpiry(updated);
 

@@ -4,19 +4,20 @@ import { useState, useEffect, useCallback, useMemo } from "react";
 import api from "@/lib/api";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { PageContainer } from "@/components/ui/PageContainer";
-import { Card } from "@/components/ui/Card";
+import { Badge } from "@/components/ui/Badge";
+import { ListCard, ListGrid } from "@/components/ui/ListCard";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import {
   User as UserIcon,
-  Shield,
+  Eraser,
+  RotateCcw,
   ShieldAlert,
   CheckCircle2,
   XCircle,
   Loader2,
   Search,
   Zap,
-  AlertTriangle,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { useAuth } from "@/components/auth/AuthProvider";
@@ -55,7 +56,7 @@ export default function AdminUsersPage() {
       const filtered = res.data.filter((u: User) => u.id !== currentUser?.uid);
       setUsers(filtered);
     } catch {
-      toast.error("Failed to fetch user list");
+      toast.error("Could not load the users");
     } finally {
       setLoading(false);
     }
@@ -71,8 +72,11 @@ export default function AdminUsersPage() {
     const newStatus = currentStatus === "inactive" ? "active" : "inactive";
     setConfirmModal({
       isOpen: true,
-      title: `${newStatus === "active" ? "Activate" : "Deactivate"} Identity`,
-      message: `Are you sure you want to ${newStatus === "active" ? "restore" : "suspend"} access for this identity?`,
+      title: newStatus === "active" ? "Activate user?" : "Deactivate user?",
+      message:
+        newStatus === "active"
+          ? "They can sign in again."
+          : "They cannot sign in until you activate them again. Their data is kept.",
       onConfirm: async () => {
         try {
           await api.put(`/admin/users/${uid}`, { status: newStatus });
@@ -81,9 +85,11 @@ export default function AdminUsersPage() {
               u.id === uid ? { ...u, status: newStatus as User["status"] } : u,
             ),
           );
-          toast.success(`User set to ${newStatus}`);
+          toast.success(
+            newStatus === "active" ? "User activated" : "User deactivated",
+          );
         } catch {
-          toast.error("Failed to update user status");
+          toast.error("Could not update the user");
         }
         setConfirmModal((prev) => ({ ...prev, isOpen: false }));
       },
@@ -94,8 +100,11 @@ export default function AdminUsersPage() {
     const newRole = currentRole === "admin" ? "user" : "admin";
     setConfirmModal({
       isOpen: true,
-      title: "Modify Clearance Level",
-      message: `Are you sure you want to change this identity's clearance to ${newRole.toUpperCase()}? This grants/revokes administrative protocols.`,
+      title: "Change role?",
+      message:
+        newRole === "admin"
+          ? "They can see and manage every user."
+          : "They lose access to the admin pages.",
       onConfirm: async () => {
         try {
           await api.put(`/admin/users/${uid}`, { role: newRole });
@@ -104,9 +113,9 @@ export default function AdminUsersPage() {
               u.id === uid ? { ...u, role: newRole as User["role"] } : u,
             ),
           );
-          toast.success(`Clearance updated to ${newRole}`);
+          toast.success("Role changed");
         } catch {
-          toast.error("Failed to update clearance");
+          toast.error("Could not change the role");
         }
         setConfirmModal((prev) => ({ ...prev, isOpen: false }));
       },
@@ -115,15 +124,15 @@ export default function AdminUsersPage() {
   const resetUserTour = (uid: string) => {
     setConfirmModal({
       isOpen: true,
-      title: "Reset Neural Interface",
+      title: "Show the tour again?",
       message:
-        "Force the 'Feature Tour' to appear for this user on their next neural-link session? This is useful for onboarding refreshes.",
+        "This user sees the welcome tour the next time they open the app.",
       onConfirm: async () => {
         try {
           await api.put(`/admin/users/${uid}/reset-onboarding`);
-          toast.success("Feature tour reset for identity");
+          toast.success("The tour is shown again");
         } catch {
-          toast.error("Failed to reset feature tour");
+          toast.error("Could not reset the tour");
         }
         setConfirmModal((prev) => ({ ...prev, isOpen: false }));
       },
@@ -133,15 +142,15 @@ export default function AdminUsersPage() {
   const nuclearPurgeUserData = (uid: string) => {
     setConfirmModal({
       isOpen: true,
-      title: "NUCLEAR PURGE PROTOCOL",
+      title: "Delete all data of this user?",
       message:
-        "Execute absolute sanitization for this identity? This will permanently delete all Bank Accounts, Transactions, Goals, and Expiries. The user account will be preserved but reset to a fresh state.",
+        "All their accounts, goals, expiries and other records are deleted for good. The user stays and can start again.",
       onConfirm: async () => {
         try {
           await api.post(`/admin/users/${uid}/nuclear-purge`);
-          toast.success("Identity node sanitized: Data fragments destroyed");
+          toast.success("Data deleted");
         } catch {
-          toast.error("Critical: Purge operation failure");
+          toast.error("Could not delete the data");
         }
         setConfirmModal((prev) => ({ ...prev, isOpen: false }));
       },
@@ -151,16 +160,16 @@ export default function AdminUsersPage() {
   const hardDeleteUser = (uid: string) => {
     setConfirmModal({
       isOpen: true,
-      title: "IDENTITY NEUTRALIZATION",
+      title: "Delete this user?",
       message:
-        "DANGER: This will permanently destroy this identity and ALL associated data. This action is absolute and irreversible. Proceed with total erasure?",
+        "The user and all their data are deleted for good. This cannot be undone.",
       onConfirm: async () => {
         try {
           await api.delete(`/admin/users/${uid}`);
           setUsers((prev) => prev.filter((u) => u.id !== uid));
-          toast.success("Identity neutralized: Total erasure complete");
+          toast.success("User deleted");
         } catch {
-          toast.error("Critical: Erasure protocol failure");
+          toast.error("Could not delete the user");
         }
         setConfirmModal((prev) => ({ ...prev, isOpen: false }));
       },
@@ -170,15 +179,15 @@ export default function AdminUsersPage() {
   const enableGlobalTour = () => {
     setConfirmModal({
       isOpen: true,
-      title: "Global Protocol Reset",
+      title: "Show the tour to everyone?",
       message:
-        "This will force the 'Feature Tour' for every registered identity in the system. Are you absolutely certain? This impact is platform-wide.",
+        "Every user sees the welcome tour the next time they open the app.",
       onConfirm: async () => {
         try {
           await api.post("/admin/users/enable-tour");
-          toast.success("Feature tour enabled for all users");
+          toast.success("Everyone sees the tour again");
         } catch {
-          toast.error("Failed to enable global feature tour");
+          toast.error("Could not reset the tour");
         }
         setConfirmModal((prev) => ({ ...prev, isOpen: false }));
       },
@@ -204,8 +213,8 @@ export default function AdminUsersPage() {
   return (
     <PageContainer>
       <PageHeader
-        title="User Governance"
-        subtitle={`Commanding ${users.length} registered identities`}
+        title="Users"
+        subtitle={`${users.length} ${users.length === 1 ? "person" : "people"} besides you`}
         actions={
           <div className="flex flex-col sm:flex-row items-center gap-4 w-full sm:w-auto">
             <Button
@@ -214,214 +223,72 @@ export default function AdminUsersPage() {
               className="w-full sm:w-auto"
               leftIcon={<Zap className="size-3.5 fill-current" />}
             >
-              Global Tour Reset
+              Show tour to all
             </Button>
             <div className="relative w-full sm:w-64">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-slate-400 z-10 pointer-events-none" />
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-slate-500 dark:text-slate-400 z-10 pointer-events-none" />
               <Input
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="pl-9 h-9 text-[10px]"
-                placeholder="Search identities..."
+                className="pl-9"
+                placeholder="Search users"
               />
             </div>
           </div>
         }
       />
 
-      <div className="hidden lg:block overflow-hidden rounded-[2rem] border border-slate-100 dark:border-white/5 bg-white dark:bg-surface-dark shadow-2xl shadow-slate-200/50 dark:shadow-none">
-        <div className="overflow-x-auto overflow-y-hidden">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-slate-50 dark:bg-white/5 border-b border-slate-100 dark:border-white/5">
-                <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                  Identity
-                </th>
-                <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                  Authorization
-                </th>
-                <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                  Status
-                </th>
-                <th className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">
-                  Actions
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-white/5">
-              {filteredUsers.map((u) => (
-                <tr
-                  key={u.id}
-                  className="hover:bg-slate-50/50 dark:hover:bg-white/[0.02] transition-colors group"
+      <ListGrid>
+        {filteredUsers.map((u) => {
+          const inactive = u.status === "inactive";
+          return (
+            <ListCard
+              key={u.id}
+              icon={u.role === "admin" ? ShieldAlert : UserIcon}
+              tone={u.role === "admin" ? "violet" : "blue"}
+              title={u.displayName}
+              subtitle={u.email}
+              note={
+                <Badge
+                  tone={inactive ? "rose" : "green"}
+                  icon={inactive ? XCircle : CheckCircle2}
                 >
-                  <td className="px-6 py-6" title={u.id}>
-                    <div className="flex items-center gap-4">
-                      <div className="size-10 rounded-full bg-slate-100 dark:bg-white/5 flex items-center justify-center border border-slate-200 dark:border-white/10">
-                        <UserIcon className="size-5 text-slate-500" />
-                      </div>
-                      <div className="flex flex-col">
-                        <span className="text-sm font-black text-slate-900 dark:text-white tracking-tight">
-                          {u.displayName}
-                        </span>
-                        <span className="text-xs text-slate-500 font-medium">
-                          {u.email}
-                        </span>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="px-6 py-6">
-                    <button
-                      onClick={() => changeUserRole(u.id, u.role)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest transition-all ${
-                        u.role === "admin"
-                          ? "bg-indigo-500/10 text-indigo-500 border border-indigo-500/20"
-                          : "bg-slate-500/10 text-slate-500 border border-slate-500/20"
-                      }`}
-                    >
-                      {u.role === "admin" ? (
-                        <ShieldAlert className="size-3" />
-                      ) : (
-                        <Shield className="size-3" />
-                      )}
-                      {u.role}
-                    </button>
-                  </td>
-                  <td className="px-6 py-6">
-                    <div
-                      className={`inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest ${
-                        u.status === "inactive"
-                          ? "text-rose-500"
-                          : "text-emerald-500"
-                      }`}
-                    >
-                      {u.status === "inactive" ? (
-                        <XCircle className="size-3" />
-                      ) : (
-                        <CheckCircle2 className="size-3" />
-                      )}
-                      {u.status || "active"}
-                    </div>
-                  </td>
-                  <td className="px-6 py-6 text-right">
-                    <div className="flex items-center justify-end gap-2">
-                      <button
-                        onClick={() => resetUserTour(u.id)}
-                        className="h-8 px-3 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all bg-indigo-500/10 text-indigo-500 border border-indigo-500/20 hover:bg-indigo-500/20"
-                        title="Reset Feature Tour"
-                      >
-                        Reset Tour
-                      </button>
-                      <button
-                        onClick={() => nuclearPurgeUserData(u.id)}
-                        className="size-8 rounded-lg flex items-center justify-center transition-all bg-amber-500/10 text-amber-500 border border-amber-500/20 hover:bg-amber-500 hover:text-white"
-                        title="Nuclear Reset (Data Only)"
-                      >
-                        <Zap className="size-3.5 fill-current" />
-                      </button>
-                      <button
-                        onClick={() => hardDeleteUser(u.id)}
-                        className="size-8 rounded-lg flex items-center justify-center transition-all bg-rose-500/10 text-rose-500 border border-rose-500/20 hover:bg-rose-500 hover:text-white"
-                        title="Hard Delete (Identity + Data)"
-                      >
-                        <AlertTriangle className="size-3.5" />
-                      </button>
-                      <button
-                        onClick={() =>
-                          toggleUserStatus(u.id, u.status || "active")
-                        }
-                        className={`h-8 px-4 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all border ${
-                          u.status === "inactive"
-                            ? "bg-emerald-500 text-white border-emerald-600 shadow-lg shadow-emerald-500/20"
-                            : "bg-white dark:bg-slate-900 text-slate-500 border-slate-100 dark:border-white/5 hover:text-rose-500 hover:border-rose-500/20"
-                        }`}
-                      >
-                        {u.status === "inactive" ? "Activate" : "Deactivate"}
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Mobile-friendly card list */}
-      <div className="lg:hidden grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {filteredUsers.map((u) => (
-          <Card
-            key={u.id}
-            className="p-4 space-y-4 border-slate-100 dark:border-white/5 shadow-sm bg-white dark:bg-slate-900 rounded-[1.5rem]"
-          >
-            <div className="flex items-start justify-between">
-              <div className="flex items-center gap-3">
-                <div className="size-10 rounded-xl bg-slate-100 dark:bg-white/5 flex items-center justify-center border border-slate-200 dark:border-white/10">
-                  <UserIcon className="size-5 text-slate-500" />
-                </div>
-                <div className="flex flex-col">
-                  <span className="text-sm font-black text-slate-900 dark:text-white tracking-tight">
-                    {u.displayName}
-                  </span>
-                  <span className="text-[10px] font-bold text-slate-400 truncate max-w-[150px]">
-                    {u.email}
-                  </span>
-                </div>
-              </div>
-              <div className="flex flex-col items-end gap-1.5">
-                <div
-                  className={`px-2 py-0.5 rounded-full text-[7px] font-black uppercase tracking-widest ${u.status === "inactive" ? "bg-rose-500/10 text-rose-500 border border-rose-500/20" : "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"}`}
-                >
-                  {u.status || "active"}
-                </div>
-                <div
-                  className={`px-2 py-0.5 rounded-full text-[7px] font-black uppercase tracking-widest ${u.role === "admin" ? "bg-indigo-500/10 text-indigo-500 border border-indigo-500/20" : "bg-slate-500/10 text-slate-500 border border-slate-500/20"}`}
-                >
-                  {u.role}
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-50 dark:border-white/5">
-              <button
-                onClick={() => changeUserRole(u.id, u.role)}
-                className="flex items-center justify-center gap-2 p-2.5 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all bg-slate-50 dark:bg-white/5 text-slate-600 dark:text-slate-400 border border-slate-100 dark:border-white/5"
-              >
-                {u.role === "admin" ? (
-                  <ShieldAlert className="size-3" />
-                ) : (
-                  <Shield className="size-3" />
-                )}
-                Mod Role
-              </button>
-
-              <button
-                onClick={() => toggleUserStatus(u.id, u.status || "active")}
-                className={`p-2.5 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all border ${u.status === "inactive" ? "bg-emerald-500 text-white border-emerald-600" : "bg-white dark:bg-slate-900/50 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-white/5"}`}
-              >
-                {u.status === "inactive" ? "Activate" : "Suspend"}
-              </button>
-
-              <button
-                onClick={() => nuclearPurgeUserData(u.id)}
-                className="p-2.5 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all bg-amber-500/10 text-amber-500 border border-amber-500/20 active:bg-amber-500 active:text-white flex items-center justify-center gap-2"
-              >
-                <Zap className="size-3 fill-current" /> Reset Data
-              </button>
-
-              <button
-                onClick={() => hardDeleteUser(u.id)}
-                className="p-2.5 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all bg-rose-500/10 text-rose-500 border border-rose-500/20 active:bg-rose-500 active:text-white flex items-center justify-center gap-2"
-              >
-                <AlertTriangle className="size-3" /> Hard Delete
-              </button>
-            </div>
-          </Card>
-        ))}
-      </div>
+                  {inactive ? "Inactive" : "Active"}
+                </Badge>
+              }
+              actions={[
+                {
+                  label: u.role === "admin" ? "Make user" : "Make admin",
+                  icon: ShieldAlert,
+                  onClick: () => changeUserRole(u.id, u.role),
+                },
+                {
+                  label: inactive ? "Activate" : "Deactivate",
+                  icon: inactive ? CheckCircle2 : XCircle,
+                  onClick: () => toggleUserStatus(u.id, u.status || "active"),
+                },
+                {
+                  label: "Show tour again",
+                  icon: RotateCcw,
+                  onClick: () => resetUserTour(u.id),
+                },
+                {
+                  label: "Delete data, keep user",
+                  icon: Eraser,
+                  danger: true,
+                  onClick: () => nuclearPurgeUserData(u.id),
+                },
+              ]}
+              onDelete={() => hardDeleteUser(u.id)}
+              deleteLabel="Delete user and data"
+            />
+          );
+        })}
+      </ListGrid>
 
       {filteredUsers.length === 0 && (
-        <div className="p-20 text-center font-bold text-slate-400 uppercase tracking-widest text-xs">
-          No other identities detected in this sector
+        <div className="py-16 text-center text-sm text-slate-500 dark:text-slate-400">
+          No users found
         </div>
       )}
 

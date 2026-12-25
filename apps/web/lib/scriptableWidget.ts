@@ -15,6 +15,8 @@ export function generateScriptableWidgetCode(baseUrl: string): string {
  */
 
 const BASE_URL = "${baseUrl}";
+// Paste the token from FinEase > Settings > Mobile between the quotes.
+const TOKEN = "";
 const WIDGET_URL = \`\${BASE_URL}/api/shortcuts\`;
 
 async function createWidget() {
@@ -27,6 +29,7 @@ async function createWidget() {
   try {
     const req = new Request(WIDGET_URL);
     req.timeoutInterval = 10;
+    req.headers = { Authorization: "Bearer " + TOKEN };
     data = await req.loadJSON();
   } catch (e) {
     data = null;
@@ -49,14 +52,14 @@ async function createWidget() {
   widget.addSpacer(8);
 
   if (!data || !data.netWorthFormatted) {
-    const errorText = widget.addText("Open FinEase to Sync");
+    const errorText = widget.addText((data && data.message) || "Could not load. Try again later.");
     errorText.font = Font.mediumSystemFont(12);
     errorText.textColor = new Color("#94a3b8");
     return widget;
   }
 
   // Net Worth Section
-  const nwLabel = widget.addText("NET WORTH");
+  const nwLabel = widget.addText("Net worth");
   nwLabel.font = Font.semiboldSystemFont(8);
   nwLabel.textColor = new Color("#64748b");
 
@@ -76,7 +79,7 @@ async function createWidget() {
   const liquidCol = statsStack.addStack();
   liquidCol.layoutVertically();
 
-  const liquidLabel = liquidCol.addText("LIQUID");
+  const liquidLabel = liquidCol.addText("Cash & bank");
   liquidLabel.font = Font.semiboldSystemFont(7);
   liquidLabel.textColor = new Color("#64748b");
 
@@ -94,7 +97,7 @@ async function createWidget() {
     const expCol = statsStack.addStack();
     expCol.layoutVertically();
 
-    const expLabel = expCol.addText("NEXT EXPIRY");
+    const expLabel = expCol.addText("Next renewal");
     expLabel.font = Font.semiboldSystemFont(7);
     expLabel.textColor = new Color("#64748b");
 

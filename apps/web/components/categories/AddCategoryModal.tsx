@@ -2,8 +2,10 @@
 
 import { useState, useEffect } from "react";
 import { CheckCircle2 } from "lucide-react";
+import { PLAN_COLORS } from "@/lib/colors";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
+import { IconPicker } from "@/components/ui/IconPicker";
 import { Input } from "@/components/ui/Input";
 import { CategoryParentType } from "@repo/types";
 import toast from "react-hot-toast";
@@ -13,10 +15,10 @@ const PARENT_TYPES: {
   label: string;
   color: string;
 }[] = [
-  { value: "income", label: "Income", color: "#6366f1" },
-  { value: "needs", label: "Needs", color: "#3b82f6" },
-  { value: "savings", label: "Savings", color: "#10b981" },
-  { value: "wants", label: "Wants", color: "#f97316" },
+  { value: "income", label: "Income", color: PLAN_COLORS.income.color },
+  { value: "needs", label: "Needs", color: PLAN_COLORS.needs.color },
+  { value: "savings", label: "Savings", color: PLAN_COLORS.savings.color },
+  { value: "wants", label: "Wants", color: PLAN_COLORS.wants.color },
 ];
 
 const PRESET_COLORS = [
@@ -41,6 +43,7 @@ export interface AddCategoryModalProps {
     color: string;
     parentType?: CategoryParentType;
     type?: "expense" | "income";
+    icon?: string;
   }) => Promise<void> | void;
   category?: {
     id: string;
@@ -48,6 +51,7 @@ export interface AddCategoryModalProps {
     color: string;
     parentType?: string;
     type?: "expense" | "income";
+    icon?: string;
   } | null;
   existingCategories?: { name: string; color: string; id: string }[];
   defaultType?: "expense" | "income";
@@ -67,6 +71,7 @@ export function AddCategoryModal({
   const [color, setColor] = useState("#6366f1");
   const [type, setType] = useState<"expense" | "income">("expense");
   const [parentType, setParentType] = useState<CategoryParentType>("needs");
+  const [icon, setIcon] = useState<string | undefined>();
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -74,6 +79,7 @@ export function AddCategoryModal({
       if (category) {
         setName(category.name);
         setColor(category.color || "#6366f1");
+        setIcon(category.icon);
         const resolvedType =
           category.type ||
           (category.parentType === "income" ? "income" : "expense");
@@ -85,6 +91,7 @@ export function AddCategoryModal({
       } else {
         setName("");
         setColor("#6366f1");
+        setIcon(undefined);
         setType(defaultType);
         setParentType(
           defaultParentType || (defaultType === "income" ? "income" : "needs"),
@@ -95,7 +102,7 @@ export function AddCategoryModal({
 
   const handleSave = async () => {
     if (!name.trim()) {
-      toast.error("Category name is required");
+      toast.error("Please enter a name");
       return;
     }
 
@@ -107,7 +114,7 @@ export function AddCategoryModal({
     );
 
     if (isDuplicate) {
-      toast.error("A category with this exact name and colour already exists.");
+      toast.error("You already have this name in this colour");
       return;
     }
 
@@ -119,6 +126,7 @@ export function AddCategoryModal({
         color,
         parentType,
         type,
+        icon,
       });
       onClose();
     } catch {
@@ -132,7 +140,7 @@ export function AddCategoryModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={category ? "Edit Category" : "Add Category"}
+      title={category ? "Edit category" : "Add category"}
       maxWidth="max-w-md"
       footer={
         <div className="flex gap-2 w-full">
@@ -151,30 +159,29 @@ export function AddCategoryModal({
             className="flex-[2]"
             leftIcon={<CheckCircle2 className="w-4 h-4" />}
           >
-            {category ? "Save Changes" : "Create Category"}
+            {category ? "Save changes" : "Add category"}
           </Button>
         </div>
       }
     >
       <div className="space-y-4">
-        {/* Category Name */}
+        {/* Name */}
         <div className="space-y-1.5">
-          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-            Category Name
+          <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+            Name
           </label>
           <Input
             type="text"
             value={name}
             onChange={(e) => setName(e.target.value)}
             disabled={isSaving}
-            placeholder="e.g. Groceries, SaaS, Salary..."
-            className="h-10 text-xs"
+            placeholder="e.g. Groceries, salary"
           />
         </div>
 
         {/* Type Toggle: Expense / Income */}
         <div className="space-y-1.5">
-          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
+          <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
             Type
           </label>
           <div className="flex gap-2">
@@ -191,11 +198,9 @@ export function AddCategoryModal({
                     setParentType("needs");
                   }
                 }}
-                className={`flex-1 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all cursor-pointer ${
+                className={`flex-1 min-h-10 rounded-xl text-[13px] font-semibold capitalize transition-all cursor-pointer ${
                   type === t
-                    ? t === "income"
-                      ? "bg-emerald-500 text-white shadow-md shadow-emerald-500/25"
-                      : "bg-rose-500 text-white shadow-md shadow-rose-500/25"
+                    ? "bg-primary text-white"
                     : "bg-slate-100 dark:bg-white/5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-white/10"
                 } disabled:opacity-50`}
               >
@@ -205,10 +210,10 @@ export function AddCategoryModal({
           </div>
         </div>
 
-        {/* Budget Category (parentType) */}
+        {/* Counts as (parentType) */}
         <div className="space-y-1.5">
-          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-            Budget Category
+          <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+            Counts as
           </label>
           <div className="grid grid-cols-2 gap-2">
             {PARENT_TYPES.map((pt) => {
@@ -226,24 +231,16 @@ export function AddCategoryModal({
                       setType("expense");
                     }
                   }}
-                  className={`py-2 px-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all cursor-pointer flex items-center gap-2 ${
+                  className={`py-2 px-3 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
                     isSelected
-                      ? "text-white shadow-md"
+                      ? "border border-primary bg-primary/10 text-primary"
                       : "bg-slate-100 dark:bg-white/5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-white/10"
                   } disabled:opacity-50`}
-                  style={
-                    isSelected
-                      ? {
-                          backgroundColor: pt.color,
-                          boxShadow: `0 4px 12px ${pt.color}40`,
-                        }
-                      : {}
-                  }
                 >
                   <span
                     className="size-2 rounded-full shrink-0"
                     style={{
-                      backgroundColor: isSelected ? "white" : pt.color,
+                      backgroundColor: pt.color,
                     }}
                   />
                   {pt.label}
@@ -253,10 +250,17 @@ export function AddCategoryModal({
           </div>
         </div>
 
-        {/* Theme Colour */}
+        <IconPicker
+          value={icon}
+          name={name}
+          onChange={setIcon}
+          disabled={isSaving}
+        />
+
+        {/* Colour */}
         <div className="space-y-1.5">
-          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">
-            Theme Colour
+          <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+            Colour
           </label>
           <div className="flex items-center gap-2 flex-wrap px-1 py-1">
             {PRESET_COLORS.map((c) => (
@@ -265,7 +269,7 @@ export function AddCategoryModal({
                 type="button"
                 disabled={isSaving}
                 onClick={() => setColor(c)}
-                className="size-7 rounded-lg border-2 transition-all hover:scale-110 active:scale-95 cursor-pointer disabled:opacity-50"
+                className="size-8 rounded-lg border-2 transition-all hover:scale-110 active:scale-95 cursor-pointer disabled:opacity-50"
                 style={{
                   backgroundColor: c,
                   borderColor: color === c ? "white" : "transparent",

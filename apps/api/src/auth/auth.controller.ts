@@ -12,6 +12,7 @@ import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { SignupDto, LoginDto, ResetPasswordDto } from './dto/auth.dto';
 import { AuthGuard } from '../common/guards/auth.guard';
+import { RateLimitGuard } from '../common/guards/rate-limit.guard';
 import type { RequestWithUser } from '../common/interfaces/request.interface';
 
 @ApiTags('Auth')
@@ -20,6 +21,7 @@ export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @ApiOperation({ summary: 'Register a new user' })
+  @UseGuards(RateLimitGuard)
   @Post('signup')
   signup(@Body() data: SignupDto, @Req() req: Request) {
     const userAgent = req.headers['user-agent'];
@@ -28,6 +30,7 @@ export class AuthController {
   }
 
   @ApiOperation({ summary: 'Login and get a JWT token' })
+  @UseGuards(RateLimitGuard)
   @Post('login')
   login(@Body() data: LoginDto, @Req() req: Request) {
     const userAgent = req.headers['user-agent'];
@@ -36,6 +39,7 @@ export class AuthController {
   }
 
   @ApiOperation({ summary: 'Reset user password' })
+  @UseGuards(RateLimitGuard)
   @Post('reset-password')
   resetPassword(@Body() data: ResetPasswordDto) {
     return this.authService.resetPassword(data);
@@ -73,7 +77,8 @@ export class AuthController {
   @UseGuards(AuthGuard)
   @Get('sessions')
   async getSessions(@Req() req: RequestWithUser) {
-    return this.authService.getSessionsForUser(req.user.uid);
+    const currentToken = req.headers.authorization?.split(' ')[1];
+    return this.authService.getSessionsForUser(req.user.uid, currentToken);
   }
 
   @ApiOperation({ summary: 'Revoke a specific session' })
@@ -81,9 +86,10 @@ export class AuthController {
   @Post('sessions/revoke')
   async revokeSession(
     @Req() req: RequestWithUser,
-    @Body('token') targetToken: string,
+    @Body('id') sessionId?: string,
+    @Body('token') targetToken?: string,
   ) {
-    return this.authService.revokeSession(req.user.uid, targetToken);
+    return this.authService.revokeSession(req.user.uid, sessionId, targetToken);
   }
 
   @ApiOperation({ summary: 'Revoke all other sessions except current' })

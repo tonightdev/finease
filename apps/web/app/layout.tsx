@@ -16,7 +16,9 @@ import { GlobalLoadingBar } from "@/components/ui/GlobalLoadingBar";
 import { CommandPalette } from "@/components/ui/CommandPalette";
 import { GlobalModals } from "@/components/modals/GlobalModals";
 import { ServiceWorkerRegistration } from "@/components/providers/ServiceWorkerRegistration";
+import { DataFreshness } from "@/components/providers/DataFreshness";
 import { OfflineBanner } from "@/components/ui/OfflineBanner";
+import { ScrollToTop } from "@/components/navigation/ScrollToTop";
 import { EdgeSwipeBack } from "@/components/navigation/EdgeSwipeBack";
 
 const inter = Inter({
@@ -32,13 +34,12 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "FinEase | Architectural Wealth Management",
-  description:
-    "Comprehensive wealth management for modern investors. Track your INR assets, investments, and expenses in one secure place.",
+  title: "FinEase",
+  description: "See what you own, what you owe and where your money is going.",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
-    statusBarStyle: "black-translucent",
+    statusBarStyle: "default",
     title: "FinEase",
   },
   icons: {
@@ -48,11 +49,12 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#135bec",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#020408" },
+  ],
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   viewportFit: "cover",
 };
 
@@ -62,7 +64,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" data-scroll-behavior="smooth" suppressHydrationWarning>
       <body
         className={`${inter.variable} ${jetbrainsMono.variable} min-h-[100dvh] flex flex-col font-body bg-background-light dark:bg-background-dark text-slate-900 dark:text-slate-100 antialiased`}
       >
@@ -79,6 +81,7 @@ export default function RootLayout({
                 <OfflineBanner />
                 <SecurityProvider>
                   <ServiceWorkerRegistration />
+                  <DataFreshness />
                   <ClientHeader />
                   <CommandPalette />
                   <GlobalModals />
@@ -89,6 +92,7 @@ export default function RootLayout({
                   </main>
                   <BottomNav />
                   <PWAInstallGuide />
+                  <ScrollToTop />
                   <EdgeSwipeBack />
                 </SecurityProvider>
                 <AppToaster />

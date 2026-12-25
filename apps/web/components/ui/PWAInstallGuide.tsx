@@ -2,8 +2,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { usePathname } from "next/navigation";
-import { Share, PlusSquare, Share2, Download, X, Sparkles } from "lucide-react";
-import { Card } from "./Card";
+import { Download } from "lucide-react";
 import { Button } from "./Button";
 import { motion, AnimatePresence } from "framer-motion";
 import { haptics } from "@/lib/haptics";
@@ -147,140 +146,51 @@ export function PWAInstallGuide() {
     <AnimatePresence>
       {show && (
         <motion.div
-          initial={{ opacity: 0, y: 20, scale: 0.95 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 20, scale: 0.95 }}
-          className="fixed bottom-20 left-4 right-4 z-[100] lg:bottom-6 lg:left-auto lg:right-6 lg:w-80"
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: 20 }}
+          className="fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+5rem)] z-[60] mx-auto max-w-sm rounded-2xl border border-slate-200 bg-white p-4 shadow-xl lg:right-6 lg:bottom-6 lg:left-auto dark:border-white/10 dark:bg-slate-900"
         >
-          <Card className="bg-slate-900 border-none shadow-2xl relative overflow-hidden group">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={handleDismiss}
-              className="absolute top-2 right-2 text-slate-400 hover:text-white hover:bg-white/10 h-7 w-7 p-0 rounded-full z-[110]"
-              aria-label="Close"
-            >
-              <X className="w-4 h-4" />
-            </Button>
-
-            <div className="relative z-10 space-y-4">
-              <div className="flex items-center gap-3">
-                <div className="p-2 bg-primary/20 rounded-xl">
-                  <Download className="w-5 h-5 text-primary" />
-                </div>
-                <div>
-                  <h3 className="text-white font-black text-sm uppercase tracking-tight">
-                    Install FinEase
-                  </h3>
-                  <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">
-                    Pure Sovereign App Experience
-                  </p>
-                </div>
-              </div>
-
-              {deferredPrompt ? (
-                <div className="space-y-3 bg-white/5 p-4 rounded-2xl border border-white/5">
-                  <p className="text-[11px] font-medium text-slate-300 leading-relaxed">
-                    Install FinEase on your home screen for instantaneous 0ms
-                    launches, offline access, and haptic feedback.
-                  </p>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      onClick={handleInstallClick}
-                      className="flex-1 bg-primary hover:bg-primary/90 text-white font-black text-xs uppercase tracking-wider py-2.5 rounded-xl shadow-lg shadow-primary/25"
-                      leftIcon={<Sparkles className="w-4 h-4 text-amber-300" />}
-                    >
-                      Install App
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      onClick={handleDismiss}
-                      className="text-slate-400 hover:text-white hover:bg-white/10 font-bold text-xs uppercase tracking-wider py-2.5 px-3 rounded-xl"
-                    >
-                      Not Now
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-3 bg-white/5 p-4 rounded-2xl border border-white/5">
-                  {platform === "ios" ? (
-                    <div className="space-y-3 text-[11px] font-medium text-slate-300 leading-relaxed">
-                      <div className="flex items-start gap-3">
-                        <div className="mt-0.5 p-1 bg-white/10 rounded-lg">
-                          <Share className="w-3.5 h-3.5 text-white" />
-                        </div>
-                        <p>
-                          Tap the{" "}
-                          <span className="text-white font-bold">Share</span>{" "}
-                          button in Safari.
-                        </p>
-                      </div>
-                      <div className="flex items-start gap-3">
-                        <div className="mt-0.5 p-1 bg-white/10 rounded-lg">
-                          <PlusSquare className="w-3.5 h-3.5 text-white" />
-                        </div>
-                        <p>
-                          Scroll down and select{" "}
-                          <span className="text-white font-bold">
-                            Add to Home Screen
-                          </span>
-                          .
-                        </p>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="space-y-3 text-[11px] font-medium text-slate-300 leading-relaxed">
-                      <div className="flex items-start gap-3">
-                        <div className="mt-0.5 p-1 bg-white/10 rounded-lg">
-                          <Share2 className="w-3.5 h-3.5 text-white" />
-                        </div>
-                        <p>
-                          Tap the{" "}
-                          <span className="text-white font-bold">
-                            Menu (three dots)
-                          </span>{" "}
-                          in Chrome.
-                        </p>
-                      </div>
-                      <div className="flex items-start gap-3">
-                        <div className="mt-0.5 p-1 bg-white/10 rounded-lg">
-                          <Download className="w-3.5 h-3.5 text-white" />
-                        </div>
-                        <p>
-                          Select{" "}
-                          <span className="text-white font-bold">
-                            Install App
-                          </span>{" "}
-                          or{" "}
-                          <span className="text-white font-bold">
-                            Add to Home screen
-                          </span>
-                          .
-                        </p>
-                      </div>
-                    </div>
-                  )}
-
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={handleDismiss}
-                    className="w-full text-slate-400 hover:text-white hover:bg-white/10 font-bold text-[10px] uppercase tracking-widest py-2 rounded-xl mt-1 border border-white/5"
-                  >
-                    Got It • Don&apos;t Show Again
-                  </Button>
-                </div>
-              )}
-
-              <p className="text-[9px] text-center text-slate-500 font-bold uppercase tracking-widest">
-                Fast • Biometrics • Haptics • Offline
+          <div className="flex items-start gap-3">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary dark:text-blue-400">
+              <Download aria-hidden className="size-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Install FinEase
+              </h3>
+              <p className="mt-0.5 text-[13px] leading-relaxed text-slate-600 dark:text-slate-300">
+                {deferredPrompt ? (
+                  "Open it from your home screen like any other app."
+                ) : platform === "ios" ? (
+                  <>
+                    In Safari, tap <strong>Share</strong>, then{" "}
+                    <strong>Add to Home Screen</strong>.
+                  </>
+                ) : (
+                  <>
+                    In Chrome, tap the <strong>three dots</strong>, then{" "}
+                    <strong>Install app</strong>.
+                  </>
+                )}
               </p>
             </div>
-
-            <div className="absolute top-0 right-0 w-24 h-24 bg-primary/20 rounded-full blur-2xl -mr-12 -mt-12 group-hover:bg-primary/30 transition-all duration-700 pointer-events-none" />
-          </Card>
+          </div>
+          <div className="mt-3 flex gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={handleDismiss}
+              className="flex-1"
+            >
+              {deferredPrompt ? "Not now" : "Got it"}
+            </Button>
+            {deferredPrompt && (
+              <Button size="sm" onClick={handleInstallClick} className="flex-1">
+                Install
+              </Button>
+            )}
+          </div>
         </motion.div>
       )}
     </AnimatePresence>

@@ -49,11 +49,11 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     };
 
     const sizes = {
-      xs: "h-7 px-3 text-[9px]",
-      sm: "h-9 px-4 text-[10px]",
-      md: "h-11 px-6 text-xs",
-      lg: "h-13 px-8 text-sm",
-      xl: "h-15 px-10 text-base",
+      xs: "h-9 sm:h-8 px-3 text-xs",
+      sm: "h-10 sm:h-9 px-4 text-[13px]",
+      md: "h-11 px-5 text-sm",
+      lg: "h-12 px-6 text-sm",
+      xl: "h-14 px-8 text-base",
     };
 
     return (
@@ -61,7 +61,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         ref={ref}
         disabled={disabled || isLoading}
         className={cn(
-          "inline-flex items-center justify-center gap-2 rounded-xl font-black uppercase tracking-widest transition-all focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer select-none",
+          "inline-flex items-center justify-center gap-2 rounded-xl font-semibold whitespace-nowrap transition-all focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer select-none",
           variants[variant],
           sizes[size],
           className,

@@ -194,6 +194,20 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     }
 
     const db = this.firebaseAdmin.getFirestore();
+
+    // The timer, the cron route and several server instances can all call this.
+    // create() fails if the day is already claimed, so people get one round.
+    const day = new Date().toISOString().slice(0, 10);
+    try {
+      await db
+        .collection('notification_runs')
+        .doc(day)
+        .create({ startedAt: new Date().toISOString() });
+    } catch {
+      this.logger.log(`Daily notifications already handled for ${day}`);
+      return { processed: 0, sent: 0 };
+    }
+
     const usersSnapshot = await db
       .collection('users')
       .where('notificationsEnabled', '==', true)
@@ -202,6 +216,10 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     let processed = 0;
     let sent = 0;
     const now = new Date();
+    // These describe a slow-moving situation, so once a week is enough.
+    const isDue = (lastSent: unknown) =>
+      typeof lastSent !== 'string' ||
+      now.getTime() - new Date(lastSent).getTime() > 6.5 * 24 * 60 * 60 * 1000;
     const threeDaysFromNow = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
 
     for (const userDoc of usersSnapshot.docs) {
@@ -233,11 +251,11 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
             (expiringItems[0]?.name as string | undefined) ?? 'Item';
           const body =
             count === 1
-              ? `${firstName} is expiring soon. Check your vault.`
-              : `${firstName} and ${count - 1} other item${count > 2 ? 's are' : ' is'} expiring soon.`;
+              ? `${firstName} runs out in the next 3 days.`
+              : `${firstName} and ${count - 1} more run out in the next 3 days.`;
 
           const result = await this.sendNotification(userId, {
-            title: 'FinEase Expiry Reminder',
+            title: 'Renewal due soon',
             body,
             url: '/plans?tab=Expiries',
           });
@@ -278,8 +296,8 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
 
         if (daysSinceReset === 1 || daysSinceReset === 2) {
           const res = await this.sendNotification(userId, {
-            title: 'Fiscal Cycle Reset 📊',
-            body: 'Your new financial cycle started recently. Check in with your 60-second Wealth Pulse to update balances and track net worth growth!',
+            title: 'New month, new balances',
+            body: 'Update your bank and cash balances to see how your net worth moved.',
             url: '/dashboard?action=wealth-pulse',
           });
           if (res.success) {
@@ -288,9 +306,9 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
           }
         } else if (daysUntilReset === 2 || daysUntilReset === 3) {
           const res = await this.sendNotification(userId, {
-            title: 'Fiscal Cycle Ending Soon ⏳',
-            body: `Your financial cycle wraps up in ${daysUntilReset} days. Time to review your expenses, settle pending entries, and keep your budget on target!`,
-            url: '/reports',
+            title: 'Your month ends soon',
+            body: `${daysUntilReset} days left. See how your money moved this month.`,
+            url: '/reports?tab=trajectory',
           });
           if (res.success) {
             sent++;
@@ -342,9 +360,9 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
           if (weekExpense > 0 || weekIncome > 0) {
             const saved = weekIncome - weekExpense;
             const res = await this.sendNotification(userId, {
-              title: 'FinEase Weekly Digest',
+              title: 'Your week',
               body: `This week: ${weekIncome > 0 ? `Rs.${Math.round(weekIncome).toLocaleString('en-IN')} in, ` : ''}Rs.${Math.round(weekExpense).toLocaleString('en-IN')} spent. ${saved >= 0 ? `Saved Rs.${Math.round(saved).toLocaleString('en-IN')}.` : `Overspent by Rs.${Math.round(-saved).toLocaleString('en-IN')}.`}`,
-              url: '/reports',
+              url: '/reports?tab=trajectory',
             });
             if (res.success) {
               sent++;
@@ -369,11 +387,14 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
           .get();
 
         const activeAccounts = accountsSnap.docs
-          .map((d) => d.data() as Record<string, unknown>)
-          .filter((a) => !a.deletedAt && !a.isClosed);
+          .map((d): Record<string, unknown> => ({ ...d.data(), id: d.id }))
+          .filter(
+            (a) => !a.deletedAt && !a.isClosed && !a.excludeFromAnalytics,
+          );
+        const countedIds = new Set(activeAccounts.map((a) => a.id));
 
         const assets = activeAccounts
-          .filter((a) => a.type !== 'debt')
+          .filter((a) => a.type !== 'debt' && a.type !== 'card')
           .reduce((s: number, a) => s + Math.max(0, Number(a.balance) || 0), 0);
         const debts = activeAccounts
           .filter((a) => a.type === 'debt' || a.type === 'card')
@@ -403,8 +424,8 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
             highestMilestone.amount > lastNotifiedMilestone
           ) {
             const res = await this.sendNotification(userId, {
-              title: 'Milestone Unlocked! 🎉',
-              body: `Your net worth just crossed ${highestMilestone.label}! Keep the momentum going.`,
+              title: 'Milestone reached 🎉',
+              body: `Your net worth just crossed ${highestMilestone.label}.`,
               url: '/dashboard',
             });
             if (res.success) {
@@ -439,7 +460,16 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
         const monthlyExpenses = txSnap.docs
           .map((d) => d.data() as Record<string, unknown>)
           .filter((t) => {
-            if (t.deletedAt) return false;
+            const metadata = t.metadata as Record<string, unknown> | undefined;
+            // A corrected balance is not money spent.
+            if (
+              t.deletedAt ||
+              t.category === 'Valuation Adjustment' ||
+              metadata?.isSystemAdjustment ||
+              !countedIds.has(t.accountId)
+            ) {
+              return false;
+            }
             return (
               t.type === 'expense' &&
               new Date(t.date as string) >= thirtyDaysAgo
@@ -449,15 +479,18 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
 
         if (monthlyExpenses > 0 && liquidBalance > 0) {
           const runway = liquidBalance / monthlyExpenses;
-          if (runway < 3) {
+          if (runway < 3 && isDue(userData.lastRunwayAlertAt)) {
             const res = await this.sendNotification(userId, {
-              title: 'Emergency Fund Alert',
-              body: `Liquid reserves cover only ${runway.toFixed(1)} months of expenses. Safe minimum is 3 months. Consider building your buffer.`,
-              url: '/reports',
+              title: 'Your cash is running low',
+              body: `Cash and bank cover ${runway.toFixed(1)} months of spending. Aim for at least 3.`,
+              url: '/dashboard',
             });
             if (res.success) {
               sent++;
               notificationSent = true;
+              await userDoc.ref.update({
+                lastRunwayAlertAt: now.toISOString(),
+              });
             }
           }
         }
@@ -494,17 +527,18 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
           return amountProgress < timeProgress * 0.85;
         });
 
-        if (behindGoal) {
+        if (behindGoal && isDue(userData.lastGoalAlertAt)) {
           const targetAmount = Number(behindGoal.targetAmount) || 1;
           const currentAmount = Number(behindGoal.currentAmount) || 0;
           const pct = ((currentAmount / targetAmount) * 100).toFixed(0);
           const res = await this.sendNotification(userId, {
-            title: 'Goal Falling Behind',
-            body: `${(behindGoal.name as string) || 'Goal'} is at ${pct}% — behind schedule. A top-up now keeps you on track.`,
+            title: 'A goal is behind',
+            body: `${(behindGoal.name as string) || 'Goal'} is at ${pct}%, behind plan. Add money to catch up.`,
             url: '/plans?tab=Goals',
           });
           if (res.success) {
             sent++;
+            await userDoc.ref.update({ lastGoalAlertAt: now.toISOString() });
           }
         }
       } catch (goalErr) {

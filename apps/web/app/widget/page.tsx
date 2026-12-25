@@ -29,6 +29,7 @@ function WidgetContent() {
   const size = searchParams.get("size") || "medium"; // 'small' | 'medium' | 'large'
   const [data, setData] = useState<WidgetData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [lastRefreshed, setLastRefreshed] = useState<Date>(new Date());
 
   const fetchData = async () => {
@@ -37,10 +38,11 @@ function WidgetContent() {
         typeof window !== "undefined"
           ? localStorage.getItem("finease_token")
           : null;
-      const url = token
-        ? `/api/shortcuts?token=${encodeURIComponent(token)}`
-        : `/api/shortcuts`;
-      const res = await fetch(url);
+      // Sent as a header: addresses end up in logs and browser history.
+      const res = await fetch("/api/shortcuts", {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      setFailed(!res.ok);
       if (res.ok) {
         const json = await res.json();
         setData(json);
@@ -48,6 +50,7 @@ function WidgetContent() {
       }
     } catch (e) {
       console.warn("Failed to fetch widget stats:", e);
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -79,23 +82,18 @@ function WidgetContent() {
             <div className="size-6 rounded-lg bg-primary text-white flex items-center justify-center shadow-xs">
               <Sparkles className="size-3.5" />
             </div>
-            <span className="text-[11px] font-black uppercase tracking-wider text-slate-200">
-              FinEase
-            </span>
+            <span className="text-xs font-bold text-slate-200">FinEase</span>
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="flex items-center gap-1 text-[8px] font-black text-emerald-400 uppercase tracking-widest bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-              <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              LIVE
-            </span>
             <button
               onClick={fetchData}
-              className="text-slate-400 hover:text-white transition-colors"
+              className="flex size-9 items-center justify-center text-slate-400 hover:text-white"
               title="Refresh"
+              aria-label="Refresh"
             >
               <RefreshCw
-                className={`size-3 ${loading ? "animate-spin" : ""}`}
+                className={`size-4 ${loading ? "animate-spin" : ""}`}
               />
             </button>
           </div>
@@ -103,13 +101,13 @@ function WidgetContent() {
 
         {/* Body Content */}
         <div className="my-3 space-y-3 relative z-10">
-          {/* Net Worth Pillar */}
+          {/* Net worth Pillar */}
           <div>
-            <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block leading-none mb-1">
-              Net Worth
+            <span className="text-xs font-semibold text-slate-400 block leading-none mb-1">
+              Net worth
             </span>
-            <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight tabular-nums leading-none">
-              {loading && !data ? "₹..." : data?.netWorthFormatted || "₹0"}
+            <h2 className="text-2xl sm:text-3xl font-bold text-white tracking-tight tabular-nums leading-none">
+              {data?.netWorthFormatted ?? (loading ? "₹..." : "—")}
             </h2>
           </div>
 
@@ -119,14 +117,10 @@ function WidgetContent() {
               <div className="bg-white/5 rounded-xl p-2.5 border border-white/5">
                 <div className="flex items-center gap-1 text-slate-400 mb-0.5">
                   <Wallet className="size-3 text-emerald-400" />
-                  <span className="text-[8px] font-black uppercase tracking-wider">
-                    Liquid
-                  </span>
+                  <span className="text-xs font-bold">Cash & bank</span>
                 </div>
-                <p className="text-xs font-black text-emerald-400 tabular-nums">
-                  {loading && !data
-                    ? "₹..."
-                    : data?.liquidReservesFormatted || "₹0"}
+                <p className="text-xs font-bold text-emerald-400 tabular-nums">
+                  {data?.liquidReservesFormatted ?? (loading ? "₹..." : "—")}
                 </p>
               </div>
 
@@ -139,14 +133,16 @@ function WidgetContent() {
                         : "text-amber-400"
                     }`}
                   />
-                  <span className="text-[8px] font-black uppercase tracking-wider truncate">
-                    Next Expiry
+                  <span className="text-xs font-bold truncate">
+                    Next renewal
                   </span>
                 </div>
-                <p className="text-xs font-black text-white truncate">
+                <p className="text-xs font-bold text-white truncate">
                   {nextExpiry
-                    ? `${nextExpiry.name} (${nextExpiry.daysLeft}d)`
-                    : "All Clear"}
+                    ? `${nextExpiry.name}, ${nextExpiry.daysLeft} days`
+                    : data
+                      ? "Nothing soon"
+                      : "—"}
                 </p>
               </div>
             </div>
@@ -154,28 +150,30 @@ function WidgetContent() {
         </div>
 
         {/* Footer Actions */}
-        <div className="pt-2 border-t border-white/5 flex items-center justify-between text-slate-400 relative z-10 text-[9px] font-bold">
-          <span className="text-slate-500 uppercase tracking-wider">
-            {lastRefreshed.toLocaleTimeString([], {
-              hour: "2-digit",
-              minute: "2-digit",
-            })}
+        <div className="pt-2 border-t border-white/5 flex items-center justify-between text-slate-400 relative z-10 text-xs font-bold">
+          <span className="text-slate-500">
+            {failed
+              ? "Not updated"
+              : lastRefreshed.toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
           </span>
 
           <div className="flex items-center gap-2">
             <Link
               href="/dashboard?action=wealth-pulse"
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary/20 text-primary-light hover:bg-primary/30 transition-colors uppercase tracking-wider text-[8px] font-black"
+              className="flex items-center gap-1 px-2.5 py-2 rounded-lg bg-primary/20 text-primary-light hover:bg-primary/30 transition-colors text-xs font-bold"
             >
               <Plus className="size-3" />
-              Pulse
+              Update
             </Link>
             <Link
               href="/dashboard"
-              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 transition-colors uppercase tracking-wider text-[8px]"
+              className="flex items-center gap-1 px-2 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 transition-colors text-xs"
             >
               <ExternalLink className="size-3" />
-              App
+              Open
             </Link>
           </div>
         </div>

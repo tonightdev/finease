@@ -7,6 +7,25 @@ import {
 import { FirebaseAdminService } from '../common/services/firebase-admin.service';
 import { Transaction, Account, FinancialGoal } from '@repo/types';
 import { ActivityLogService } from '../common/services/activity-log.service';
+import { parseAmount, parseDate } from '../common/validation';
+import {
+  loanTotal,
+  nextOccurrence,
+  openingBalance,
+  replayLedger,
+  resolveBase,
+} from './ledger';
+import type { LedgerBase, LedgerResult } from './ledger';
+
+const COUNTED_STATUSES = ['completed', 'approved'];
+const TRANSACTION_TYPES = ['income', 'expense', 'transfer'];
+const TRANSACTION_STATUSES = [
+  'pending',
+  'approved',
+  'rejected',
+  'pending_confirmation',
+  'completed',
+];
 
 // =============================================================================
 // TransactionsService
@@ -39,25 +58,77 @@ export class TransactionsService {
   // Helpers
   // ---------------------------------------------------------------------------
 
-  /** Returns the next occurrence date based on a recurring frequency. */
-  private calculateNextDate(currentDate: string, frequency: string): string {
-    const date = new Date(currentDate);
-    switch (frequency) {
-      case 'daily':
-        date.setDate(date.getDate() + 1);
-        break;
-      case 'weekly':
-        date.setDate(date.getDate() + 7);
-        break;
-      case 'yearly':
-        date.setFullYear(date.getFullYear() + 1);
-        break;
-      case 'monthly':
-      default:
-        date.setMonth(date.getMonth() + 1);
-        break;
+  /** A transfer can go to an account or to a goal; both must belong to the user. */
+  private async assertDestinationOwned(
+    destinationId: string,
+    userId: string,
+  ): Promise<void> {
+    const [accountDoc, goalDoc] = await Promise.all([
+      this.db.collection(this.accountsCollection).doc(destinationId).get(),
+      this.db.collection(this.goalsCollection).doc(destinationId).get(),
+    ]);
+    const doc = [accountDoc, goalDoc].find(
+      (d) => d.exists && !d.data()?.deletedAt,
+    );
+    if (!doc) throw new NotFoundException('Destination account not found');
+    if (doc.data()?.userId !== userId) {
+      throw new ForbiddenException('Access denied to destination account');
     }
-    return date.toISOString();
+  }
+
+  private async assertAccountOwned(
+    accountId: string,
+    userId: string,
+  ): Promise<void> {
+    const doc = await this.db
+      .collection(this.accountsCollection)
+      .doc(accountId)
+      .get();
+    if (!doc.exists || doc.data()?.deletedAt) {
+      throw new NotFoundException('Source account not found');
+    }
+    if (doc.data()?.userId !== userId) {
+      throw new ForbiddenException('Access denied to source account');
+    }
+  }
+
+  private validateFields(tx: Partial<Transaction>): void {
+    if (tx.type !== undefined && !TRANSACTION_TYPES.includes(tx.type)) {
+      throw new BadRequestException('Unknown transaction type');
+    }
+    if (tx.status !== undefined && !TRANSACTION_STATUSES.includes(tx.status)) {
+      throw new BadRequestException('Unknown transaction status');
+    }
+    if (tx.date !== undefined) parseDate(tx.date, 'Date');
+    if (tx.toAccountId && tx.toAccountId === tx.accountId) {
+      throw new BadRequestException(
+        'Source and destination accounts must be different',
+      );
+    }
+  }
+
+  private parseTransactionAmounts(tx: Partial<Transaction>) {
+    const amount = parseAmount(tx.amount, 'Amount', { min: 0.01 });
+    const interestAmount = tx.interestAmount
+      ? parseAmount(tx.interestAmount, 'Interest', { min: 0 })
+      : 0;
+    if (interestAmount > amount) {
+      throw new BadRequestException(
+        `Interest portion (₹${interestAmount}) cannot be greater than total amount (₹${amount})`,
+      );
+    }
+    return { amount, interestAmount };
+  }
+
+  /** Recalculates every listed account and goal, skipping blanks and repeats. */
+  private async recalculateAffected(
+    ids: (string | undefined | null)[],
+  ): Promise<void> {
+    for (const id of new Set(ids)) {
+      if (!id) continue;
+      await this.recalculateBalances(id);
+      await this.recalculateGoalProgress(id);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -112,30 +183,17 @@ export class TransactionsService {
       throw new BadRequestException('userId is required');
     }
 
-    // IDOR / BOLA Prevention: Verify source account ownership
-    const sourceAccDoc = await this.db
-      .collection(this.accountsCollection)
-      .doc(transaction.accountId)
-      .get();
-    if (!sourceAccDoc.exists || sourceAccDoc.data()?.deletedAt) {
-      throw new NotFoundException('Source account not found');
-    }
-    if (sourceAccDoc.data()?.userId !== transaction.userId) {
-      throw new ForbiddenException('Access denied to source account');
-    }
+    this.validateFields(transaction);
+    const { amount, interestAmount } =
+      this.parseTransactionAmounts(transaction);
 
-    // IDOR / BOLA Prevention: If destination account provided, verify destination ownership
+    // The user must own both ends of the transaction.
+    await this.assertAccountOwned(transaction.accountId, transaction.userId);
     if (transaction.toAccountId) {
-      const destAccDoc = await this.db
-        .collection(this.accountsCollection)
-        .doc(transaction.toAccountId)
-        .get();
-      if (!destAccDoc.exists || destAccDoc.data()?.deletedAt) {
-        throw new NotFoundException('Destination account not found');
-      }
-      if (destAccDoc.data()?.userId !== transaction.userId) {
-        throw new ForbiddenException('Access denied to destination account');
-      }
+      await this.assertDestinationOwned(
+        transaction.toAccountId,
+        transaction.userId,
+      );
     }
 
     const txRef = this.collection.doc();
@@ -150,13 +208,17 @@ export class TransactionsService {
       transaction.status ??
       (transaction.isAutomated ? 'pending_confirmation' : 'completed');
 
-    const amount = Number(transaction.amount) || 0;
-    const interestAmount = Number(transaction.interestAmount) || 0;
-    this.validateInterestAmount(amount, interestAmount);
+    // Fix the opening totals before history changes underneath them.
+    await this.ensureLedgerBases([
+      transaction.accountId,
+      transaction.toAccountId,
+    ]);
 
     await txRef.set({
       ...transaction,
       id: txRef.id,
+      amount,
+      interestAmount,
       type: effectiveType,
       status,
       date: transaction.date ?? new Date().toISOString(),
@@ -164,12 +226,11 @@ export class TransactionsService {
     });
 
     // Trigger recalculation after persisting.
-    if (status === 'completed' || status === 'approved') {
-      await this.recalculateBalances(transaction.accountId);
-      if (transaction.toAccountId) {
-        await this.recalculateBalances(transaction.toAccountId);
-        await this.recalculateGoalProgress(transaction.toAccountId);
-      }
+    if (COUNTED_STATUSES.includes(status)) {
+      await this.recalculateAffected([
+        transaction.accountId,
+        transaction.toAccountId,
+      ]);
     }
 
     // Log the activity
@@ -193,37 +254,14 @@ export class TransactionsService {
     const oldTx = await this.findOne(id, userId);
     const txRef = this.collection.doc(id);
 
-    // IDOR / BOLA Prevention: Verify new account ownership if changing accountId
     if (updateData.accountId && updateData.accountId !== oldTx.accountId) {
-      const sourceAccDoc = await this.db
-        .collection(this.accountsCollection)
-        .doc(updateData.accountId)
-        .get();
-      if (!sourceAccDoc.exists || sourceAccDoc.data()?.deletedAt) {
-        throw new NotFoundException('Target account not found');
-      }
-      if (sourceAccDoc.data()?.userId !== oldTx.userId) {
-        throw new ForbiddenException('Access denied to target account');
-      }
+      await this.assertAccountOwned(updateData.accountId, oldTx.userId);
     }
-
-    // IDOR / BOLA Prevention: Verify new destination account ownership if changing toAccountId
     if (
       updateData.toAccountId &&
       updateData.toAccountId !== oldTx.toAccountId
     ) {
-      const destAccDoc = await this.db
-        .collection(this.accountsCollection)
-        .doc(updateData.toAccountId)
-        .get();
-      if (!destAccDoc.exists || destAccDoc.data()?.deletedAt) {
-        throw new NotFoundException('Target destination account not found');
-      }
-      if (destAccDoc.data()?.userId !== oldTx.userId) {
-        throw new ForbiddenException(
-          'Access denied to target destination account',
-        );
-      }
+      await this.assertDestinationOwned(updateData.toAccountId, oldTx.userId);
     }
 
     // Re-evaluate whether this is a transfer based on merged state.
@@ -233,42 +271,36 @@ export class TransactionsService {
         : (updateData.type ?? oldTx.type);
 
     const mergedTx = { ...oldTx, ...updateData };
-    this.validateInterestAmount(
-      Number(mergedTx.amount),
-      Number(mergedTx.interestAmount),
-    );
+    this.validateFields(mergedTx);
+    const { amount, interestAmount } = this.parseTransactionAmounts(mergedTx);
 
     // Mass assignment prevention: Strip immutable and sensitive fields
     const sanitizedUpdate = { ...updateData };
     delete sanitizedUpdate.id;
     delete sanitizedUpdate.userId;
+    delete sanitizedUpdate.deletedAt;
+    delete sanitizedUpdate.balanceAfter;
+    delete sanitizedUpdate.toBalanceAfter;
     delete (sanitizedUpdate as Record<string, unknown>).createdAt;
+
+    const affected = [
+      oldTx.accountId,
+      oldTx.toAccountId,
+      updateData.accountId,
+      updateData.toAccountId,
+    ];
+    await this.ensureLedgerBases(affected);
 
     await txRef.update({
       ...sanitizedUpdate,
+      amount,
+      interestAmount,
       type: effectiveType,
       lastSyncedAt: new Date().toISOString(),
     });
 
     // Recalculate all accounts that were or are now involved.
-    const affectedAccounts = new Set<string>([
-      ...([oldTx.accountId, oldTx.toAccountId].filter(Boolean) as string[]),
-      ...([updateData.accountId, updateData.toAccountId].filter(
-        Boolean,
-      ) as string[]),
-    ]);
-    const affectedGoals = new Set<string>([
-      ...([oldTx.toAccountId, updateData.toAccountId].filter(
-        Boolean,
-      ) as string[]),
-    ]);
-
-    for (const accId of affectedAccounts) {
-      await this.recalculateBalances(accId);
-    }
-    for (const goalId of affectedGoals) {
-      await this.recalculateGoalProgress(goalId);
-    }
+    await this.recalculateAffected(affected);
 
     const updatedTx = await this.findOne(id, userId);
 
@@ -289,17 +321,14 @@ export class TransactionsService {
 
   async remove(id: string, userId?: string): Promise<void> {
     const txData = await this.findOne(id, userId);
+    await this.ensureLedgerBases([txData.accountId, txData.toAccountId]);
 
     await this.collection
       .doc(id)
       .update({ deletedAt: new Date().toISOString() });
 
-    if (txData.status === 'completed' || txData.status === 'approved') {
-      await this.recalculateBalances(txData.accountId);
-      if (txData.toAccountId) {
-        await this.recalculateBalances(txData.toAccountId);
-        await this.recalculateGoalProgress(txData.toAccountId);
-      }
+    if (COUNTED_STATUSES.includes(txData.status)) {
+      await this.recalculateAffected([txData.accountId, txData.toAccountId]);
     }
 
     // Log the activity
@@ -313,20 +342,36 @@ export class TransactionsService {
     });
   }
 
+  /**
+   * Clears an account's own history when the account is deleted.
+   *
+   * Transfers to another live account or goal are kept: that money really did
+   * arrive there, and removing the record would take it away again.
+   */
   async removeByAccountId(accountId: string): Promise<void> {
     const snapshot = await this.collection
       .where('accountId', '==', accountId)
       .where('deletedAt', '==', null)
       .get();
 
-    const batch = this.db.batch();
+    const removable = snapshot.docs.filter(
+      (doc) => !(doc.data() as Transaction).toAccountId,
+    );
     const now = new Date().toISOString();
-    snapshot.docs.forEach((doc) => batch.update(doc.ref, { deletedAt: now }));
-    await batch.commit();
+    for (let i = 0; i < removable.length; i += 400) {
+      const batch = this.db.batch();
+      removable
+        .slice(i, i + 400)
+        .forEach((doc) => batch.update(doc.ref, { deletedAt: now }));
+      await batch.commit();
+    }
   }
 
   async confirm(id: string, userId?: string): Promise<Transaction> {
     const txData = await this.findOne(id, userId);
+    // Confirming twice must not schedule the next occurrence twice.
+    if (COUNTED_STATUSES.includes(txData.status)) return txData;
+    await this.ensureLedgerBases([txData.accountId, txData.toAccountId]);
     const batch = this.db.batch();
 
     batch.update(this.collection.doc(id), { status: 'completed' });
@@ -335,7 +380,7 @@ export class TransactionsService {
     if (txData.isAutomated && txData.frequency) {
       const remaining = Number(txData.recurringCount);
       if (!isNaN(remaining) && remaining > 1) {
-        const nextDate = this.calculateNextDate(txData.date, txData.frequency);
+        const nextDate = nextOccurrence(txData.date, txData.frequency);
         const existing = await this.collection
           .where('userId', '==', txData.userId)
           .where('accountId', '==', txData.accountId)
@@ -359,11 +404,7 @@ export class TransactionsService {
 
     await batch.commit();
 
-    await this.recalculateBalances(txData.accountId);
-    if (txData.toAccountId) {
-      await this.recalculateBalances(txData.toAccountId);
-      await this.recalculateGoalProgress(txData.toAccountId);
-    }
+    await this.recalculateAffected([txData.accountId, txData.toAccountId]);
     const updatedTx = { ...txData, status: 'completed' } as Transaction;
 
     // Log the activity
@@ -381,176 +422,135 @@ export class TransactionsService {
     return updatedTx;
   }
 
+  /** Completed transactions touching an account, as source or destination. */
+  private async loadHistory(accountId: string): Promise<Transaction[]> {
+    const [asSource, asDestination] = await Promise.all(
+      ['accountId', 'toAccountId'].map((field) =>
+        this.collection
+          .where(field, '==', accountId)
+          .where('deletedAt', '==', null)
+          .where('status', 'in', COUNTED_STATUSES)
+          .get(),
+      ),
+    );
+    const byId = new Map<string, Transaction>();
+    [...(asSource?.docs ?? []), ...(asDestination?.docs ?? [])].forEach((doc) =>
+      byId.set(doc.id, { ...doc.data(), id: doc.id } as Transaction),
+    );
+    return [...byId.values()];
+  }
+
+  /** The account's position worked out from its history, without saving it. */
+  async readLedger(
+    account: Account,
+  ): Promise<LedgerResult & { base: LedgerBase; txs: Transaction[] }> {
+    const txs = await this.loadHistory(account.id);
+    const base = resolveBase(account, txs);
+    return { ...replayLedger(account, base, txs), base, txs };
+  }
+
   /**
-   * Validates that the interest portion of a transaction is not greater than the total amount.
-   * Throws BadRequestException if validation fails.
+   * Saves the opening position of accounts that do not have one yet.
+   * Must run BEFORE a transaction is added, changed or removed.
    */
-  private validateInterestAmount(amount: number, interestAmount?: number) {
-    if (
-      interestAmount !== undefined &&
-      interestAmount !== null &&
-      interestAmount > amount
-    ) {
-      throw new BadRequestException(
-        `Interest portion (₹${interestAmount}) cannot be greater than total amount (₹${amount})`,
-      );
+  private async ensureLedgerBases(
+    accountIds: (string | undefined | null)[],
+  ): Promise<void> {
+    for (const id of new Set(accountIds)) {
+      if (!id) continue;
+      const ref = this.db.collection(this.accountsCollection).doc(id);
+      const doc = await ref.get();
+      if (!doc.exists) {
+        await this.ensureGoalBase(id);
+        continue;
+      }
+      const acc = { ...doc.data(), id } as Account;
+      const isMissing =
+        acc.initialAmount == null ||
+        (acc.type === 'investment' && acc.investedBase == null) ||
+        (acc.type === 'debt' &&
+          (acc.repaidBase == null || acc.interestBase == null));
+      if (!isMissing) continue;
+      const txs = await this.loadHistory(id);
+      const base = resolveBase(acc, txs);
+      await ref.update(this.basePatch(acc, base, txs.length > 0));
     }
+  }
+
+  private async ensureGoalBase(goalId: string): Promise<void> {
+    const ref = this.db.collection(this.goalsCollection).doc(goalId);
+    const doc = await ref.get();
+    const goal = doc.data() as FinancialGoal | undefined;
+    if (!goal || goal.initialAmount != null) return;
+    const transferred = (await this.loadHistory(goalId)).reduce(
+      (sum, tx) => sum + (Number(tx.amount) || 0),
+      0,
+    );
+    await ref.update({
+      initialAmount: (Number(goal.currentAmount) || 0) - transferred,
+    });
+  }
+
+  private basePatch(
+    acc: Account,
+    base: LedgerBase,
+    hasTransactions: boolean,
+  ): Partial<Account> {
+    const patch: Partial<Account> = {};
+    if (acc.initialAmount == null) {
+      patch.initialAmount =
+        acc.type === 'debt'
+          ? loanTotal(acc)
+          : openingBalance(acc, base, hasTransactions);
+    }
+    if (acc.type === 'investment') patch.investedBase = base.investedBase;
+    if (acc.type === 'debt') {
+      patch.repaidBase = base.repaidBase;
+      patch.interestBase = base.interestBase;
+    }
+    return patch;
   }
 
   /**
    * RECALCULATION ENGINE
    *
-   * Replays the full chronological transaction history for an account starting from
-   * its initialAmount, ensuring the balance summary is mathematically consistent.
+   * Replays the account's history from its opening position (see ledger.ts) and
+   * saves the result. Safe to run any number of times.
    */
   public async recalculateBalances(accountId: string): Promise<void> {
     const accRef = this.db.collection(this.accountsCollection).doc(accountId);
     const accDoc = await accRef.get();
     if (!accDoc.exists) return;
 
-    const acc = accDoc.data() as Account;
-
-    // 1. DATA FETCHING: Get all transactions involving this account
-    const [asSourceSnap, asDestSnap] = await Promise.all([
-      this.collection
-        .where('accountId', '==', accountId)
-        .where('deletedAt', '==', null)
-        .where('status', 'in', ['completed', 'approved'])
-        .get(),
-      this.collection
-        .where('toAccountId', '==', accountId)
-        .where('deletedAt', '==', null)
-        .where('status', 'in', ['completed', 'approved'])
-        .get(),
-    ]);
-
-    // 2. MERGE & SORT: De-duplicate (transfers) and order chronologically
-    const txMap = new Map<string, Transaction>();
-    [...asSourceSnap.docs, ...asDestSnap.docs].forEach((doc) => {
-      txMap.set(doc.id, { id: doc.id, ...doc.data() } as Transaction);
-    });
-
-    const txs = Array.from(txMap.values()).sort(
-      (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
-    );
-
-    // 3. STATE INITIALIZATION
-    // Use initialAmount from creation; legacy accounts without it use 0 or current balance.
-    let balance: number;
-    let repaidCapital = 0; // Principal repaid (for debt)
-    let burnedInterest = 0; // Total interest paid (for debt)
-
-    if (acc.type === 'debt') {
-      const totalLoan = Number(acc.initialAmount) || 0;
-      if (txs.length === 0) {
-        repaidCapital = Number(acc.repaidCapital) || 0;
-        burnedInterest = Number(acc.burnedInterest) || 0;
-        balance = -Math.max(0, totalLoan - repaidCapital);
-      } else {
-        balance = -totalLoan;
-      }
-    } else if (acc.initialAmount !== undefined && acc.initialAmount !== null) {
-      balance = Number(acc.initialAmount);
-    } else {
-      balance = txs.length > 0 ? 0 : Number(acc.balance) || 0;
-    }
-
-    let invested =
-      acc.investedAmount !== undefined && acc.investedAmount !== null
-        ? Number(acc.investedAmount)
-        : acc.type === 'investment' && acc.initialAmount !== undefined
-          ? Number(acc.initialAmount)
-          : balance;
-
-    const batch = this.db.batch();
-
-    // 4. TRANSACTION REPLAY LOOP
-    for (const tx of txs) {
-      const amount = Number(tx.amount);
-
-      if (tx.accountId === accountId) {
-        /**
-         * ACTION: Account is the SOURCE (Money leaving or spending)
-         */
-        if (tx.type === 'income') {
-          // Special Case: Incomes usually go INTO accounts, but here it's sourced from this account.
-          // This often handles balance syncs or adjustments.
-          const isSync = tx.metadata?.isBalanceSync;
-
-          if (acc.type === 'investment' && isSync) {
-            balance = amount; // Absolute market valuation sync
-          } else if (acc.type === 'card') {
-            balance -= amount; // Spending on a card increases debt
-          } else {
-            balance += amount; // Standard income credit
-          }
-        } else {
-          // Standard EXIT flow (Expense or Transfer Out)
-          if (acc.type === 'card') {
-            balance -= amount; // Card spending
-          } else {
-            balance -= amount;
-            if (acc.type === 'investment') invested -= amount;
-          }
-        }
-
-        batch.update(this.collection.doc(tx.id), { balanceAfter: balance });
-      } else if (tx.toAccountId === accountId) {
-        /**
-         * ACTION: Account is the DESTINATION (Money arriving or being repaid)
-         */
-        if (acc.type === 'debt' || acc.type === 'card') {
-          // Repayment logic: Split payment into principal vs interest
-          const interest = Number(tx.interestAmount) || 0;
-          const principal = amount - interest;
-
-          balance += principal; // Reduces debt (moves balance toward 0)
-
-          if (acc.type === 'debt') {
-            repaidCapital += principal;
-            burnedInterest += interest;
-          }
-        } else {
-          // Standard arrival
-          balance += amount;
-          // Only explicit transfers into investments affect the "Invested Amount" (cost basis)
-          if (acc.type === 'investment' && tx.type === 'transfer') {
-            invested += amount;
-          }
-        }
-
-        batch.update(this.collection.doc(tx.id), { toBalanceAfter: balance });
-      }
-    }
-
-    // 5. FINAL ACCOUNT UPDATE
-    const round2 = (num: number) =>
-      Math.round((num + Number.EPSILON) * 100) / 100;
+    const acc = { ...accDoc.data(), id: accountId } as Account;
+    const ledger = await this.readLedger(acc);
 
     const accUpdate: Partial<Account> = {
-      balance: round2(balance),
+      balance: ledger.balance,
       lastSyncedAt: new Date().toISOString(),
+      ...this.basePatch(acc, ledger.base, ledger.txs.length > 0),
     };
-
-    if (acc.type === 'investment') accUpdate.investedAmount = round2(invested);
+    if (acc.type === 'investment') accUpdate.investedAmount = ledger.invested;
     if (acc.type === 'debt') {
-      if (txs.length > 0) {
-        accUpdate.repaidCapital = round2(repaidCapital);
-        accUpdate.burnedInterest = round2(burnedInterest);
-      } else {
-        accUpdate.repaidCapital = round2(Number(acc.repaidCapital) || 0);
-        accUpdate.burnedInterest = round2(Number(acc.burnedInterest) || 0);
-      }
+      accUpdate.repaidCapital = ledger.repaid;
+      accUpdate.burnedInterest = ledger.interest;
     }
 
-    // Apply manual valuation adjustments if present
-    if (acc.valuationAdjustment) {
-      balance += Number(acc.valuationAdjustment);
-      accUpdate.balance = round2(balance);
+    // Only write the transactions whose running balance really changed.
+    const txById = new Map(ledger.txs.map((tx) => [tx.id, tx]));
+    const changed = ledger.stamps.filter(
+      (stamp) => txById.get(stamp.id)?.[stamp.field] !== stamp.value,
+    );
+    for (let i = 0; i < changed.length; i += 400) {
+      const batch = this.db.batch();
+      changed.slice(i, i + 400).forEach((stamp) =>
+        batch.update(this.collection.doc(stamp.id), {
+          [stamp.field]: stamp.value,
+        }),
+      );
+      await batch.commit();
     }
-
-    batch.update(accRef, accUpdate);
-    await batch.commit();
+    await accRef.update(accUpdate);
   }
 
   // ---------------------------------------------------------------------------
@@ -560,20 +560,23 @@ export class TransactionsService {
   /** Recalculates a goal's currentAmount as the sum of all transfers into it. */
   public async recalculateGoalProgress(goalId: string): Promise<void> {
     const goalRef = this.db.collection(this.goalsCollection).doc(goalId);
-    if (!(await goalRef.get()).exists) return;
+    const goalDoc = await goalRef.get();
+    if (!goalDoc.exists) return;
 
-    const goal = (await goalRef.get()).data() as FinancialGoal;
-    const initial = Number(goal.initialAmount) || 0;
-
+    const goal = goalDoc.data() as FinancialGoal;
     const snapshot = await this.collection
       .where('toAccountId', '==', goalId)
       .where('deletedAt', '==', null)
-      .where('status', '==', 'completed')
+      .where('status', 'in', COUNTED_STATUSES)
       .get();
 
+    // Goals saved without an opening amount and never transferred to keep the
+    // progress the user entered.
+    if (goal.initialAmount == null && snapshot.empty) return;
+
     const total = snapshot.docs.reduce(
-      (sum, doc) => sum + Number((doc.data() as Transaction).amount),
-      initial,
+      (sum, doc) => sum + (Number((doc.data() as Transaction).amount) || 0),
+      Number(goal.initialAmount) || 0,
     );
 
     await goalRef.update({ currentAmount: total });
