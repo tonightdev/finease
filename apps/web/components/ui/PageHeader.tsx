@@ -25,7 +25,7 @@ export function PageHeader({
 }: PageHeaderProps) {
   return (
     <div
-      className={`w-full pt-2 pb-2 sm:pt-4 sm:pb-3 ${bordered ? "border-b border-slate-200 dark:border-white/5 mb-3" : "mb-1.5"} ${className}`}
+      className={`w-full pt-2 sm:pt-3 ${bordered ? "border-b border-slate-200 pb-3 dark:border-white/5" : ""} ${className}`}
     >
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 md:gap-4">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">

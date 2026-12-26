@@ -15,7 +15,7 @@ export const PageContainer: React.FC<PageContainerProps> = ({
   return (
     <div
       className={cn(
-        "mx-auto max-w-7xl w-full pb-[calc(env(safe-area-inset-bottom)+6rem)] lg:pb-12 space-y-4",
+        "mx-auto max-w-7xl w-full pb-[calc(env(safe-area-inset-bottom)+6rem)] lg:pb-12 space-y-3",
         !noPadding && "px-3 sm:px-6 lg:px-8",
         className,
       )}

@@ -20,15 +20,11 @@ type Bucket = "needs" | "savings" | "wants";
 interface PlanOverviewProps {
   yearly: boolean;
   income: number;
-  spending: number;
   surplus: number;
-  score: number;
   /** What each part of the plan takes, and the share of income it may take. */
   buckets: { key: Bucket; total: number; target: number; count: number }[];
   verdict: { label: string; style: string };
   savedInYear: number;
-  dailySpending: number;
-  biggest: { name: string; amount: number } | null;
   runwayMonths: number;
   reserves: number;
   suggestions: string[];
@@ -107,14 +103,10 @@ function Tile({
 export function PlanOverview({
   yearly,
   income,
-  spending,
   surplus,
-  score,
   buckets,
   verdict,
   savedInYear,
-  dailySpending,
-  biggest,
   runwayMonths,
   reserves,
   suggestions,
@@ -132,7 +124,7 @@ export function PlanOverview({
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-3 max-lg:[&>:first-child]:col-span-2">
         <Tile
           label={surplus < 0 ? "Short" : "Left over"}
           value={money.full(Math.abs(surplus))}
@@ -146,33 +138,16 @@ export function PlanOverview({
         <Tile
           label="Saved in a year"
           value={money.short(savedInYear)}
-          note="Savings and what is left"
+          note="With what is left"
           onClick={onSaved}
         />
         <Tile
-          label="Months covered"
+          label="Cash lasts"
           value={needs > 0 ? `${runwayMonths.toFixed(1)} months` : "Not known"}
           note={
-            needs > 0
-              ? `${money.short(reserves)}, needs only`
-              : "Add your needs first"
+            needs > 0 ? `From ${money.short(reserves)}` : "Add your needs first"
           }
           onClick={onRunway}
-        />
-        <Tile
-          label="Spent a day"
-          value={money.full(dailySpending)}
-          note={`${money.short(income)} in, ${money.short(spending)} out`}
-        />
-        <Tile
-          label="Biggest expense"
-          value={biggest ? money.full(biggest.amount) : "None yet"}
-          note={biggest?.name ?? "Add your spending"}
-        />
-        <Tile
-          label="Plan score"
-          value={`${score} / 100`}
-          note="Match with your targets"
         />
       </div>
 

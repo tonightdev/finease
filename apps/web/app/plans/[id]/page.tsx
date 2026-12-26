@@ -278,7 +278,7 @@ export default function SimulationPage({
           )}
           <ItemForm
             className="mt-3"
-            namePlaceholder="Account, e.g. Savings"
+            namePlaceholder="Account"
             amountLabel="Balance"
             saving={saving}
             submitLabel="Add account"

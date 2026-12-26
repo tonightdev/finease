@@ -9,6 +9,7 @@ import expiriesReducer from "./slices/expiriesSlice";
 import strategiesReducer from "./slices/strategiesSlice";
 import simulationsReducer from "./slices/simulationsSlice";
 import yearlyExpensesReducer from "./slices/yearlySlice";
+import lendingsReducer from "./slices/lendingsSlice";
 import uiReducer from "./slices/uiSlice";
 import { parseJwtPayload } from "@/lib/api";
 
@@ -23,6 +24,7 @@ const appReducer = combineReducers({
   strategies: strategiesReducer,
   simulations: simulationsReducer,
   yearlyExpenses: yearlyExpensesReducer,
+  lendings: lendingsReducer,
   ui: uiReducer,
 });
 
@@ -103,6 +105,11 @@ function loadPreloadedState() {
       parsed.yearlyExpenses.error = null;
       parsed.yearlyExpenses.lastFetched = null;
     }
+    if (parsed.lendings) {
+      parsed.lendings.loading = false;
+      parsed.lendings.error = null;
+      parsed.lendings.lastFetched = null;
+    }
     return parsed;
   } catch (e) {
     console.warn("Failed to load preloaded state from cache", e);
@@ -156,6 +163,7 @@ if (typeof window !== "undefined") {
           strategies: state.strategies,
           simulations: state.simulations,
           yearlyExpenses: state.yearlyExpenses,
+          lendings: state.lendings,
         };
         const key = getActiveReduxPersistenceKey();
         localStorage.setItem(key, JSON.stringify(cache));

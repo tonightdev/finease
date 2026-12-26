@@ -4,6 +4,7 @@ import React from "react";
 import { FinancialGoal } from "@repo/types";
 import { iconFor } from "@/lib/icons";
 import { formatDate } from "@/lib/utils";
+import { goalMonthly } from "@/lib/goals";
 import { useMoney } from "@/lib/useMoney";
 import { AlertTriangle, CheckCircle2, CirclePlus, Target } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
@@ -25,19 +26,7 @@ export function GoalCard({ goal, onTopUp, onEdit, onDelete }: GoalCardProps) {
       : 100;
   const percent = Math.max(0, Math.min(100, percentNum));
 
-  const calculateGap = (g: FinancialGoal) => {
-    const today = new Date();
-    const targetDate = new Date(g.targetDate);
-    const monthsRemaining =
-      (targetDate.getFullYear() - today.getFullYear()) * 12 +
-      (targetDate.getMonth() - today.getMonth());
-
-    if (monthsRemaining <= 0) return 0;
-    const shortfall = g.targetAmount - g.currentAmount;
-    return shortfall / monthsRemaining;
-  };
-
-  const reqMonthly = calculateGap(goal);
+  const reqMonthly = goalMonthly(goal);
 
   // Calculate pace
   const today = new Date();

@@ -455,11 +455,9 @@ export default function StrategiesPage() {
     const savingsPct = income > 0 ? (savingsTotal / income) * 100 : 0;
 
     const suggestions: string[] = [];
-    let efficiency = 100;
 
     if (income === 0 && totalOutflows > 0) {
       suggestions.push("Add your income first.");
-      efficiency = 0;
     } else {
       // AI-Logic: Needs Analysis
       if (needsPct > protocol.needs) {
@@ -467,7 +465,6 @@ export default function StrategiesPage() {
         suggestions.push(
           `Needs: spend ${money.short(excess)} less to reach ${protocol.needs}%.`,
         );
-        efficiency -= needsPct - protocol.needs;
       }
 
       // AI-Logic: Wants Analysis
@@ -476,7 +473,6 @@ export default function StrategiesPage() {
         suggestions.push(
           `Wants: spend ${money.short(luxuryExcess)} less to reach ${protocol.wants}%.`,
         );
-        efficiency -= wantsPct - protocol.wants;
       }
 
       // AI-Logic: Next ₹1 lakh saved
@@ -485,15 +481,13 @@ export default function StrategiesPage() {
         suggestions.push(
           `Savings: add ${money.short(gap)} to reach ${protocol.savings}%.`,
         );
-        efficiency -= protocol.savings - savingsPct;
       }
 
       if (surplus < 0) {
         suggestions.unshift(
           `You spend ${money.short(Math.abs(surplus))} more than you earn.`,
         );
-        efficiency = Math.max(0, efficiency - 40);
-      } else if (surplus > 0 && efficiency > 90) {
+      } else if (suggestions.length === 0) {
         suggestions.push("Your plan meets all your targets.");
       }
 
@@ -564,7 +558,6 @@ export default function StrategiesPage() {
       wantsPct,
       savingsPct,
       suggestions: suggestions.slice(0, 4), // Keep it concise
-      efficiency: Math.max(0, Math.min(100, Math.round(efficiency))),
       activeAccounts,
     };
   }, [entries, protocol, current?.basis, projectionMonths, accounts, money]);
@@ -603,7 +596,6 @@ export default function StrategiesPage() {
     const annualSurplus = monthlySurplus * 12;
     const annualWealthGain = annualSavings + annualSurplus;
 
-    const categoryTotals: Record<string, { name: string; amount: number }> = {};
     const savingsBreakdown: Array<{
       id: string;
       label: string;
@@ -636,21 +628,7 @@ export default function StrategiesPage() {
           annualAmount: monthlyAmt * 12,
         });
       }
-
-      const label = entry.categoryName || entry.description || "Uncategorized";
-      if (!categoryTotals[label]) {
-        categoryTotals[label] = { name: label, amount: 0 };
-      }
-      categoryTotals[label].amount += amt;
     });
-
-    const topCategory =
-      Object.values(categoryTotals).sort((a, b) => b.amount - a.amount)[0] ||
-      null;
-
-    const daysInPeriod = isYearly ? 365 : 30;
-    const dailyBurn = strategyMetrics.totalOutflows / daysInPeriod;
-    const dailyIncome = strategyMetrics.income / daysInPeriod;
 
     return {
       liquidAccounts,
@@ -664,10 +642,7 @@ export default function StrategiesPage() {
       annualSurplus,
       annualWealthGain,
       savingsBreakdown,
-      topCategory,
       transferTotal,
-      dailyBurn,
-      dailyIncome,
     };
   }, [entries, accounts, strategyMetrics, current?.basis]);
 
@@ -1581,9 +1556,7 @@ export default function StrategiesPage() {
               <PlanOverview
                 yearly={current?.basis === "yearly"}
                 income={strategyMetrics.income}
-                spending={strategyMetrics.totalOutflows}
                 surplus={strategyMetrics.surplus}
-                score={strategyMetrics.efficiency}
                 buckets={[
                   {
                     key: "needs",
@@ -1606,8 +1579,6 @@ export default function StrategiesPage() {
                 ]}
                 verdict={verdict}
                 savedInYear={strategyIntelligence.annualWealthGain}
-                dailySpending={strategyIntelligence.dailyBurn}
-                biggest={strategyIntelligence.topCategory}
                 runwayMonths={strategyIntelligence.runwayMonths}
                 reserves={strategyIntelligence.liquidReserves}
                 suggestions={strategyMetrics.suggestions}
@@ -1908,7 +1879,7 @@ export default function StrategiesPage() {
         onCancel={() => setEntryToDelete(null)}
       />
 
-      {/* How long your savings last Modal */}
+      {/* How long cash lasts */}
       <Modal
         isOpen={isRunwayModalOpen}
         onClose={() => setIsRunwayModalOpen(false)}
@@ -1920,7 +1891,7 @@ export default function StrategiesPage() {
             </div>
             <div className="min-w-0">
               <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white leading-tight truncate">
-                How long your savings last
+                How long cash lasts
               </h3>
               <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
                 Savings divided by monthly needs
@@ -1945,7 +1916,7 @@ export default function StrategiesPage() {
         }
       >
         <div className="space-y-4 py-1">
-          {/* Months covered */}
+          {/* How long the cash lasts */}
           <div className="p-3.5 sm:p-4 rounded-2xl border bg-slate-50/80 dark:bg-slate-800/40 border-slate-200/80 dark:border-white/10 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">

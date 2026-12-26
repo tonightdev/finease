@@ -176,7 +176,7 @@ export function AddAccountModal({
             </label>
             {isBalanceLocked && (
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                Change it in Monthly update
+                Set in Monthly update
               </span>
             )}
           </div>

@@ -1,4 +1,7 @@
+import { CARD_COLORS } from "@/lib/cardColors";
+
 export interface RecapPicture {
+  /** The month or year it is about. */
   month: string;
   headline: string;
   caption: string;
@@ -32,9 +35,9 @@ function draw(recap: RecapPicture): HTMLCanvasElement | null {
   };
 
   const background = context.createLinearGradient(0, 0, WIDTH, HEIGHT);
-  background.addColorStop(0, "#0b2f7f");
-  background.addColorStop(0.55, "#1250cf");
-  background.addColorStop(1, "#5b3fd6");
+  background.addColorStop(0, CARD_COLORS[0]);
+  background.addColorStop(0.55, CARD_COLORS[1]);
+  background.addColorStop(1, CARD_COLORS[2]);
   context.fillStyle = background;
   context.fillRect(0, 0, WIDTH, HEIGHT);
   context.fillStyle = "rgba(255,255,255,0.07)";
@@ -53,17 +56,18 @@ function draw(recap: RecapPicture): HTMLCanvasElement | null {
   text(recap.headline, 370, recap.headline.length > 7 ? 130 : 180, 800);
   text(recap.caption, 450, 44, 500, { color: soft });
 
+  const step = recap.facts.length > 3 ? 168 : 190;
   recap.facts.forEach((fact, index) => {
-    const top = 560 + index * 190;
+    const top = 545 + index * step;
     context.fillStyle = "rgba(255,255,255,0.13)";
     context.beginPath();
-    context.roundRect(EDGE, top, WIDTH - EDGE * 2, 160, 36);
+    context.roundRect(EDGE, top, WIDTH - EDGE * 2, step - 30, 36);
     context.fill();
     context.save();
     context.translate(40, 0);
-    text(fact.label, top + 95, 40, 500);
+    text(fact.label, top + step / 2, 40, 500);
     context.restore();
-    text(fact.value, top + 98, 54, 700, { right: true });
+    text(fact.value, top + step / 2 + 4, 54, 700, { right: true });
   });
 
   text("Tracked with FinEase", HEIGHT - 80, 34, 600, { color: soft });

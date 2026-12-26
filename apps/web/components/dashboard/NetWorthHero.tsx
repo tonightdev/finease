@@ -7,6 +7,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { WealthMonth, WealthPoint } from "@/lib/wealth";
+import { CARD_STYLE } from "@/lib/cardColors";
 import { useMoney } from "@/lib/useMoney";
 import { formatDate } from "@/lib/utils";
 import { CountUp } from "@/components/ui/CountUp";
@@ -34,7 +35,10 @@ export function NetWorthHero({
   const Arrow = change < 0 ? ArrowDownRight : ArrowUpRight;
 
   return (
-    <section className="relative rounded-2xl bg-gradient-to-br from-[#0b2f7f] via-[#1250cf] to-[#5b3fd6] px-3.5 py-2.5 text-white shadow-md shadow-primary/20 sm:px-4">
+    <section
+      style={CARD_STYLE}
+      className="relative rounded-2xl px-3.5 py-2.5 text-white shadow-md sm:px-4"
+    >
       <div className="flex items-center justify-between gap-3">
         <button
           type="button"
@@ -60,7 +64,7 @@ export function NetWorthHero({
           type="button"
           onClick={onPulse}
           aria-label="Update balances"
-          className="relative z-10 inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-white px-3 text-[13px] font-semibold whitespace-nowrap text-[#0e45b5] transition-transform active:scale-95"
+          className="relative z-10 inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-white px-3 text-[13px] font-semibold whitespace-nowrap text-slate-900 transition-transform active:scale-95"
         >
           <Sparkles aria-hidden className="size-4" />
           Update

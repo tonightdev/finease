@@ -8,6 +8,9 @@ import {
 import { FirebaseAdminService } from '../common/services/firebase-admin.service';
 import {
   Account,
+  LoanChange,
+  LoanSchedule,
+  LoanTerms,
   BatchSyncAccountsDto,
   WealthSnapshot,
   AccountSnapshotItem,
@@ -17,6 +20,18 @@ import { TransactionsService } from './transactions.service';
 import { ActivityLogService } from '../common/services/activity-log.service';
 import { parseAmount, parseDate, parseText, pick } from '../common/validation';
 import { isLiability, signedBalance } from './ledger';
+import { runLoan } from './loan-schedule';
+import {
+  addLoanChange,
+  editLoan,
+  loanPatch,
+  loanUpdate,
+  restartLoan,
+  todayInIndia,
+} from './loan-terms';
+
+/** What the form sends: the account, and for a loan how it is worked out. */
+export type AccountInput = Partial<Account> & { loanTerms?: LoanTerms };
 
 const ACCOUNT_TYPES = ['bank', 'cash', 'debt', 'investment', 'card', 'asset'];
 
@@ -33,6 +48,9 @@ const EDITABLE_FIELDS = [
   'burnedInterest',
   'minimumBalance',
   'maxLimit',
+  'interestRate',
+  'emi',
+  'emiDay',
   'excludeFromAnalytics',
   'isClosed',
 ] as const;
@@ -44,6 +62,8 @@ const NON_NEGATIVE_FIELDS = [
   'burnedInterest',
   'minimumBalance',
   'maxLimit',
+  'interestRate',
+  'emi',
 ] as const;
 
 const isSameAmount = (a: unknown, b: unknown): boolean =>
@@ -66,9 +86,118 @@ export class AccountsService {
 
   async findAll(userId: string): Promise<Account[]> {
     const snapshot = await this.collection.where('userId', '==', userId).get();
-    return snapshot.docs
+    const accounts = snapshot.docs
       .map((doc) => ({ id: doc.id, ...doc.data() }) as Account)
       .filter((account) => !account.deletedAt);
+    return Promise.all(accounts.map((account) => this.syncLoan(account)));
+  }
+
+  /**
+   * Brings a loan up to date with the EMIs that came due since the last time.
+   * Runs whenever accounts are read, so it does not depend on a daily job.
+   */
+  private async syncLoan(account: Account): Promise<Account> {
+    const today = todayInIndia();
+    try {
+      if (!loanUpdate(account, today)) return account;
+      const ref = this.collection.doc(account.id);
+      // Several requests can arrive at once; only the first writes and logs.
+      const { loan, updated } = await this.firebaseAdmin
+        .getFirestore()
+        .runTransaction(async (transaction) => {
+          const doc = await transaction.get(ref);
+          const loan = { id: doc.id, ...doc.data() } as Account;
+          const patch = loan.deletedAt ? null : loanUpdate(loan, today);
+          if (patch) transaction.update(ref, { ...patch });
+          return { loan, updated: patch && { ...loan, ...patch } };
+        });
+      if (!updated) return loan;
+      await this.activityLogService.logActivity({
+        userId: loan.userId,
+        action: 'update',
+        entityType: 'account',
+        entityId: loan.id,
+        description: `Counted EMIs for ${loan.name}: ₹${Math.abs(updated.balance).toLocaleString('en-IN')} left`,
+        previousState: loan,
+        newState: updated,
+      });
+      return updated;
+    } catch (error) {
+      // The loan can still be shown; the EMI is counted on the next read.
+      this.logger.error(`Could not count the EMI of ${account.id}`, error);
+      return account;
+    }
+  }
+
+  /** Changes the schedule of a loan and everything that follows from it. */
+  private async changeLoan(
+    id: string,
+    userId: string,
+    describe: (account: Account) => string,
+    change: (loan: LoanSchedule, today: string) => LoanSchedule,
+  ): Promise<Account> {
+    await this.syncLoan(await this.findOne(id, userId));
+    const today = todayInIndia();
+    const ref = this.collection.doc(id);
+    const { before, after } = await this.firebaseAdmin
+      .getFirestore()
+      .runTransaction(async (transaction) => {
+        const doc = await transaction.get(ref);
+        const before = { id: doc.id, ...doc.data() } as Account;
+        if (before.type !== 'debt' || before.isClosed || !before.loan) {
+          throw new BadRequestException(
+            'Add the interest rate, EMI and EMI day of the loan first',
+          );
+        }
+        const patch = {
+          ...loanPatch(change(before.loan, today), today),
+          lastSyncedAt: new Date().toISOString(),
+        };
+        transaction.update(ref, patch);
+        return { before, after: { ...before, ...patch } };
+      });
+    await this.activityLogService.logActivity({
+      userId,
+      action: 'update',
+      entityType: 'account',
+      entityId: id,
+      description: describe(after),
+      previousState: before,
+      newState: after,
+    });
+    return after;
+  }
+
+  addLoanChange(
+    id: string,
+    input: Partial<LoanChange>,
+    userId: string,
+  ): Promise<Account> {
+    return this.changeLoan(
+      id,
+      userId,
+      (account) => `Added a change to ${account.name}`,
+      (loan, today) => addLoanChange(loan, input, today),
+    );
+  }
+
+  removeLoanChange(
+    id: string,
+    changeId: string,
+    userId: string,
+  ): Promise<Account> {
+    return this.changeLoan(
+      id,
+      userId,
+      (account) => `Removed a change from ${account.name}`,
+      (loan) => {
+        const changes = loan.changes.filter((c) => c.id !== changeId);
+        if (changes.length === loan.changes.length) {
+          throw new NotFoundException('This change was already removed');
+        }
+        return { ...loan, changes };
+      },
+    );
   }
 
   async findOne(id: string, userId?: string): Promise<Account> {
@@ -99,6 +228,16 @@ export class AccountsService {
       if (clean[field] === undefined || clean[field] === null) continue;
       clean[field] = parseAmount(clean[field], field, { min: 0 });
     }
+    if ((clean.interestRate ?? 0) > 100) {
+      throw new BadRequestException('Interest rate cannot be above 100%');
+    }
+    if (clean.emiDay !== undefined && clean.emiDay !== null) {
+      const day = Number(clean.emiDay);
+      if (!Number.isInteger(day) || day < 1 || day > 31) {
+        throw new BadRequestException('EMI day must be 1 to 31');
+      }
+      clean.emiDay = day;
+    }
     return clean;
   }
 
@@ -113,7 +252,7 @@ export class AccountsService {
     }
   }
 
-  async create(account: Partial<Account>): Promise<Account> {
+  async create(account: AccountInput): Promise<Account> {
     if (!account.type || !ACCOUNT_TYPES.includes(account.type)) {
       throw new BadRequestException('Unknown account type');
     }
@@ -140,6 +279,18 @@ export class AccountsService {
     const investedAmount =
       clean.investedAmount ?? (type === 'investment' ? balance : undefined);
 
+    // With a rate, an EMI and its day, the loan counts its own EMIs.
+    const today = todayInIndia();
+    const loan =
+      type === 'debt'
+        ? editLoan(
+            null,
+            { ...clean, initialAmount, repaidCapital, burnedInterest },
+            account.loanTerms ?? {},
+            today,
+          )
+        : null;
+
     const docRef = await this.collection.add({
       ...clean,
       name,
@@ -152,8 +303,13 @@ export class AccountsService {
       ...(investedAmount !== undefined ? { investedAmount } : {}),
       ...(type === 'investment' ? { investedBase: investedAmount } : {}),
       ...(type === 'debt'
-        ? { repaidBase: repaidCapital, interestBase: burnedInterest }
+        ? {
+            repaidBase: repaidCapital,
+            interestBase: burnedInterest,
+            loan,
+          }
         : {}),
+      ...(loan ? loanPatch(loan, today) : {}),
       deletedAt: null,
       lastSyncedAt: new Date().toISOString(),
     });
@@ -191,12 +347,35 @@ export class AccountsService {
       // Owing less means more was repaid. Owing more than the whole loan means
       // the loan itself grew.
       const fits = owed <= total;
-      return {
+      const patch: Partial<Account> = {
         balance,
         initialAmount: fits ? total : owed + repaid,
         repaidCapital: fits ? total - owed : repaid,
         repaidBase: null, // worked out again from the new total
       };
+      if (!acc.loan || acc.isClosed) return patch;
+      if (isSameAmount(balance, current)) return { balance };
+      // From here on the EMIs count from the new balance.
+      const today = todayInIndia();
+      const now = runLoan(acc.loan, today);
+      return loanPatch(
+        restartLoan(
+          acc.loan,
+          {
+            left: owed,
+            repaid: Number(patch.repaidCapital) || 0,
+            interest: now.interest,
+          },
+          {
+            rate: now.rate,
+            emi: now.emi,
+            day: acc.loan.day,
+            daily: acc.loan.daily,
+          },
+          today,
+        ),
+        today,
+      );
     }
 
     if (acc.type === 'investment' && acc.initialAmount != null) {
@@ -225,10 +404,11 @@ export class AccountsService {
 
   async update(
     id: string,
-    account: Partial<Account>,
+    account: AccountInput,
     userId?: string,
   ): Promise<Account> {
-    const currentAccount = await this.findOne(id, userId);
+    // EMIs that are already due still follow the old rate and amount.
+    const currentAccount = await this.syncLoan(await this.findOne(id, userId));
     if (account.type !== undefined && account.type !== currentAccount.type) {
       throw new BadRequestException('Account type cannot be changed');
     }
@@ -256,6 +436,18 @@ export class AccountsService {
         !isSameAmount(fields.burnedInterest, currentAccount.burnedInterest)
       ) {
         updateData.interestBase = null;
+      }
+      if (!(fields.isClosed ?? currentAccount.isClosed)) {
+        const today = todayInIndia();
+        // A closed loan is opened again as if it had never been closed.
+        const open = { ...currentAccount, isClosed: false };
+        const loan = editLoan(
+          { ...open, ...loanUpdate(open, today) },
+          fields,
+          account.loanTerms ?? {},
+          today,
+        );
+        Object.assign(updateData, loan ? loanPatch(loan, today) : { loan });
       }
     } else {
       // Only loans expose these; elsewhere they are internal bookkeeping.

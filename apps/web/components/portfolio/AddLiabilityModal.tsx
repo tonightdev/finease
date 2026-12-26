@@ -1,14 +1,43 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import {
+  draftLoan,
+  emiDayFor,
+  isoDay,
+  loanFreeMonth,
+  loanPlan,
+  monthsText,
+  nextEmi,
+} from "@/lib/loanPlan";
+import { dueAfter, runLoan } from "@/lib/loanSchedule";
+import { rupees } from "@/lib/utils";
+import { loanProgress } from "@/lib/wealth";
 import { Home } from "lucide-react";
 import { type Account } from "@repo/types";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { AmountInput } from "@/components/ui/AmountInput";
+import { DateInput } from "@/components/ui/DateInput";
+import { NativeSelect } from "@/components/ui/NativeSelect";
 import { Input } from "@/components/ui/Input";
+import { NextEmi } from "@/components/portfolio/NextEmi";
+import { Segmented } from "@/components/wealth/Segmented";
 import toast from "react-hot-toast";
 import { getErrorMessage } from "@/lib/validation";
+
+const LABEL =
+  "block text-[13px] font-medium text-slate-600 dark:text-slate-300";
+const HINT = "text-xs text-slate-500 dark:text-slate-400";
+
+/** How the repaid amounts are known, and how interest is counted. */
+const EMPTY_TERMS = {
+  fromStart: false,
+  start: "",
+  firstEmi: "",
+  daily: true,
+  applyFrom: "",
+};
 
 interface AddLiabilityModalProps {
   isOpen: boolean;
@@ -20,6 +49,16 @@ interface AddLiabilityModalProps {
     initialAmount: string;
     repaidCapital: string;
     burnedInterest: string;
+    /** All optional, so they can be empty. */
+    interestRate: string;
+    emi: string;
+    emiDay: string;
+    /** Set when the loan is worked out from the day it was paid out. */
+    start: string | null;
+    firstEmi: string | null;
+    daily: boolean;
+    /** From when a changed rate or EMI counts. */
+    applyFrom: string | null;
     excludeFromAnalytics?: boolean;
   }) => Promise<void> | void;
 }
@@ -36,24 +75,127 @@ export function AddLiabilityModal({
     initialAmount: "",
     repaidCapital: "",
     burnedInterest: "",
+    interestRate: "",
+    emi: "",
+    emiDay: "",
+    ...EMPTY_TERMS,
     excludeFromAnalytics: false,
   });
+  const [now, setNow] = useState(() => Date.now());
   const [isSaving, setIsSaving] = useState(false);
+
+  const today = isoDay(now);
+  const schedule = liability?.loan ?? null;
+  const total = parseFloat(formData.initialAmount) || 0;
+  const typed = {
+    repaid: parseFloat(formData.repaidCapital) || 0,
+    interest: parseFloat(formData.burnedInterest) || 0,
+    rate:
+      formData.interestRate === "" ? null : parseFloat(formData.interestRate),
+    emi: parseFloat(formData.emi) || null,
+  };
+  const emiDay = formData.fromStart
+    ? formData.firstEmi
+      ? emiDayFor(formData.firstEmi, liability?.emiDay)
+      : null
+    : parseInt(formData.emiDay, 10) || null;
+  const switched = formData.fromStart !== (schedule?.fromStart ?? false);
+
+  // A new rate or EMI of a running loan has a day on which it begins.
+  const state = schedule && runLoan(schedule, today);
+  const begun = !!(state?.lastDue || schedule?.lastCounted);
+  const newTerms =
+    begun &&
+    !switched &&
+    typed.rate !== null &&
+    typed.emi !== null &&
+    (typed.rate !== state?.rate || typed.emi !== state?.emi);
+  const amountsEdited =
+    !!state &&
+    !formData.fromStart &&
+    (total !== Math.round((state.left + state.repaid) * 100) / 100 ||
+      typed.repaid !== state.repaid);
+
+  // Everything below the fields follows what is typed.
+  const complete =
+    typed.rate !== null &&
+    typed.emi !== null &&
+    emiDay !== null &&
+    emiDay >= 1 &&
+    emiDay <= 31 &&
+    (!formData.fromStart || (formData.start !== "" && formData.start <= today));
+  let draft = complete
+    ? draftLoan(
+        {
+          total,
+          repaid: typed.repaid,
+          interest: typed.interest,
+          rate: typed.rate ?? 0,
+          emi: typed.emi ?? 0,
+          day: emiDay ?? 1,
+          daily: formData.daily,
+          start: formData.fromStart ? formData.start : null,
+          firstEmi: formData.firstEmi || null,
+        },
+        now,
+      )
+    : null;
+  if (draft && schedule && formData.fromStart) {
+    // What was saved about the loan so far still counts.
+    const applyFrom = formData.applyFrom || today;
+    draft = {
+      ...draft,
+      ...(!switched && { rate: schedule.rate, emi: schedule.emi }),
+      changes: [
+        ...schedule.changes,
+        ...(newTerms
+          ? (["rate", "emi"] as const).map((kind) => ({
+              id: kind,
+              kind,
+              date: applyFrom > draft!.from ? applyFrom : draft!.from,
+              value: typed[kind] ?? 0,
+            }))
+          : []),
+      ],
+    };
+  }
+  const run = draft && runLoan(draft, today);
+  const balance = run ? run.left : Math.max(0, total - typed.repaid);
+  const next = nextEmi({ loan: draft }, now);
+  const draftAccount = {
+    balance,
+    interestRate: typed.rate,
+    emi: typed.emi,
+    loan: draft,
+  };
+  const plan = loanPlan(draftAccount, now);
 
   useEffect(() => {
     if (isOpen) {
+      setNow(Date.now());
       if (liability) {
-        const absBalance = Math.abs(liability.balance ?? 0);
-        const totalLoan =
-          liability.initialAmount && Number(liability.initialAmount) > 0
-            ? Number(liability.initialAmount)
-            : absBalance + (liability.repaidCapital ?? 0);
+        const loan = liability.loan;
+        // From the balance, so saving never changes what is still owed.
+        const { total, repaid } = loanProgress({
+          ...liability,
+          balance: liability.balance ?? 0,
+        });
         setFormData({
           name: liability.name ?? "",
           type: liability.type ?? "debt",
-          initialAmount: totalLoan > 0 ? totalLoan.toString() : "",
-          repaidCapital: (liability.repaidCapital ?? 0).toString(),
+          initialAmount: total > 0 ? total.toString() : "",
+          repaidCapital: repaid.toString(),
           burnedInterest: (liability.burnedInterest ?? 0).toString(),
+          interestRate: liability.interestRate?.toString() ?? "",
+          emi: liability.emi ? liability.emi.toString() : "",
+          emiDay: liability.emiDay ? liability.emiDay.toString() : "",
+          ...EMPTY_TERMS,
+          ...(loan?.fromStart && {
+            fromStart: true,
+            start: loan.from,
+            firstEmi: loan.fullFrom,
+          }),
+          daily: loan?.daily ?? true,
           excludeFromAnalytics: liability.excludeFromAnalytics ?? false,
         });
       } else {
@@ -63,6 +205,10 @@ export function AddLiabilityModal({
           initialAmount: "",
           repaidCapital: "0",
           burnedInterest: "0",
+          interestRate: "",
+          emi: "",
+          emiDay: "",
+          ...EMPTY_TERMS,
           excludeFromAnalytics: false,
         });
       }
@@ -79,24 +225,62 @@ export function AddLiabilityModal({
       toast.error("Please enter the loan amount");
       return;
     }
-    const repaidNum = parseFloat(formData.repaidCapital);
-    if (isNaN(repaidNum) || repaidNum < 0) {
-      toast.error("Please enter the amount paid (0 or more)");
+    if (formData.fromStart) {
+      if (!formData.start || formData.start > today) {
+        toast.error("Enter the start date, today or earlier");
+        return;
+      }
+      if (!formData.firstEmi || formData.firstEmi <= formData.start) {
+        toast.error("The first EMI must be after the start date");
+        return;
+      }
+      if (typed.rate === null || !typed.emi) {
+        toast.error("Add the interest rate and the EMI too");
+        return;
+      }
+    } else if (typed.repaid < 0 || typed.interest < 0) {
+      // An empty box shows 0, so it means 0.
+      toast.error("The amounts paid must be 0 or more");
       return;
-    }
-    if (repaidNum > totalLoanNum) {
+    } else if (typed.repaid > totalLoanNum) {
       toast.error("The amount paid cannot be more than the loan");
       return;
     }
-    const interestNum = parseFloat(formData.burnedInterest);
-    if (isNaN(interestNum) || interestNum < 0) {
-      toast.error("Please enter the interest paid (0 or more)");
+
+    if ((parseFloat(formData.interestRate) || 0) > 100) {
+      toast.error("The interest rate cannot be above 100%");
+      return;
+    }
+
+    if (!formData.fromStart && formData.emiDay) {
+      const day = Number(formData.emiDay);
+      if (!Number.isInteger(day) || day < 1 || day > 31) {
+        toast.error("The EMI day must be 1 to 31");
+        return;
+      }
+      if (typed.rate === null || !typed.emi) {
+        toast.error("Add the interest rate and the EMI too");
+        return;
+      }
+    }
+    if (draft && balance > 0 && !plan) {
+      toast.error("The EMI does not cover the interest");
+      return;
+    }
+    if (newTerms && !formData.applyFrom) {
+      toast.error("Add the day of the new rate or EMI");
       return;
     }
 
     setIsSaving(true);
     try {
-      await onSave(formData);
+      await onSave({
+        ...formData,
+        emiDay: emiDay?.toString() ?? "",
+        start: formData.fromStart ? formData.start : null,
+        firstEmi: formData.fromStart ? formData.firstEmi : null,
+        applyFrom: newTerms ? formData.applyFrom : null,
+      });
       onClose();
     } catch (err: unknown) {
       toast.error(getErrorMessage(err, "Could not save the loan"));
@@ -104,6 +288,27 @@ export function AddLiabilityModal({
       setIsSaving(false);
     }
   };
+
+  const interestOnly =
+    formData.fromStart &&
+    formData.start !== "" &&
+    formData.firstEmi !== "" &&
+    emiDay !== null &&
+    formData.firstEmi > dueAfter(formData.start, emiDay);
+  const lines: [string, string][] = [
+    ["Still to pay", rupees(Math.round(balance))],
+  ];
+  if (plan && plan.months > 0) {
+    lines.push(
+      ["EMIs left", monthsText(plan.months)],
+      ["Loan ends", loanFreeMonth(draftAccount, plan.months, now)],
+    );
+    const saved = liability?.loan && loanPlan(liability as Account, now);
+    const cut = saved ? saved.months - plan.months : 0;
+    if (cut !== 0) {
+      lines.push([cut > 0 ? "Cuts" : "Adds", monthsText(Math.abs(cut))]);
+    }
+  }
 
   return (
     <Modal
@@ -156,61 +361,158 @@ export function AddLiabilityModal({
           />
         </div>
 
-        <div className="flex flex-wrap gap-3">
-          <div className="flex-1 min-w-[120px] space-y-1.5">
-            <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
-              Loan repaid (₹)
-            </label>
-            <AmountInput
-              value={formData.repaidCapital}
-              onChange={(val) =>
-                setFormData({ ...formData, repaidCapital: val })
-              }
-              placeholder="0"
-            />
-          </div>
-          <div className="flex-1 min-w-[120px] space-y-1.5">
-            <label className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
-              Interest paid (₹)
-            </label>
-            <AmountInput
-              value={formData.burnedInterest}
-              onChange={(val) =>
-                setFormData({ ...formData, burnedInterest: val })
-              }
-              placeholder="0"
-            />
-          </div>
+        <div className="space-y-2">
+          <Segmented
+            label="How the repaid amount is known"
+            className="flex"
+            options={[
+              { value: "typed", label: "Enter repaid" },
+              { value: "start", label: "From start date" },
+            ]}
+            value={formData.fromStart ? "start" : "typed"}
+            onChange={(value) => {
+              const fromStart = value === "start";
+              setFormData({ ...formData, fromStart, applyFrom: "" });
+            }}
+          />
+          {formData.fromStart ? (
+            <>
+              <div className="flex flex-wrap gap-3">
+                <div className="min-w-[140px] flex-1">
+                  <DateInput
+                    label="Loan start date"
+                    aria-label="Loan start date"
+                    max={today}
+                    value={formData.start}
+                    onChange={(e) =>
+                      setFormData({ ...formData, start: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="min-w-[140px] flex-1">
+                  <DateInput
+                    label="First full EMI"
+                    aria-label="First full EMI"
+                    min={formData.start || undefined}
+                    value={formData.firstEmi}
+                    onChange={(e) =>
+                      setFormData({ ...formData, firstEmi: e.target.value })
+                    }
+                  />
+                </div>
+              </div>
+              <p className={HINT}>
+                {interestOnly
+                  ? "Before the first full EMI only interest counts."
+                  : "Repaid and interest are worked out for you."}
+              </p>
+            </>
+          ) : (
+            <>
+              <div className="flex flex-wrap gap-3">
+                {(
+                  [
+                    ["repaidCapital", "Loan repaid (₹)"],
+                    ["burnedInterest", "Interest paid (₹)"],
+                  ] as const
+                ).map(([field, label]) => (
+                  <label
+                    key={field}
+                    className="block min-w-[120px] flex-1 space-y-1.5"
+                  >
+                    <span className={LABEL}>{label}</span>
+                    <AmountInput
+                      value={formData[field]}
+                      onChange={(val) =>
+                        setFormData({ ...formData, [field]: val })
+                      }
+                      placeholder="0"
+                    />
+                  </label>
+                ))}
+              </div>
+              {amountsEdited && schedule.changes.length > 0 && (
+                <p className="text-xs text-amber-700 dark:text-amber-400">
+                  These amounts replace your saved changes.
+                </p>
+              )}
+            </>
+          )}
         </div>
 
-        {/* Real-time Summary Card */}
-        <div className="p-3 bg-slate-50 dark:bg-slate-950 rounded-xl space-y-2 border border-slate-100 dark:border-white/5">
-          <div className="flex justify-between items-center text-[13px]">
-            <span className="text-slate-500 dark:text-slate-400">
-              Paid so far
-            </span>
-            <span className="font-bold text-slate-900 dark:text-white">
-              ₹
-              {(
-                (parseFloat(formData.repaidCapital) || 0) +
-                (parseFloat(formData.burnedInterest) || 0)
-              ).toLocaleString("en-IN")}
-            </span>
-          </div>
-          <div className="flex justify-between items-center text-[13px]">
-            <span className="text-slate-500 dark:text-slate-400">
-              Still to pay
-            </span>
-            <span className="font-bold text-slate-900 dark:text-white">
-              ₹
-              {Math.max(
-                0,
-                (parseFloat(formData.initialAmount) || 0) -
-                  (parseFloat(formData.repaidCapital) || 0),
-              ).toLocaleString("en-IN")}
-            </span>
-          </div>
+        <div className="grid grid-cols-2 gap-3">
+          {(
+            [
+              ["interestRate", "Interest rate (%)", "e.g. 8.5"],
+              ["emi", "Monthly EMI (₹)", "0"],
+              ...(formData.fromStart
+                ? []
+                : ([["emiDay", "EMI day", "1 to 31"]] as const)),
+            ] as const
+          ).map(([field, label, placeholder]) => (
+            <label key={field} className="block min-w-0 space-y-1.5">
+              <span className={LABEL}>{label}</span>
+              <AmountInput
+                value={formData[field]}
+                onChange={(val) => setFormData({ ...formData, [field]: val })}
+                placeholder={placeholder}
+              />
+            </label>
+          ))}
+          <label
+            className={
+              formData.fromStart
+                ? "col-span-2 block min-w-0 space-y-1.5"
+                : "block min-w-0 space-y-1.5"
+            }
+          >
+            <span className={LABEL}>Interest counted</span>
+            <NativeSelect
+              value={formData.daily ? "day" : "month"}
+              onChange={(e) =>
+                setFormData({ ...formData, daily: e.target.value === "day" })
+              }
+            >
+              <option value="day">Daily</option>
+              <option value="month">Monthly</option>
+            </NativeSelect>
+          </label>
         </div>
+        {newTerms ? (
+          <DateInput
+            label="New rate or EMI counts from"
+            aria-label="New rate or EMI counts from"
+            value={formData.applyFrom}
+            onChange={(e) =>
+              setFormData({ ...formData, applyFrom: e.target.value })
+            }
+          />
+        ) : (
+          <p className={`-mt-2 ${HINT}`}>
+            {formData.fromStart && (!schedule || switched)
+              ? "Use the first rate and EMI. Add changes later."
+              : formData.fromStart
+                ? "Most banks count interest by the day."
+                : "Optional. Each EMI is then counted on its day."}
+          </p>
+        )}
+
+        <dl className="space-y-2 rounded-xl border border-slate-100 bg-slate-50 p-3 text-[13px] dark:border-white/5 dark:bg-slate-950">
+          {lines.map(([label, value]) => (
+            <div key={label} className="flex justify-between gap-3">
+              <dt className="text-slate-500 dark:text-slate-400">{label}</dt>
+              <dd className="font-bold tabular-nums text-slate-900 dark:text-white">
+                {value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+        {next && (
+          <NextEmi
+            row={next}
+            className="border border-slate-100 bg-slate-50 dark:border-white/5 dark:bg-slate-950"
+          />
+        )}
 
         <div className="flex items-center gap-2 pt-1">
           <button

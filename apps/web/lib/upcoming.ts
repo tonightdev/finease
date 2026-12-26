@@ -1,4 +1,4 @@
-import type { Expiry, YearlyExpense } from "@repo/types";
+import type { Expiry, Lending, YearlyExpense } from "@repo/types";
 
 export interface UpcomingItem {
   id: string;
@@ -8,6 +8,8 @@ export interface UpcomingItem {
   /** Used for ordering and for the warning colour. Negative means past. */
   days: number;
   href: string;
+  /** Money that someone pays back, so not a bill. */
+  incoming?: boolean;
 }
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -35,12 +37,13 @@ export function daysUntil(date: string, now: number): number {
   return Math.round((dayOf(date) - dayOf(now)) / DAY);
 }
 
-/** Renewals and yearly bills for the next `horizon` days, soonest first. */
+/** Renewals, yearly bills and money between people, soonest first. */
 export function upcomingItems(
   expiries: Expiry[],
   yearly: Pick<YearlyExpense, "id" | "title" | "yearlyAmount" | "month">[],
   now: number,
   horizon = 60,
+  lendings: Lending[] = [],
 ): UpcomingItem[] {
   const today = dayOf(now);
   const items: UpcomingItem[] = [];
@@ -77,6 +80,23 @@ export function upcomingItems(
         : start.toLocaleDateString("en-IN", { month: "long" }),
       days,
       href: "/plans?tab=Yearly",
+    });
+  }
+
+  for (const l of lendings) {
+    const left = l.amount - l.returned;
+    if (!l.dueDate || left < 1) continue;
+    const days = daysUntil(l.dueDate, now);
+    if (Number.isNaN(days) || days > horizon) continue;
+    const incoming = l.direction === "lent";
+    items.push({
+      id: l.id,
+      title: incoming ? `${l.person} pays you back` : `Pay back ${l.person}`,
+      amount: left,
+      when: inDays(days),
+      days,
+      href: "/plans?tab=Lent",
+      incoming,
     });
   }
   return items.sort((a, b) => a.days - b.days);

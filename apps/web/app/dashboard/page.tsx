@@ -17,6 +17,9 @@ import {
   nextMilestone,
   updateStreak,
 } from "@/lib/motivation";
+import { bestMoves } from "@/lib/bestMove";
+import { coverChecks } from "@/lib/insurance";
+import { billTotal, safeToInvest } from "@/lib/safeToInvest";
 import { upcomingItems } from "@/lib/upcoming";
 import { useMoney } from "@/lib/useMoney";
 import { useWealth } from "@/lib/useWealth";
@@ -28,6 +31,9 @@ import { PageContainer } from "@/components/ui/PageContainer";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { PullToRefresh } from "@/components/ui/PullToRefresh";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { BestMove } from "@/components/dashboard/BestMove";
+import { InvestSafely } from "@/components/dashboard/InvestSafely";
+import { YearBanner } from "@/components/dashboard/YearBanner";
 import { BreakdownModal } from "@/components/dashboard/BreakdownModal";
 import { ChooseWidgets } from "@/components/dashboard/ChooseWidgets";
 import { ComingUp } from "@/components/dashboard/ComingUp";
@@ -84,11 +90,12 @@ export default function Home() {
   const { user } = useAuth();
   const [choosing, setChoosing] = useState(false);
   const expiries = useSelector((state: RootState) => state.expiries.items);
+  const lendings = useSelector((state: RootState) => state.lendings.items);
   const yearly = useSelector((state: RootState) => state.yearlyExpenses.items);
 
   const upcoming = useMemo(
-    () => upcomingItems(expiries, yearly, now),
-    [expiries, yearly, now],
+    () => upcomingItems(expiries, yearly, now, 60, lendings),
+    [expiries, yearly, now, lendings],
   );
   const urgent = useMemo(
     () => upcomingItems(expiries, [], now, 3).filter((i) => i.days >= 0),
@@ -116,9 +123,48 @@ export default function Home() {
     [accounts, history, now],
   );
 
+  const safe = useMemo(
+    () => safeToInvest(accounts, plan?.needs ?? null, upcoming),
+    [accounts, plan, upcoming],
+  );
+  const healthTarget = user?.preferences?.healthCoverTarget;
+  const moves = useMemo(
+    () =>
+      bestMoves({
+        accounts,
+        plan,
+        safe,
+        cash: live.totals.cash,
+        bills: billTotal(upcoming),
+        updated: streak.doneThisMonth,
+        covers: coverChecks(expiries, plan?.income ?? null, healthTarget, now),
+        money: money.short,
+      }),
+    [
+      accounts,
+      plan,
+      safe,
+      live,
+      upcoming,
+      streak,
+      expiries,
+      healthTarget,
+      now,
+      money,
+    ],
+  );
+
   const layout = homeLayout(user?.preferences?.homeWidgets);
   const openPulse = () => dispatch(openModal("isWealthPulseOpen"));
   const widgets: Record<HomeWidget, () => ReactNode> = {
+    // Tips need the plan and the updates, so none is shown before those load.
+    move: () =>
+      snapshotsLoaded && planLoaded ? (
+        <BestMove moves={moves} onUpdate={openPulse} />
+      ) : (
+        <Skeleton className="h-44 rounded-2xl" />
+      ),
+    invest: () => <InvestSafely safe={safe} />,
     milestone: () => <NextMilestone milestone={milestone} />,
     progress: () => (
       <KeepGoing
@@ -185,6 +231,7 @@ export default function Home() {
               onDetails={() => setBreakdown("all")}
               onPulse={openPulse}
             />
+            <YearBanner live={live} history={history} startDay={startDay} />
             {/* Once everything is loaded, so it never flashes by. */}
             {snapshotsLoaded && planLoaded && (
               <SetupSteps

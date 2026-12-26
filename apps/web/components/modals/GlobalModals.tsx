@@ -49,6 +49,13 @@ const RecapModal = dynamic(
     ),
   { ssr: false },
 );
+const YearReviewModal = dynamic(
+  () =>
+    loadPart(() => import("@/components/dashboard/YearReviewModal")).then(
+      (m) => m.YearReviewModal,
+    ),
+  { ssr: false },
+);
 const QuickShortcutsModal = dynamic(
   () =>
     loadPart(() => import("@/components/modals/QuickShortcutsModal")).then(
@@ -75,6 +82,7 @@ export function GlobalModals() {
   const showExpiry = useOpenedOnce(modals.isExpiryModalOpen);
   const showPulse = useOpenedOnce(modals.isWealthPulseOpen);
   const showRecap = useOpenedOnce(modals.isRecapOpen);
+  const showYear = useOpenedOnce(modals.isYearReviewOpen);
   const showShortcuts = useOpenedOnce(modals.isQuickShortcutsOpen);
 
   if (!user) return null;
@@ -142,6 +150,7 @@ export function GlobalModals() {
       {/* Monthly update and recap */}
       {showPulse && <WealthPulseModal />}
       {showRecap && <RecapModal />}
+      {showYear && <YearReviewModal />}
 
       {/* Global Quick Shortcuts Modal */}
       {showShortcuts && <QuickShortcutsModal />}

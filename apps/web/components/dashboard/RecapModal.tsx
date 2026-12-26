@@ -17,6 +17,7 @@ import { closeModal } from "@/store/slices/uiSlice";
 import { keptShare } from "@/lib/motivation";
 import { changeInPercent, monthRecap } from "@/lib/recap";
 import { type RecapPicture, shareRecap } from "@/lib/recapImage";
+import { CARD_STYLE } from "@/lib/cardColors";
 import { useMoney } from "@/lib/useMoney";
 import { useWealth } from "@/lib/useWealth";
 import { useWealthData } from "@/lib/useWealthData";
@@ -123,7 +124,10 @@ function RecapCard({ onClose }: { onClose: () => void }) {
         </div>
       }
     >
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0b2f7f] via-[#1250cf] to-[#5b3fd6] p-4 text-white">
+      <div
+        style={CARD_STYLE}
+        className="relative overflow-hidden rounded-2xl p-4 text-white"
+      >
         <span
           aria-hidden
           className="absolute -top-14 -right-12 size-40 rounded-full bg-white/7"

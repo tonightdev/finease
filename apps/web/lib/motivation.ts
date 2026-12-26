@@ -1,4 +1,5 @@
 import type { Account, WealthSnapshot } from "@repo/types";
+import { loanPlan } from "@/lib/loanPlan";
 import type { MonthlyPlan } from "@/lib/plan";
 import { monthStart, timeOf, type WealthPoint } from "@/lib/wealth";
 
@@ -11,7 +12,10 @@ const STEPS = [1, 5, 10, 25, 50, 100, 200, 500, 1000, 2500, 5000, 10000].map(
 );
 
 /** The point about a year ago, or the first one when tracking is newer. */
-function yearAgo(history: WealthPoint[], now: number): WealthPoint | null {
+export function yearAgo(
+  history: WealthPoint[],
+  now: number,
+): WealthPoint | null {
   const from = now - 12 * MONTH;
   let found = history[0] ?? null;
   for (const point of history) if (point.time <= from) found = point;
@@ -129,7 +133,9 @@ export type LoanOutlook =
   | { state: "none" }
   | { state: "unknown" }
   | { state: "stuck" }
-  | { state: "falling"; months: number };
+  | { state: "falling"; months: number }
+  /** Every loan has a rate and an EMI, so the end is known. */
+  | { state: "planned"; months: number };
 
 /**
  * When the loans are gone if they keep falling as fast as in the last year.
@@ -145,6 +151,13 @@ export function loanOutlook(
     (a) => a.type === "debt" && Math.abs(a.balance) >= 1,
   );
   if (loans.length === 0) return { state: "none" };
+  const plans = loans.map((loan) => loanPlan(loan, now));
+  if (plans.every((plan) => plan !== null)) {
+    return {
+      state: "planned",
+      months: Math.max(...plans.map((plan) => plan.months)),
+    };
+  }
   const start = yearAgo(history, now);
   const months = start ? (now - start.time) / MONTH : 0;
   const before = new Map(start?.items.map((i) => [i.id, Math.abs(i.value)]));

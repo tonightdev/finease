@@ -25,6 +25,10 @@ export interface User {
     currency?: string;
     /** The widgets on Home, by id: their order and which are hidden. */
     homeWidgets?: { order: string[]; hidden: string[] };
+    /** Own yearly price rises in percent; the official rate when not set. */
+    inflation?: number | null;
+    /** The health cover someone aims for. */
+    healthCoverTarget?: number;
   };
 }
 
@@ -53,6 +57,13 @@ export interface Account {
   interestBase?: number | null;
   minimumBalance?: number;
   maxLimit?: number;
+  /** Loans only: yearly interest in percent, and the monthly payment. */
+  interestRate?: number | null;
+  emi?: number | null;
+  /** Day of the month, 1 to 31. Each EMI is counted on this day. */
+  emiDay?: number | null;
+  /** The loan day by day; null while the rate, EMI or EMI day is missing. */
+  loan?: LoanSchedule | null;
   currency: string;
   valuationAdjustment?: number;
   institutionName?: string;
@@ -60,6 +71,53 @@ export interface Account {
   isClosed?: boolean;
   lastSyncedAt: string;
   deletedAt?: string | null;
+}
+
+/** Something that happened to a loan besides its normal EMIs. */
+export interface LoanChange {
+  id: string;
+  /** YYYY-MM-DD. On an EMI date it counts after that EMI. */
+  date: string;
+  /** A new yearly rate, a new EMI, or a part payment. */
+  kind: "rate" | "emi" | "payment";
+  value: number;
+}
+
+/**
+ * Where a loan starts and what changed since. Every balance follows from this,
+ * so nothing is ever counted twice. Days are written as YYYY-MM-DD.
+ */
+export interface LoanSchedule {
+  /** The figures below are those at the end of this day. */
+  from: string;
+  left: number;
+  repaid: number;
+  interest: number;
+  rate: number;
+  emi: number;
+  /** Day of the month, 1 to 31. */
+  day: number;
+  /** The first due date after `from`. */
+  first: string;
+  /** The first full EMI; before it only the interest is due. */
+  fullFrom: string;
+  /** Interest by the day, as most banks do; otherwise a twelfth each month. */
+  daily: boolean;
+  /** Worked out from the day the loan was paid out. */
+  fromStart: boolean;
+  /** The last EMI counted before `from` was moved to a later day. */
+  lastCounted?: string | null;
+  changes: LoanChange[];
+}
+
+/** Loan details the form sends along with the amounts of the account. */
+export interface LoanTerms {
+  /** The day the loan was paid out; null when the amounts are entered. */
+  start?: string | null;
+  firstEmi?: string | null;
+  daily?: boolean;
+  /** From when a changed rate or EMI counts. */
+  applyFrom?: string;
 }
 
 export interface FinancialGoal {
@@ -175,6 +233,8 @@ export interface Expiry {
   type: "policy" | "document" | "other";
   expiryDate: string;
   renewalAmount: number;
+  /** Insurance only: what the policy pays out. */
+  cover?: { kind: "term" | "life" | "health"; amount: number } | null;
   metadata?: Record<string, unknown>;
   createdAt: string;
   deletedAt?: string | null;
@@ -188,6 +248,22 @@ export interface YearlyExpense {
   month?: number | null;
   accountId: string;
   accountName?: string;
+  createdAt: string;
+  deletedAt?: string | null;
+}
+
+/** Money given to or taken from a person. Not part of net worth. */
+export interface Lending {
+  id: string;
+  userId: string;
+  person: string;
+  direction: "lent" | "borrowed";
+  amount: number;
+  /** Paid back so far. Settled once it equals the amount. */
+  returned: number;
+  date: string;
+  dueDate?: string | null;
+  note?: string;
   createdAt: string;
   deletedAt?: string | null;
 }

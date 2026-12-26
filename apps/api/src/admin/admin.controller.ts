@@ -31,6 +31,7 @@ const PURGEABLE_COLLECTIONS = [
   'yearly_expenses',
   'expiries',
   'simulations',
+  'lendings',
 ];
 
 /** Everything stored per user, for complete removal. */

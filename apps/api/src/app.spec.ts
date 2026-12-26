@@ -247,6 +247,130 @@ describe('API', () => {
     }
   });
 
+  it('checks the other preferences', async () => {
+    const { token } = await newUser();
+    const save = async (preferences: object) =>
+      (await call('put', '/finance/profile', { token, body: { preferences } }))
+        .status;
+    expect(await save({ inflation: 6, healthCoverTarget: 5e5 })).toBe(200);
+    expect(await save({ inflation: null })).toBe(200);
+    expect(await save({ inflation: 51 })).toBe(400);
+    expect(await save({ inflation: 'lots' })).toBe(400);
+    expect(await save({ healthCoverTarget: -1 })).toBe(400);
+  });
+
+  it('saves the rate and payment of a loan, and can clear them', async () => {
+    const { token } = await newUser();
+    const loan = await call('post', '/finance/accounts', {
+      token,
+      body: {
+        name: 'Home',
+        type: 'debt',
+        initialAmount: 1000,
+        interestRate: 8.5,
+        emi: 20,
+      },
+    });
+    expect(loan.body).toMatchObject({ interestRate: 8.5, emi: 20 });
+    const edit = (body: object) =>
+      call('put', `/finance/accounts/${loan.body.id}`, { token, body });
+    expect((await edit({ interestRate: 101 })).status).toBe(400);
+    expect((await edit({ emi: -1 })).status).toBe(400);
+    const cleared = await edit({ interestRate: null, emi: null });
+    expect(cleared.body).toMatchObject({
+      interestRate: null,
+      emi: null,
+      balance: -1000,
+    });
+  });
+
+  it('checks the EMI day of a loan', async () => {
+    const { token } = await newUser();
+    const add = (emiDay: unknown) =>
+      call('post', '/finance/accounts', {
+        token,
+        body: { name: 'Home', type: 'debt', initialAmount: 1000, emiDay },
+      });
+    expect((await add(5)).body).toMatchObject({ emiDay: 5 });
+    for (const wrong of [0, 32, 1.5, 'x']) {
+      expect((await add(wrong)).status).toBe(400);
+    }
+  });
+
+  it('saves and checks the cover of a policy', async () => {
+    const { token } = await newUser();
+    const add = (cover?: unknown) =>
+      call('post', '/finance/expiries', {
+        token,
+        body: { name: 'Term plan', expiryDate: '2030-01-01', cover },
+      });
+    const cover = { kind: 'term', amount: 1e7 };
+    const made = await add({ ...cover, junk: 1 });
+    expect(made.body.cover).toEqual(cover);
+    const list = await call('get', '/finance/expiries', { token });
+    expect((list.body as unknown as object[])[0]).toMatchObject({ cover });
+    expect((await add()).body.cover).toBeNull();
+    expect((await add({ kind: 'pet', amount: 5 })).status).toBe(400);
+    expect((await add({ kind: 'life', amount: 0 })).status).toBe(400);
+    const cleared = await call('put', `/finance/expiries/${made.body.id}`, {
+      token,
+      body: { cover: null },
+    });
+    expect(cleared.body.cover).toBeNull();
+  });
+
+  describe('lent and borrowed', () => {
+    const entry = { person: 'Asha', direction: 'lent', amount: 5000 };
+
+    it('adds, pays back and deletes an entry', async () => {
+      const { token } = await newUser();
+      const made = await call('post', '/finance/lendings', {
+        token,
+        body: { ...entry, dueDate: '2030-01-01', userId: 'other' },
+      });
+      expect(made.status).toBe(201);
+      expect(made.body).toMatchObject({ ...entry, returned: 0 });
+      const path = `/finance/lendings/${made.body.id}`;
+      const paid = await call('put', path, { token, body: { returned: 5000 } });
+      expect(paid.body.returned).toBe(5000);
+      expect(
+        (await call('put', path, { token, body: { returned: 5001 } })).status,
+      ).toBe(400);
+      expect(
+        (await call('put', path, { token, body: { amount: 10 } })).status,
+      ).toBe(400);
+      expect((await call('delete', path, { token })).status).toBe(200);
+      const list = await call('get', '/finance/lendings', { token });
+      expect(list.body).toEqual([]);
+    });
+
+    it('refuses incomplete entries and other people', async () => {
+      const mine = await newUser();
+      const other = await newUser();
+      const add = async (body: object) =>
+        (await call('post', '/finance/lendings', { token: mine.token, body }))
+          .status;
+      expect(await add({ ...entry, person: ' ' })).toBe(400);
+      expect(await add({ ...entry, amount: undefined })).toBe(400);
+      expect(await add({ ...entry, direction: 'gift' })).toBe(400);
+      expect(await add({ ...entry, dueDate: 'soon' })).toBe(400);
+      const made = await call('post', '/finance/lendings', {
+        token: mine.token,
+        body: entry,
+      });
+      const path = `/finance/lendings/${made.body.id}`;
+      const { token } = other;
+      expect(
+        (await call('put', path, { token, body: { amount: 1 } })).status,
+      ).toBe(404);
+      expect((await call('delete', path, { token })).status).toBe(404);
+      expect((await call('get', '/finance/lendings', { token })).body).toEqual(
+        [],
+      );
+      expect((await call('get', '/finance/lendings')).status).toBe(401);
+    });
+  });
+
   describe('money routes', () => {
     it('runs a full account, pulse and undo cycle', async () => {
       const { token } = await newUser();

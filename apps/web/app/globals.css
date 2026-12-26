@@ -54,6 +54,18 @@
   --chart-text: #94a3b8;
 }
 
+/* Everything that can be tapped shows the hand cursor. */
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  a[href],
+  summary,
+  select,
+  label:has(input[type="checkbox"], input[type="radio"], input[type="file"]) {
+    cursor: pointer;
+  }
+}
+
 /* The brand blue is too dark to read as text on a dark background. */
 @layer utilities {
   .dark .text-primary:not(.bg-white),

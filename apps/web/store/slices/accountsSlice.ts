@@ -1,5 +1,15 @@
-import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
-import { Account, BatchSyncAccountsDto, WealthSnapshot } from "@repo/types";
+import {
+  createSlice,
+  createAsyncThunk,
+  type PayloadAction,
+} from "@reduxjs/toolkit";
+import type {
+  Account,
+  BatchSyncAccountsDto,
+  LoanChange,
+  LoanTerms,
+  WealthSnapshot,
+} from "@repo/types";
 import api from "@/lib/api";
 import { shouldFetchSlice } from "../cache";
 
@@ -42,7 +52,7 @@ export const fetchAccounts = createAsyncThunk<
 
 export const createAccount = createAsyncThunk(
   "accounts/create",
-  async (account: Partial<Account>) => {
+  async (account: AccountInput) => {
     const response = await api.post<Account>("/finance/accounts", account);
     return response.data;
   },
@@ -56,9 +66,33 @@ export const deleteAccount = createAsyncThunk(
   },
 );
 
+/** A loan is sent with how it should be worked out. */
+export type AccountInput = Partial<Account> & { loanTerms?: LoanTerms };
+
+export const addLoanChange = createAsyncThunk(
+  "accounts/addLoanChange",
+  async ({ id, change }: { id: string; change: Omit<LoanChange, "id"> }) => {
+    const response = await api.post<Account>(
+      `/finance/accounts/${id}/loan-changes`,
+      change,
+    );
+    return response.data;
+  },
+);
+
+export const removeLoanChange = createAsyncThunk(
+  "accounts/removeLoanChange",
+  async ({ id, changeId }: { id: string; changeId: string }) => {
+    const response = await api.delete<Account>(
+      `/finance/accounts/${id}/loan-changes/${changeId}`,
+    );
+    return response.data;
+  },
+);
+
 export const updateAccount = createAsyncThunk(
   "accounts/update",
-  async ({ id, data }: { id: string; data: Partial<Account> }) => {
+  async ({ id, data }: { id: string; data: AccountInput }) => {
     const response = await api.put<Account>(`/finance/accounts/${id}`, data);
     return response.data;
   },
@@ -128,7 +162,15 @@ export const updateSnapshotAction = createAsyncThunk(
   },
 );
 
-export const accountsSlice = createSlice({
+export function replaceAccount(
+  state: AccountsState,
+  action: PayloadAction<Account>,
+): void {
+  const index = state.items.findIndex((acc) => acc.id === action.payload.id);
+  if (index !== -1) state.items[index] = action.payload;
+}
+
+const accountsSlice = createSlice({
   name: "accounts",
   initialState,
   reducers: {},
@@ -152,14 +194,9 @@ export const accountsSlice = createSlice({
       .addCase(deleteAccount.fulfilled, (state, action) => {
         state.items = state.items.filter((acc) => acc.id !== action.payload);
       })
-      .addCase(updateAccount.fulfilled, (state, action) => {
-        const index = state.items.findIndex(
-          (acc) => acc.id === action.payload.id,
-        );
-        if (index !== -1) {
-          state.items[index] = action.payload;
-        }
-      })
+      .addCase(updateAccount.fulfilled, replaceAccount)
+      .addCase(addLoanChange.fulfilled, replaceAccount)
+      .addCase(removeLoanChange.fulfilled, replaceAccount)
       .addCase(batchSyncAccounts.fulfilled, (state, action) => {
         action.payload.updatedAccounts.forEach((updated) => {
           const index = state.items.findIndex((a) => a.id === updated.id);

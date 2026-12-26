@@ -1,7 +1,8 @@
 "use client";
 
-import { CalendarDays, ShieldAlert } from "lucide-react";
+import { CalendarDays, HandCoins, ShieldAlert } from "lucide-react";
 import { useMoney } from "@/lib/useMoney";
+import { billTotal } from "@/lib/safeToInvest";
 import type { UpcomingItem } from "@/lib/upcoming";
 import { ListRow, RowList } from "@/components/ui/ListCard";
 import { EmptyNote, Panel, PanelLink } from "@/components/wealth/Panel";
@@ -15,14 +16,14 @@ export function ComingUp({
   cash: number;
 }) {
   const money = useMoney();
-  const total = items.reduce((sum, i) => sum + i.amount, 0);
+  const total = billTotal(items);
   const shown = items.slice(0, 4);
   const more = items.length - shown.length;
 
   return (
     <Panel
       title="Coming up"
-      info="Renewals and yearly bills of the next 60 days, compared with your cash and bank balance."
+      info="Renewals, yearly bills and money between people in the next 60 days, compared with your cash and bank balance."
       action={<PanelLink href="/plans?tab=Expiries">Expiries</PanelLink>}
     >
       {items.length === 0 ? (
@@ -38,8 +39,22 @@ export function ComingUp({
                 <ListRow
                   key={item.id}
                   href={item.href}
-                  icon={bill ? CalendarDays : ShieldAlert}
-                  tone={urgent ? "rose" : bill ? "violet" : "amber"}
+                  icon={
+                    item.href.includes("Lent")
+                      ? HandCoins
+                      : bill
+                        ? CalendarDays
+                        : ShieldAlert
+                  }
+                  tone={
+                    item.incoming
+                      ? "green"
+                      : urgent
+                        ? "rose"
+                        : bill
+                          ? "violet"
+                          : "amber"
+                  }
                   title={item.title}
                   subtitle={
                     <span
@@ -52,7 +67,13 @@ export function ComingUp({
                       {item.when}
                     </span>
                   }
-                  value={item.amount > 0 ? money.fit(item.amount) : "No cost"}
+                  value={
+                    item.incoming
+                      ? money.change(item.amount)
+                      : item.amount > 0
+                        ? money.fit(item.amount)
+                        : "No cost"
+                  }
                 />
               );
             })}

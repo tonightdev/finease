@@ -19,7 +19,7 @@ const GRIDS = {
   /** One row per line on phones, side by side on larger screens. */
   rows: "grid-cols-1 md:grid-cols-[repeat(auto-fit,minmax(300px,1fr))]",
   /** For short content: two in a line on phones. */
-  pair: "grid-cols-2 md:grid-cols-[repeat(auto-fill,minmax(220px,1fr))]",
+  pair: "grid-cols-2 max-[359px]:grid-cols-1 md:grid-cols-[repeat(auto-fill,minmax(220px,1fr))]",
   /** For narrow columns: always one per line. */
   single: "grid-cols-1",
 };
@@ -174,7 +174,9 @@ export function ListCard({
             {(subtitle || badge) && (
               <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
                 {subtitle && (
-                  <span className="max-w-full truncate">{subtitle}</span>
+                  <span className="max-w-full truncate max-[359px]:line-clamp-2 max-[359px]:whitespace-normal">
+                    {subtitle}
+                  </span>
                 )}
                 {badge}
               </div>

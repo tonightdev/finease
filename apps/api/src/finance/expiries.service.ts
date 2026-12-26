@@ -1,5 +1,9 @@
 import * as admin from 'firebase-admin';
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { FirebaseAdminService } from '../common/services/firebase-admin.service';
 import { Expiry, ActivityType } from '@repo/types';
 import { ActivityLogService } from '../common/services/activity-log.service';
@@ -10,6 +14,7 @@ const EDITABLE_FIELDS = [
   'type',
   'expiryDate',
   'renewalAmount',
+  'cover',
   'metadata',
 ] as const;
 
@@ -42,6 +47,7 @@ export class ExpiriesService {
           type: (raw.type as 'policy' | 'document' | 'other') || 'other',
           expiryDate: (raw.expiryDate as string) || new Date().toISOString(),
           renewalAmount: Number(raw.renewalAmount || 0),
+          cover: (raw.cover as Expiry['cover']) || null,
           metadata: (raw.metadata as Record<string, unknown>) || {},
           createdAt: (raw.createdAt as string) || new Date().toISOString(),
           deletedAt: (raw.deletedAt as string | null) || null,
@@ -63,6 +69,16 @@ export class ExpiriesService {
         min: 0,
       });
     }
+    if (clean.cover) {
+      const { kind, amount } = clean.cover;
+      if (!['term', 'life', 'health'].includes(kind)) {
+        throw new BadRequestException('Cover must be term, life or health');
+      }
+      clean.cover = {
+        kind,
+        amount: parseAmount(amount, 'Cover amount', { min: 1 }),
+      };
+    }
     return clean;
   }
 
@@ -79,6 +95,7 @@ export class ExpiriesService {
       type: data.type ?? 'policy',
       expiryDate: data.expiryDate ?? now,
       renewalAmount: data.renewalAmount ?? 0,
+      cover: data.cover ?? null,
       metadata: data.metadata ?? {},
       createdAt: now,
       deletedAt: null,
@@ -130,6 +147,7 @@ export class ExpiriesService {
       type: (raw?.type as 'policy' | 'document' | 'other') || 'other',
       expiryDate: (raw?.expiryDate as string) || new Date().toISOString(),
       renewalAmount: Number(raw?.renewalAmount || 0),
+      cover: (raw?.cover as Expiry['cover']) || null,
       metadata: (raw?.metadata as Record<string, unknown>) || {},
       createdAt: (raw?.createdAt as string) || new Date().toISOString(),
       deletedAt: (raw?.deletedAt as string | null) || null,

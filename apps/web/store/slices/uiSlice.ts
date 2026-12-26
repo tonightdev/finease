@@ -8,6 +8,7 @@ export interface UIState {
     isExpiryModalOpen: boolean;
     isWealthPulseOpen: boolean;
     isRecapOpen: boolean;
+    isYearReviewOpen: boolean;
     isQuickShortcutsOpen: boolean;
   };
   selection: {
@@ -33,6 +34,7 @@ const initialState: UIState = {
     isExpiryModalOpen: false,
     isWealthPulseOpen: false,
     isRecapOpen: false,
+    isYearReviewOpen: false,
     isQuickShortcutsOpen: false,
   },
   selection: {

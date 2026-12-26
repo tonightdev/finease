@@ -1,5 +1,7 @@
 /** The widgets on Home, in the order they have until someone changes it. */
 export const HOME_WIDGETS = [
+  { id: "move", label: "Best move" },
+  { id: "invest", label: "Safe to invest" },
   { id: "milestone", label: "Next milestone" },
   { id: "progress", label: "Keep going" },
   { id: "split", label: "Wealth split" },

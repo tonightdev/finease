@@ -302,7 +302,7 @@ export function WealthPulseModal() {
             aria-label="Note"
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder="Note (optional), e.g. Salary credited"
+            placeholder="Note (optional)"
             className="mt-3"
           />
         </>

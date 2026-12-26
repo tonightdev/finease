@@ -8,6 +8,7 @@ type Filter = [field: string, op: string, value: unknown];
 export class FakeFirestore {
   private readonly store = new Map<string, Map<string, Data>>();
   private nextId = 0;
+  private queue: Promise<unknown> = Promise.resolve();
   /** Number of document writes, to check that no-op changes stay no-ops. */
   writes = 0;
 
@@ -101,6 +102,30 @@ export class FakeFirestore {
         return ref;
       },
     };
+  }
+
+  /** One after the other, as Firestore does for the same document. */
+  runTransaction<T>(
+    run: (transaction: {
+      get: (
+        ref: ReturnType<FakeFirestore['doc']>,
+      ) => Promise<ReturnType<FakeFirestore['snapshot']>>;
+      update: (ref: ReturnType<FakeFirestore['doc']>, data: Data) => void;
+    }) => Promise<T>,
+  ): Promise<T> {
+    const result = this.queue.then(async () => {
+      const changes: (() => Promise<void>)[] = [];
+      const value = await run({
+        get: (ref) => ref.get(),
+        update: (ref, data) => {
+          changes.push(() => ref.update(data));
+        },
+      });
+      for (const change of changes) await change();
+      return value;
+    });
+    this.queue = result.catch(() => undefined);
+    return result;
   }
 
   batch() {

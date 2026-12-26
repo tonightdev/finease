@@ -6,6 +6,7 @@ import { SNAPSHOT_LIMIT } from "@/lib/refresh";
 import { fetchAccounts, fetchSnapshots } from "@/store/slices/accountsSlice";
 import { fetchAssetClasses } from "@/store/slices/assetClassesSlice";
 import { fetchExpiries } from "@/store/slices/expiriesSlice";
+import { fetchLendings } from "@/store/slices/lendingsSlice";
 import { fetchStrategy } from "@/store/slices/strategiesSlice";
 import { fetchTransactions } from "@/store/slices/transactionsSlice";
 import { fetchYearlyExpenses } from "@/store/slices/yearlySlice";
@@ -23,5 +24,6 @@ export function useWealthData() {
     dispatch(fetchStrategy());
     dispatch(fetchExpiries());
     dispatch(fetchYearlyExpenses());
+    dispatch(fetchLendings());
   }, [dispatch, user?.uid]);
 }

@@ -12,6 +12,7 @@ import {
 import { celebrate } from "@/lib/motion";
 import { nextMilestone, updateStreak } from "@/lib/motivation";
 import { monthRecap } from "@/lib/recap";
+import { CARD_STYLE } from "@/lib/cardColors";
 import { useMoney } from "@/lib/useMoney";
 import { useWealth } from "@/lib/useWealth";
 import { cn } from "@/lib/utils";
@@ -61,7 +62,10 @@ export function UpdateResult({
         </div>
       }
     >
-      <div className="rounded-2xl bg-gradient-to-br from-[#0b2f7f] via-[#1250cf] to-[#5b3fd6] px-4 py-5 text-center text-white">
+      <div
+        style={CARD_STYLE}
+        className="rounded-2xl px-4 py-5 text-center text-white"
+      >
         <p className="text-[13px] text-white/85">
           {change === 0
             ? "Your net worth"

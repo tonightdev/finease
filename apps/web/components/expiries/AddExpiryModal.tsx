@@ -16,6 +16,7 @@ import { AmountInput } from "@/components/ui/AmountInput";
 import { Input } from "@/components/ui/Input";
 import { DateInput } from "@/components/ui/DateInput";
 import toast from "react-hot-toast";
+import { cn } from "@/lib/utils";
 import { getErrorMessage } from "@/lib/validation";
 
 interface AddExpiryModalProps {
@@ -38,11 +39,15 @@ export function AddExpiryModal({
     type: Expiry["type"];
     expiryDate: string;
     renewalAmount: string;
+    coverKind: "term" | "life" | "health" | null;
+    coverAmount: string;
   }>({
     name: "",
     type: "policy",
     expiryDate: "",
     renewalAmount: "",
+    coverKind: null,
+    coverAmount: "",
   });
   const [isSaving, setIsSaving] = useState(false);
 
@@ -59,6 +64,8 @@ export function AddExpiryModal({
             expiry.renewalAmount && expiry.renewalAmount > 0
               ? String(expiry.renewalAmount)
               : "",
+          coverKind: expiry.cover?.kind ?? null,
+          coverAmount: expiry.cover ? String(expiry.cover.amount) : "",
         });
       } else {
         setFormData({
@@ -66,6 +73,8 @@ export function AddExpiryModal({
           type: "policy",
           expiryDate: new Date().toISOString().split("T")[0] || "",
           renewalAmount: "",
+          coverKind: null,
+          coverAmount: "",
         });
       }
     }
@@ -84,6 +93,13 @@ export function AddExpiryModal({
       return;
     }
 
+    const coverKind = formData.type === "policy" ? formData.coverKind : null;
+    const coverAmount = parseFloat(formData.coverAmount) || 0;
+    if (coverKind && coverAmount < 1) {
+      toast.error("Please enter the cover amount");
+      return;
+    }
+
     setIsSaving(true);
     try {
       await onSave({
@@ -91,6 +107,7 @@ export function AddExpiryModal({
         type: formData.type,
         expiryDate: new Date(formData.expiryDate).toISOString(),
         renewalAmount: parseFloat(formData.renewalAmount) || 0,
+        cover: coverKind ? { kind: coverKind, amount: coverAmount } : null,
         metadata: expiry?.metadata || {},
       });
       onClose();
@@ -179,7 +196,7 @@ export function AddExpiryModal({
                       : "bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-white/10 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-white/20"
                   }`}
                 >
-                  <cat.icon className="size-3.5 shrink-0" />
+                  <cat.icon className="size-3.5 shrink-0 max-[359px]:hidden" />
                   <span className="text-[13px] whitespace-nowrap">
                     {cat.label}
                   </span>
@@ -188,6 +205,54 @@ export function AddExpiryModal({
             })}
           </div>
         </div>
+
+        {formData.type === "policy" && (
+          <div className="space-y-1.5">
+            <p className="text-[13px] font-medium text-slate-600 dark:text-slate-300">
+              Insurance cover
+            </p>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {(
+                [
+                  [null, "None"],
+                  ["term", "Term plan"],
+                  ["life", "Life"],
+                  ["health", "Health"],
+                ] as const
+              ).map(([kind, label]) => (
+                <button
+                  key={label}
+                  type="button"
+                  aria-pressed={formData.coverKind === kind}
+                  onClick={() => setFormData({ ...formData, coverKind: kind })}
+                  className={cn(
+                    "h-10 cursor-pointer rounded-xl border text-[13px] font-semibold",
+                    formData.coverKind === kind
+                      ? "border-primary bg-primary/10 text-primary"
+                      : "border-slate-200 bg-slate-50 text-slate-500 dark:border-white/10 dark:bg-slate-950 dark:text-slate-400",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {formData.coverKind && (
+              <label className="block space-y-1.5 pt-1">
+                <span className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
+                  Cover amount (₹)
+                </span>
+                <AmountInput
+                  value={formData.coverAmount}
+                  onChange={(val) =>
+                    setFormData({ ...formData, coverAmount: val })
+                  }
+                  placeholder="What the policy pays out"
+                  disabled={isSaving}
+                />
+              </label>
+            )}
+          </div>
+        )}
 
         {/* Renewal Amount */}
         <div className="space-y-1.5">

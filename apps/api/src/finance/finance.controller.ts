@@ -13,7 +13,7 @@ import {
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AuthGuard } from '../common/guards/auth.guard';
 import { GoalService } from './goal.service';
-import { AccountsService } from './accounts.service';
+import { AccountsService, type AccountInput } from './accounts.service';
 import { TransactionsService } from './transactions.service';
 import { CategoriesService } from './categories.service';
 import { AssetClassesService } from './asset-classes.service';
@@ -23,7 +23,7 @@ import { SimulationsService } from './simulations.service';
 import type {
   FinancialGoal,
   Transaction,
-  Account,
+  LoanChange,
   Category,
   AssetClass,
   Expiry,
@@ -32,7 +32,9 @@ import type {
   Simulation,
   YearlyExpense,
   BatchSyncAccountsDto,
+  Lending,
 } from '@repo/types';
+import { LendingsService } from './lendings.service';
 import { YearlyExpensesService } from './yearly-expenses.service';
 import { UsersService } from '../common/services/users.service';
 import type { RequestWithUser } from '../common/interfaces/request.interface';
@@ -53,6 +55,7 @@ export class FinanceController {
     private readonly strategyService: StrategyService,
     private readonly simulationsService: SimulationsService,
     private readonly yearlyExpensesService: YearlyExpensesService,
+    private readonly lendingsService: LendingsService,
   ) {}
 
   // --- Profile ---
@@ -119,10 +122,7 @@ export class FinanceController {
 
   @ApiOperation({ summary: 'Create a new financial account' })
   @Post('accounts')
-  createAccount(
-    @Req() req: RequestWithUser,
-    @Body() account: Partial<Account>,
-  ) {
+  createAccount(@Req() req: RequestWithUser, @Body() account: AccountInput) {
     return this.accountsService.create({ ...account, userId: req.user.uid });
   }
 
@@ -131,7 +131,7 @@ export class FinanceController {
   updateAccount(
     @Req() req: RequestWithUser,
     @Param('id') id: string,
-    @Body() account: Partial<Account>,
+    @Body() account: AccountInput,
   ) {
     return this.accountsService.update(id, account, req.user.uid);
   }
@@ -140,6 +140,26 @@ export class FinanceController {
   @Delete('accounts/:id')
   removeAccount(@Req() req: RequestWithUser, @Param('id') id: string) {
     return this.accountsService.remove(id, req.user.uid);
+  }
+
+  @ApiOperation({ summary: 'Add a part payment, rate or EMI to a loan' })
+  @Post('accounts/:id/loan-changes')
+  addLoanChange(
+    @Req() req: RequestWithUser,
+    @Param('id') id: string,
+    @Body() change: Partial<LoanChange>,
+  ) {
+    return this.accountsService.addLoanChange(id, change, req.user.uid);
+  }
+
+  @ApiOperation({ summary: 'Remove a change from a loan' })
+  @Delete('accounts/:id/loan-changes/:changeId')
+  removeLoanChange(
+    @Req() req: RequestWithUser,
+    @Param('id') id: string,
+    @Param('changeId') changeId: string,
+  ) {
+    return this.accountsService.removeLoanChange(id, changeId, req.user.uid);
   }
 
   @ApiOperation({
@@ -486,5 +506,35 @@ export class FinanceController {
     @Query('hard') hard: string,
   ) {
     return this.yearlyExpensesService.remove(req.user.uid, id, hard === 'true');
+  }
+
+  // --- Lent and borrowed ---
+
+  @ApiOperation({ summary: 'List money lent to and borrowed from people' })
+  @Get('lendings')
+  findAllLendings(@Req() req: RequestWithUser) {
+    return this.lendingsService.findAll(req.user.uid);
+  }
+
+  @ApiOperation({ summary: 'Add money lent or borrowed' })
+  @Post('lendings')
+  createLending(@Req() req: RequestWithUser, @Body() data: Partial<Lending>) {
+    return this.lendingsService.create(req.user.uid, data);
+  }
+
+  @ApiOperation({ summary: 'Change an entry or record what was paid back' })
+  @Put('lendings/:id')
+  updateLending(
+    @Req() req: RequestWithUser,
+    @Param('id') id: string,
+    @Body() data: Partial<Lending>,
+  ) {
+    return this.lendingsService.update(req.user.uid, id, data);
+  }
+
+  @ApiOperation({ summary: 'Delete an entry' })
+  @Delete('lendings/:id')
+  removeLending(@Req() req: RequestWithUser, @Param('id') id: string) {
+    return this.lendingsService.remove(req.user.uid, id);
   }
 }

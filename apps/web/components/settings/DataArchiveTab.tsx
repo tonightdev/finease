@@ -12,6 +12,7 @@ import {
   Expiry,
   Category,
   AssetClass,
+  Lending,
 } from "@repo/types";
 
 export function DataArchiveTab() {
@@ -28,6 +29,7 @@ export function DataArchiveTab() {
         expiriesRes,
         categoriesRes,
         assetClassesRes,
+        lendings,
       ] = await Promise.all([
         api.get("/finance/profile").then((res) => res.data as UserType),
         api.get("/finance/accounts").then((res) => res.data as Account[]),
@@ -40,6 +42,7 @@ export function DataArchiveTab() {
         api
           .get("/finance/asset-classes")
           .then((res) => res.data as AssetClass[]),
+        api.get("/finance/lendings").then((res) => res.data as Lending[]),
       ]);
 
       const data = {
@@ -50,6 +53,7 @@ export function DataArchiveTab() {
         expiries: expiriesRes,
         categories: categoriesRes,
         assetClasses: assetClassesRes,
+        lendings,
         exportedAt: new Date().toISOString(),
         version: "1.1.0",
       };

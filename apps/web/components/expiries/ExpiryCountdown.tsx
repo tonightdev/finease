@@ -82,6 +82,7 @@ export function ExpiryCountdown({ expiries, onEdit }: ExpiryCountdownProps) {
           type: completedExpiry.type,
           expiryDate: new Date(renewalDate).toISOString(),
           renewalAmount: completedExpiry.renewalAmount,
+          cover: completedExpiry.cover ?? null,
           metadata: completedExpiry.metadata || {},
         }),
       ).unwrap();

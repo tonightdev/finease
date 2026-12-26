@@ -1,12 +1,16 @@
 "use client";
 
+import { useState } from "react";
 import type { Account } from "@repo/types";
+import { loanPlan } from "@/lib/loanPlan";
+import { duration } from "@/lib/motivation";
 import { useMoney } from "@/lib/useMoney";
 import { EmptyNote, Panel, PanelLink } from "@/components/wealth/Panel";
 
 /** How far each loan is paid off, and what the interest has cost so far. */
 export function LoansPanel({ accounts }: { accounts: Account[] }) {
   const money = useMoney();
+  const [now] = useState(() => Date.now());
   const loans = accounts
     .filter((a) => a.type === "debt")
     .map((a) => ({ ...a, left: Math.abs(a.balance) }))
@@ -29,6 +33,7 @@ export function LoansPanel({ accounts }: { accounts: Account[] }) {
                 ? Math.min(100, Math.max(0, (1 - loan.left / total) * 100))
                 : null;
             const interest = loan.burnedInterest ?? 0;
+            const plan = loanPlan(loan, now);
             return (
               <li key={loan.id}>
                 <div className="flex items-baseline justify-between gap-3 text-sm">
@@ -54,6 +59,13 @@ export function LoansPanel({ accounts }: { accounts: Account[] }) {
                     ? "Add the original amount in Portfolio"
                     : `${money.short(loan.left)} left of ${money.short(total)}`}
                   {interest > 0 && ` · ${money.short(interest)} interest`}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {plan
+                    ? `Loan-free in ${duration(plan.months)} · ${money.short(plan.interest)} interest to go`
+                    : loan.emi && loan.interestRate != null
+                      ? "The EMI does not cover the interest"
+                      : "Add rate and EMI to see when it ends"}
                 </p>
               </li>
             );

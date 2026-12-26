@@ -37,7 +37,7 @@ export function KeepGoing({
   return (
     <Panel
       title="Keep going"
-      info="Streak: months in a row with an update. Free a day: wants and left-over money in your plan, divided by 30. You keep: income saved or left over. Loan-free: at the speed your loans fell in the last 12 months."
+      info="Streak: months in a row with an update. Free a day: wants and left-over money in your plan, divided by 30. You keep: income saved or left over. Loan-free: at the speed your loans fell in the last 12 months, or by your EMIs when each loan has one."
       action={<PanelButton onClick={onRecap}>Recap</PanelButton>}
     >
       <div className="grid flex-1 grid-cols-2 gap-2">
@@ -105,7 +105,7 @@ export function KeepGoing({
           value={
             loans.state === "none"
               ? "Yes"
-              : loans.state === "falling"
+              : loans.state === "falling" || loans.state === "planned"
                 ? duration(loans.months)
                 : loans.state === "stuck"
                   ? "Not yet"
@@ -117,9 +117,11 @@ export function KeepGoing({
             ? "Nothing to repay"
             : loans.state === "falling"
               ? "At your pace"
-              : loans.state === "stuck"
-                ? "Loans not falling"
-                : "Needs a month of data"}
+              : loans.state === "planned"
+                ? "With your EMIs"
+                : loans.state === "stuck"
+                  ? "Loans not falling"
+                  : "Needs a month of data"}
         </Tile>
       </div>
     </Panel>

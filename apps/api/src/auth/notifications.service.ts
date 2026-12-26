@@ -4,6 +4,7 @@ import {
   OnModuleInit,
   OnModuleDestroy,
 } from '@nestjs/common';
+import type { Lending } from '@repo/types';
 import * as webpush from 'web-push';
 import { FirebaseAdminService } from '../common/services/firebase-admin.service';
 interface WebPushError extends Error {
@@ -267,6 +268,43 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
         }
       } catch (err) {
         this.logger.warn(`Error checking expiries for user ${userId}:`, err);
+      }
+
+      if (notificationSent) continue;
+
+      // Money lent or borrowed that is due within 3 days
+      try {
+        const lendingsSnap = await db
+          .collection('lendings')
+          .where('userId', '==', userId)
+          .get();
+        const due = lendingsSnap.docs
+          .map((d) => d.data() as Lending)
+          .filter((l) => {
+            if (l.deletedAt || !l.dueDate || l.returned >= l.amount) {
+              return false;
+            }
+            const date = new Date(l.dueDate);
+            return date > now && date <= threeDaysFromNow;
+          });
+        const first = due[0];
+        if (first) {
+          const more = due.length > 1 ? `, and ${due.length - 1} more` : '';
+          const result = await this.sendNotification(userId, {
+            title: 'Money due soon',
+            body:
+              first.direction === 'lent'
+                ? `${first.person} should pay you back within 3 days${more}.`
+                : `Pay back ${first.person} within 3 days${more}.`,
+            url: '/plans?tab=Lent',
+          });
+          if (result.success) {
+            sent++;
+            notificationSent = true;
+          }
+        }
+      } catch (err) {
+        this.logger.warn(`Error checking lendings for user ${userId}:`, err);
       }
 
       if (notificationSent) continue;

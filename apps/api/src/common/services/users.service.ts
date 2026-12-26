@@ -98,6 +98,19 @@ export class UsersService {
         },
       };
     }
+    if (clean.preferences) {
+      const { inflation, healthCoverTarget } = clean.preferences;
+      // Null goes back to the official rate.
+      if (inflation !== undefined && inflation !== null) {
+        const rate = parseAmount(inflation, 'Inflation', { min: 0 });
+        if (rate > 50) {
+          throw new BadRequestException('Inflation cannot be above 50%');
+        }
+      }
+      if (healthCoverTarget !== undefined) {
+        parseAmount(healthCoverTarget, 'Health cover', { min: 0 });
+      }
+    }
     return this.update(uid, clean);
   }
 

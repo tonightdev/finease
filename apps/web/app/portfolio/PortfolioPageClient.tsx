@@ -14,6 +14,8 @@ import { fetchTransactions } from "@/store/slices/transactionsSlice";
 import { parseMoney } from "@/lib/validation";
 import { AddInvestmentModal } from "@/components/portfolio/AddInvestmentModal";
 import { AddLiabilityModal } from "@/components/portfolio/AddLiabilityModal";
+import { dayDate, nextEmi } from "@/lib/loanPlan";
+import { LoanPlanModal } from "@/components/portfolio/LoanPlanModal";
 import { AddAssetTypeModal } from "@/components/portfolio/AddAssetTypeModal";
 import { AddAssetModal } from "@/components/portfolio/AddAssetModal";
 
@@ -30,6 +32,7 @@ import {
   Building2,
   ChevronDown,
   ChevronUp,
+  Calculator,
   CreditCard,
   Edit2,
   Plus,
@@ -47,6 +50,7 @@ import {
   loanProgress,
 } from "@/lib/wealth";
 import { percent, useMoney } from "@/lib/useMoney";
+import { formatDate } from "@/lib/utils";
 import { Change } from "@/components/wealth/Change";
 import { Badge } from "@/components/ui/Badge";
 import { ListCard } from "@/components/ui/ListCard";
@@ -80,6 +84,7 @@ export default function PortfolioPageClient() {
   const [editingLiability, setEditingLiability] = useState<Account | null>(
     null,
   );
+  const [planningLoan, setPlanningLoan] = useState<string | null>(null);
   const [isAddAssetOpen, setIsAddAssetOpen] = useState(false);
   const [editingAsset, setEditingAsset] = useState<Account | null>(null);
 
@@ -108,6 +113,7 @@ export default function PortfolioPageClient() {
 
   const activeAccounts = accounts.filter((a) => !a.isClosed);
   const investments = activeAccounts.filter((a) => a.type === "investment");
+  const [now] = useState(() => Date.now());
   const debts = activeAccounts.filter((a) => a.type === "debt");
   const otherAssets = activeAccounts.filter((a) => a.type === "asset");
 
@@ -367,13 +373,18 @@ export default function PortfolioPageClient() {
         >
           {paginatedDebts.map((debt) => {
             const { total, left, share } = loanProgress(debt);
+            const next = nextEmi(debt, now);
             return (
               <ListCard
                 key={debt.id}
                 icon={CreditCard}
                 tone="orange"
                 title={debt.name}
-                subtitle="Left to repay"
+                subtitle={
+                  next
+                    ? `Next EMI ${formatDate(dayDate(next.date))}`
+                    : "Left to repay"
+                }
                 badge={notCounted(debt)}
                 value={money.fit(left)}
                 progress={share}
@@ -381,6 +392,14 @@ export default function PortfolioPageClient() {
                 footer={[
                   `${Math.floor(share)}% repaid`,
                   `${money.short(debt.burnedInterest ?? 0)} interest paid`,
+                ]}
+                actions={[
+                  {
+                    label: "Plan payoff",
+                    icon: Calculator,
+                    quick: true,
+                    onClick: () => setPlanningLoan(debt.id),
+                  },
                 ]}
                 onEdit={() => {
                   setEditingLiability(debt);
@@ -443,6 +462,15 @@ export default function PortfolioPageClient() {
           }}
         />
 
+        <LoanPlanModal
+          loan={debts.find((d) => d.id === planningLoan) ?? null}
+          onClose={() => setPlanningLoan(null)}
+          onEdit={(loan) => {
+            setPlanningLoan(null);
+            setEditingLiability(loan);
+            setIsAddLiabilityOpen(true);
+          }}
+        />
         <AddLiabilityModal
           isOpen={isAddLiabilityOpen}
           liability={editingLiability || undefined}
@@ -452,22 +480,45 @@ export default function PortfolioPageClient() {
           }}
           onSave={async (data) => {
             const totalLoan = parseFloat(data.initialAmount) || 0;
-            const paidAmt = parseFloat(data.repaidCapital) || 0;
-            const interestPaidVal = parseFloat(data.burnedInterest) || 0;
-            const remainingBalance = Math.max(0, totalLoan - paidAmt);
+            const repaid = parseFloat(data.repaidCapital) || 0;
+            const interest = parseFloat(data.burnedInterest) || 0;
+            const terms = {
+              name: data.name,
+              // Empty means not known, which is not the same as 0%.
+              interestRate:
+                data.interestRate === "" ? null : parseFloat(data.interestRate),
+              emi: parseFloat(data.emi) || null,
+              emiDay: parseInt(data.emiDay, 10) || null,
+              excludeFromAnalytics: data.excludeFromAnalytics,
+              loanTerms: {
+                start: data.start,
+                firstEmi: data.firstEmi,
+                daily: data.daily,
+                ...(data.applyFrom && { applyFrom: data.applyFrom }),
+              },
+            };
 
             if (editingLiability) {
+              const stored = editingLiability;
               await dispatch(
                 updateAccount({
-                  id: editingLiability.id,
+                  id: stored.id,
                   data: {
-                    name: data.name,
-                    type: "debt",
-                    initialAmount: totalLoan,
-                    repaidCapital: paidAmt,
-                    burnedInterest: interestPaidVal,
-                    balance: -remainingBalance,
-                    excludeFromAnalytics: data.excludeFromAnalytics,
+                    ...terms,
+                    // Only what differs from what is stored: an EMI may have
+                    // been counted since this form was opened. From a start
+                    // date, the repaid amounts are worked out.
+                    ...(totalLoan !== stored.initialAmount && {
+                      initialAmount: totalLoan,
+                    }),
+                    ...(!data.start &&
+                      repaid !== (stored.repaidCapital ?? 0) && {
+                        repaidCapital: repaid,
+                      }),
+                    ...(!data.start &&
+                      interest !== (stored.burnedInterest ?? 0) && {
+                        burnedInterest: interest,
+                      }),
                   },
                 }),
               ).unwrap();
@@ -475,15 +526,16 @@ export default function PortfolioPageClient() {
             } else {
               await dispatch(
                 createAccount({
-                  name: data.name,
+                  ...terms,
                   type: "debt",
                   assetType: "",
                   initialAmount: totalLoan,
-                  repaidCapital: paidAmt,
-                  burnedInterest: interestPaidVal,
-                  balance: -remainingBalance,
+                  repaidCapital: data.start ? 0 : repaid,
+                  burnedInterest: data.start ? 0 : interest,
+                  balance: -(data.start
+                    ? totalLoan
+                    : Math.max(0, totalLoan - repaid)),
                   currency: "INR",
-                  excludeFromAnalytics: data.excludeFromAnalytics,
                 }),
               ).unwrap();
               toast.success("Loan added");

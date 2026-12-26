@@ -7,6 +7,7 @@ import { fetchAssetClasses } from "@/store/slices/assetClassesSlice";
 import { fetchCategories } from "@/store/slices/categoriesSlice";
 import { fetchSimulations } from "@/store/slices/simulationsSlice";
 import { fetchYearlyExpenses } from "@/store/slices/yearlySlice";
+import { fetchLendings } from "@/store/slices/lendingsSlice";
 import { fetchStrategy } from "@/store/slices/strategiesSlice";
 
 /** The longest history the server gives, so charts show the whole period. */
@@ -42,6 +43,9 @@ export async function refreshData(
   }
   if (state.yearlyExpenses.lastFetched) {
     requests.push(dispatch(fetchYearlyExpenses(force)));
+  }
+  if (state.lendings.lastFetched) {
+    requests.push(dispatch(fetchLendings(force)));
   }
   if (includeStrategy && state.strategies.lastFetched) {
     requests.push(dispatch(fetchStrategy(force)));

@@ -8,6 +8,7 @@ import { EmptyNote, Panel } from "@/components/wealth/Panel";
 import { NetWorthChart } from "@/components/wealth/NetWorthChart";
 import { AccountHistory } from "@/components/reports/AccountHistory";
 import { Facts, type Fact } from "@/components/reports/Facts";
+import { InflationPanel } from "@/components/reports/InflationPanel";
 import { PulseHistory } from "@/components/reports/PulseHistory";
 
 /** How net worth moved, then every update it is drawn from. */
@@ -53,6 +54,7 @@ export function TrajectoryView({
       {facts.length > 0 && <Facts facts={facts} />}
       {history.length > 0 && (
         <div className="grid grid-cols-1 gap-3 sm:gap-4 lg:grid-cols-2">
+          <InflationPanel history={history} live={live} />
           <NetWorthChart live={live} history={history} />
           <Panel
             title="Month by month"

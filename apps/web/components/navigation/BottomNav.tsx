@@ -11,19 +11,20 @@ import { openModal } from "@/store/slices/uiSlice";
 import { useLongPress } from "@/lib/useLongPress";
 import {
   Home,
-  TrendingUp,
+  CalendarClock,
+  ChartColumn,
+  ChartPie,
   FileText,
-  Users,
-  BarChart3,
+  Target,
   Trash2,
-  Zap,
-  Layers,
+  Users,
+  type LucideIcon,
 } from "lucide-react";
 
 interface NavLinkItem {
   href: string;
   label: string;
-  Icon: React.ComponentType<{ className?: string }>;
+  Icon: LucideIcon;
 }
 
 function BottomNavItem({
@@ -50,23 +51,32 @@ function BottomNavItem({
         }
       }}
       title={link.label}
+      aria-current={isActive ? "page" : undefined}
       className={clsx(
-        "flex flex-col items-center justify-center gap-1 py-1 px-1 min-w-[48px] min-h-[48px] rounded-xl transition-all active:scale-90 touch-manipulation select-none cursor-pointer",
+        "flex flex-1 flex-col items-center justify-center gap-0.5 min-w-0 min-h-[48px] rounded-xl transition-all active:scale-90 touch-manipulation select-none cursor-pointer",
         isActive
-          ? "text-primary"
+          ? "text-primary dark:text-blue-400"
           : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white",
       )}
     >
-      <div className="relative">
-        <link.Icon className="w-5 h-5 transition-transform" />
-        {isActive && (
-          <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 size-1 rounded-full bg-primary" />
-        )}
-      </div>
+      <span className="relative flex h-7 w-13 items-center justify-center">
+        <span
+          aria-hidden
+          className={clsx(
+            "absolute inset-0 rounded-full bg-primary/12 transition-[opacity,transform] duration-200 dark:bg-primary/30",
+            isActive ? "scale-x-100 opacity-100" : "scale-x-50 opacity-0",
+          )}
+        />
+        <link.Icon
+          aria-hidden
+          strokeWidth={isActive ? 2.4 : 2}
+          className="relative size-5"
+        />
+      </span>
       <span
         className={clsx(
-          "text-xs tracking-tight transition-colors",
-          isActive ? "font-bold text-primary" : "font-semibold",
+          "text-xs tracking-tight transition-colors max-[359px]:text-[11px]",
+          isActive ? "font-bold" : "font-semibold",
         )}
       >
         {link.label}
@@ -87,14 +97,14 @@ export function BottomNav() {
 
   const userLinks: NavLinkItem[] = [
     { href: "/dashboard", label: "Home", Icon: Home },
-    { href: "/portfolio", label: "Portfolio", Icon: TrendingUp },
-    { href: "/strategies", label: "Strategies", Icon: Zap },
-    { href: "/plans", label: "Plans", Icon: Layers },
-    { href: "/reports", label: "Reports", Icon: FileText },
+    { href: "/portfolio", label: "Portfolio", Icon: ChartPie },
+    { href: "/strategies", label: "Strategies", Icon: Target },
+    { href: "/plans", label: "Plans", Icon: CalendarClock },
+    { href: "/reports", label: "Reports", Icon: ChartColumn },
   ];
 
   const adminLinks: NavLinkItem[] = [
-    { href: "/admin/dashboard", label: "Admin", Icon: BarChart3 },
+    { href: "/admin/dashboard", label: "Admin", Icon: ChartColumn },
     { href: "/admin/users", label: "Users", Icon: Users },
     { href: "/admin/purge", label: "Deleted", Icon: Trash2 },
     { href: "/admin/reports", label: "Usage", Icon: FileText },

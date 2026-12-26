@@ -83,11 +83,22 @@ import { iconFor } from "@/lib/icons";
 import { PartyModal } from "@/components/ui/PartyModal";
 import { TopUpModal } from "@/components/goals/TopUpModal";
 import { AddExpiryModal } from "@/components/expiries/AddExpiryModal";
+import { fetchLendings } from "@/store/slices/lendingsSlice";
+import { monthlyPlan } from "@/lib/plan";
+import { goalMonthly } from "@/lib/goals";
+import { CoverPanel } from "@/components/expiries/CoverPanel";
+import { LendingTab } from "@/components/lendings/LendingTab";
 import { ExpiryCountdown } from "@/components/expiries/ExpiryCountdown";
 
-type TabType = "Expiries" | "Yearly" | "Goals" | "Simulations";
+type TabType = "Expiries" | "Yearly" | "Goals" | "Lent" | "Simulations";
 
-const PLAN_TABS: TabType[] = ["Expiries", "Yearly", "Goals", "Simulations"];
+const PLAN_TABS: TabType[] = [
+  "Expiries",
+  "Yearly",
+  "Goals",
+  "Lent",
+  "Simulations",
+];
 
 const YEARLY_MONTHS = [
   { value: 1, short: "Jan", label: "January" },
@@ -163,6 +174,7 @@ function PlansDirectoryPageContent() {
   // Modals Local State
   const [isGoalModalOpen, setIsGoalModalOpen] = useState(false);
   const [isTopUpModalOpen, setIsTopUpModalOpen] = useState(false);
+  const [isAddingLending, setIsAddingLending] = useState(false);
   const [isExpiryModalOpen, setIsExpiryModalOpen] = useState(false);
   const [isYearlyModalOpen, setIsYearlyModalOpen] = useState(false);
 
@@ -224,6 +236,7 @@ function PlansDirectoryPageContent() {
     void dispatch(fetchAccounts());
     void dispatch(fetchTransactions());
     void dispatch(fetchStrategy());
+    void dispatch(fetchLendings());
   }, [dispatch]);
 
   useEffect(() => {
@@ -243,24 +256,10 @@ function PlansDirectoryPageContent() {
   );
 
   // Calculations
-  const calculateGap = useCallback((goal: FinancialGoal) => {
-    const today = new Date();
-    const targetDate = new Date(goal.targetDate);
-    const monthsRemaining =
-      (targetDate.getFullYear() - today.getFullYear()) * 12 +
-      (targetDate.getMonth() - today.getMonth());
-
-    if (monthsRemaining <= 0) return 0;
-    const shortfall = goal.targetAmount - goal.currentAmount;
-    return shortfall / monthsRemaining;
-  }, []);
-
-  const totalRequiredMonthly = useMemo(() => {
-    return goals.reduce(
-      (acc: number, goal: FinancialGoal) => acc + calculateGap(goal),
-      0,
-    );
-  }, [goals, calculateGap]);
+  const totalRequiredMonthly = useMemo(
+    () => goals.reduce((sum, goal) => sum + goalMonthly(goal), 0),
+    [goals],
+  );
 
   const totalYearlyBurden = useMemo(() => {
     return (yearlyExpenses || []).reduce((acc: number, exp: YearlyExpense) => {
@@ -724,7 +723,9 @@ function PlansDirectoryPageContent() {
                 ? `Set aside ${formatCurrency(Math.round(totalYearlyBurden))} a month for your yearly bills`
                 : activeTab === "Expiries"
                   ? "Policies and documents to renew"
-                  : "Try out a big expense before you spend"
+                  : activeTab === "Lent"
+                    ? "Money between you and others"
+                    : "Try out a big expense before you spend"
           }
           className="space-y-2"
         >
@@ -795,6 +796,16 @@ function PlansDirectoryPageContent() {
                   leftIcon={<Bell className="w-3.5 h-3.5" />}
                 >
                   Add expiry
+                </Button>
+              )}
+              {activeTab === "Lent" && (
+                <Button
+                  onClick={() => setIsAddingLending(true)}
+                  size="sm"
+                  className="w-full sm:w-auto"
+                  leftIcon={<Plus className="w-3.5 h-3.5" />}
+                >
+                  Add entry
                 </Button>
               )}
               {activeTab === "Yearly" && (
@@ -948,6 +959,10 @@ function PlansDirectoryPageContent() {
                   <ListSkeleton />
                 ) : (
                   <div className="bg-transparent">
+                    <CoverPanel
+                      expiries={expiries}
+                      plan={monthlyPlan(strategyCurrent)}
+                    />
                     <ExpiryCountdown
                       expiries={expiries}
                       onEdit={(expiry) => {
@@ -958,6 +973,15 @@ function PlansDirectoryPageContent() {
                   </div>
                 )}
               </div>
+            </div>
+          )}
+          {activeTab === "Lent" && (
+            <div key="lent" className="animate-in fade-in duration-150">
+              <LendingTab
+                adding={isAddingLending}
+                onAdd={() => setIsAddingLending(true)}
+                onAdded={() => setIsAddingLending(false)}
+              />
             </div>
           )}
           {activeTab === "Yearly" && (
