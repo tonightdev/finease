@@ -11,6 +11,7 @@ import toast from "react-hot-toast";
 import { WealthSnapshot, AccountSnapshotItem } from "@repo/types";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
+import { AmountInput } from "@/components/ui/AmountInput";
 import { Input } from "@/components/ui/Input";
 
 interface EditSnapshotModalProps {
@@ -199,16 +200,11 @@ export function EditSnapshotModal({
             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-slate-400 pointer-events-none select-none z-10">
               ₹
             </span>
-            <Input
-              type="text"
-              name="amount"
-              inputMode="decimal"
+            <AmountInput
+              label={`Balance of ${acc.accountName}`}
               value={typed}
-              onChange={(e) =>
-                setBalances((prev) => ({
-                  ...prev,
-                  [acc.accountId]: e.target.value,
-                }))
+              onChange={(value) =>
+                setBalances((prev) => ({ ...prev, [acc.accountId]: value }))
               }
               placeholder="0"
               className="pr-3 pl-7 text-right tabular-nums"
@@ -283,6 +279,7 @@ export function EditSnapshotModal({
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="e.g. Salary credited"
+            maxLength={500}
           />
         </div>
 

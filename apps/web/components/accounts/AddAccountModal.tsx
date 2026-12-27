@@ -55,8 +55,10 @@ export function AddAccountModal({
               ? Math.abs(account.balance)
               : account.balance,
           ),
-          minimumBalance: account.minimumBalance?.toString() || "",
-          maxLimit: account.maxLimit?.toString() || "",
+          minimumBalance: account.minimumBalance
+            ? String(account.minimumBalance)
+            : "",
+          maxLimit: account.maxLimit ? String(account.maxLimit) : "",
           excludeFromAnalytics: account.excludeFromAnalytics ?? false,
         });
       } else {
@@ -136,6 +138,7 @@ export function AddAccountModal({
             value={formData.name}
             onChange={(e) => setFormData({ ...formData, name: e.target.value })}
             placeholder="e.g. Salary account"
+            maxLength={100}
           />
         </div>
 
@@ -199,6 +202,7 @@ export function AddAccountModal({
               Minimum balance (₹)
             </label>
             <AmountInput
+              positive
               value={formData.minimumBalance}
               onChange={(val) =>
                 setFormData({ ...formData, minimumBalance: val })
@@ -214,6 +218,7 @@ export function AddAccountModal({
               Credit limit (₹)
             </label>
             <AmountInput
+              positive
               value={formData.maxLimit}
               onChange={(val) => setFormData({ ...formData, maxLimit: val })}
               placeholder="0"

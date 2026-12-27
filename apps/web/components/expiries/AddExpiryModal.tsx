@@ -161,6 +161,7 @@ export function AddExpiryModal({
                 setFormData({ ...formData, name: e.target.value })
               }
               placeholder="e.g. Life insurance, passport"
+              maxLength={200}
               className="pl-10 sm:pl-10 pr-3"
               autoFocus
             />
@@ -242,6 +243,7 @@ export function AddExpiryModal({
                   Cover amount (₹)
                 </span>
                 <AmountInput
+                  positive
                   value={formData.coverAmount}
                   onChange={(val) =>
                     setFormData({ ...formData, coverAmount: val })
@@ -266,6 +268,7 @@ export function AddExpiryModal({
           </div>
           <div className="relative group">
             <AmountInput
+              positive
               value={formData.renewalAmount}
               onChange={(val) =>
                 setFormData({ ...formData, renewalAmount: val })

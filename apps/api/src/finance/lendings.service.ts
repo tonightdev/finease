@@ -94,8 +94,9 @@ export class LendingsService {
     });
     this.assertReturned(clean.amount ?? 0, clean.returned ?? 0);
     const ref = this.collection.doc();
-    await ref.set({ ...clean, userId, createdAt: now, deletedAt: null });
-    const created = await this.findOne(userId, ref.id);
+    const data = { ...clean, userId, createdAt: now, deletedAt: null };
+    await ref.set(data);
+    const created = { ...data, id: ref.id } as Lending;
     await this.log(userId, 'create', created, 'Added');
     return created;
   }
@@ -111,8 +112,10 @@ export class LendingsService {
       clean.amount ?? current.amount,
       clean.returned ?? current.returned,
     );
-    await this.collection.doc(id).update(clean);
-    const updated = await this.findOne(userId, id);
+    if (Object.keys(clean).length > 0) {
+      await this.collection.doc(id).update(clean);
+    }
+    const updated = { ...current, ...clean };
     await this.log(userId, 'update', updated, 'Updated');
     return updated;
   }

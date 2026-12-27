@@ -347,6 +347,7 @@ export function AddLiabilityModal({
             value={formData.name}
             onChange={(e) => setFormData({ ...formData, name: e.target.value })}
             placeholder="e.g. Home loan, car loan"
+            maxLength={100}
           />
         </div>
 
@@ -355,6 +356,7 @@ export function AddLiabilityModal({
             Loan amount (₹)
           </label>
           <AmountInput
+            positive
             value={formData.initialAmount}
             onChange={(val) => setFormData({ ...formData, initialAmount: val })}
             placeholder="0"
@@ -422,6 +424,7 @@ export function AddLiabilityModal({
                   >
                     <span className={LABEL}>{label}</span>
                     <AmountInput
+                      positive
                       value={formData[field]}
                       onChange={(val) =>
                         setFormData({ ...formData, [field]: val })
@@ -453,9 +456,11 @@ export function AddLiabilityModal({
             <label key={field} className="block min-w-0 space-y-1.5">
               <span className={LABEL}>{label}</span>
               <AmountInput
+                positive
                 value={formData[field]}
                 onChange={(val) => setFormData({ ...formData, [field]: val })}
                 placeholder={placeholder}
+                whole={field === "emiDay"}
               />
             </label>
           ))}

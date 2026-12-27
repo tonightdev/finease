@@ -22,7 +22,7 @@ export function PaybackModal({
   onSave: (amount: number) => Promise<void>;
 }) {
   const money = useMoney();
-  const [text, setText] = useState(String(left));
+  const [text, setText] = useState(String(Math.round(left * 100) / 100));
   const [saving, setSaving] = useState(false);
 
   const save = async () => {
@@ -69,7 +69,7 @@ export function PaybackModal({
             ? `${lending.person} paid you (₹)`
             : `You paid ${lending.person} (₹)`}
         </span>
-        <AmountInput value={text} onChange={setText} placeholder="0" />
+        <AmountInput positive value={text} onChange={setText} placeholder="0" />
       </label>
       <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
         {money.full(left)} open. Enter less for a part.

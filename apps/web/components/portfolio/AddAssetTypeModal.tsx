@@ -141,6 +141,7 @@ export function AddAssetTypeModal({
             onChange={(e) => setName(e.target.value)}
             disabled={isSaving || isDeleting}
             placeholder="e.g. Stocks, mutual funds"
+            maxLength={60}
           />
         </div>
 

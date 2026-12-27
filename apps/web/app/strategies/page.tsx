@@ -4,6 +4,7 @@ import { useState, useMemo, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useSelector, useDispatch } from "react-redux";
 import { RootState, AppDispatch } from "@/store";
+import { parseMoney } from "@/lib/validation";
 import { fetchCategories } from "@/store/slices/categoriesSlice";
 import { fetchAccounts } from "@/store/slices/accountsSlice";
 import {
@@ -45,7 +46,9 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { Segmented } from "@/components/wealth/Segmented";
 import { PlanOverview } from "@/components/strategies/PlanOverview";
 import { Button } from "@/components/ui/Button";
+import { AmountInput } from "@/components/ui/AmountInput";
 import { Input } from "@/components/ui/Input";
+import { WholeNumberInput } from "@/components/ui/WholeNumberInput";
 import { Badge, type Tone } from "@/components/ui/Badge";
 import { ListCard, ListGrid } from "@/components/ui/ListCard";
 import { Modal } from "@/components/ui/Modal";
@@ -77,7 +80,7 @@ export default function StrategiesPage() {
   );
 
   useEffect(() => {
-    dispatch(fetchCategories({ force: true }));
+    dispatch(fetchCategories());
     dispatch(fetchAccounts({ force: true }));
     dispatch(fetchStrategy({ force: true }));
   }, [dispatch]);
@@ -674,7 +677,7 @@ export default function StrategiesPage() {
   })();
 
   const handleAddEntry = async () => {
-    if (!newEntry.amount || parseFloat(newEntry.amount) <= 0) {
+    if (!((parseMoney(newEntry.amount) ?? 0) > 0)) {
       toast.error("Enter an amount above 0.");
       return;
     }
@@ -975,13 +978,12 @@ export default function StrategiesPage() {
                   Amount
                 </label>
                 <div className="relative group">
-                  <Input
-                    type="number"
-                    placeholder={"Amount"}
+                  <AmountInput
+                    positive
+                    label="Amount"
+                    placeholder="Amount"
                     value={newEntry.amount}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                      setNewEntry({ ...newEntry, amount: e.target.value })
-                    }
+                    onChange={(amount) => setNewEntry({ ...newEntry, amount })}
                     className="pr-36"
                   />
                   <div className="absolute right-1 top-1 bottom-1 flex items-center bg-slate-100 dark:bg-slate-800 rounded-xl p-0.5 border border-slate-200 dark:border-white/5">
@@ -1010,6 +1012,7 @@ export default function StrategiesPage() {
                   Description
                 </label>
                 <Input
+                  maxLength={100}
                   placeholder={
                     newEntry.type === "transfer"
                       ? "Transfer to savings"
@@ -1456,18 +1459,11 @@ export default function StrategiesPage() {
                         {label}
                       </span>
                       <div className="flex items-center gap-2">
-                        <Input
-                          type="number"
-                          name="percent"
-                          inputMode="numeric"
-                          pattern="[0-9]*"
+                        <WholeNumberInput
+                          min={0}
+                          max={100}
                           value={target}
-                          onChange={(
-                            e: React.ChangeEvent<HTMLInputElement>,
-                          ) => {
-                            const val = parseInt(e.target.value) || 0;
-                            handleProtocolChange(key, val);
-                          }}
+                          onChange={(val) => handleProtocolChange(key, val)}
                           aria-label={`${label} in percent`}
                           className="h-8 w-16 rounded-lg text-center text-xs font-bold"
                         />

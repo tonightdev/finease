@@ -2,6 +2,8 @@ import React, { useState, useEffect } from "react";
 import { User, Calendar } from "lucide-react";
 import { motion } from "framer-motion";
 import toast from "react-hot-toast";
+import { getErrorMessage } from "@/lib/validation";
+import { WholeNumberInput } from "@/components/ui/WholeNumberInput";
 import { useSelector, useDispatch } from "react-redux";
 import { RootState, AppDispatch } from "@/store";
 import { fetchStrategy, saveStrategy } from "@/store/slices/strategiesSlice";
@@ -29,7 +31,6 @@ export function ProfileTab() {
   );
 
   const [displayName, setDisplayName] = useState(user?.displayName || "");
-  const [email, setEmail] = useState(user?.email || "");
   const [gender, setGender] = useState(user?.gender || "not_specified");
   const [phone, setPhone] = useState(user?.phone || "");
   const [dob, setDob] = useState(user?.dob || "");
@@ -37,13 +38,13 @@ export function ProfileTab() {
     user?.monthStartDate || 1,
   );
   const [needsTarget, setNeedsTarget] = useState(
-    strategyCurrent?.protocol?.needs || user?.budgetTargets?.needs || 50,
+    strategyCurrent?.protocol?.needs ?? user?.budgetTargets?.needs ?? 50,
   );
   const [savingsTarget, setSavingsTarget] = useState(
-    strategyCurrent?.protocol?.savings || user?.budgetTargets?.savings || 20,
+    strategyCurrent?.protocol?.savings ?? user?.budgetTargets?.savings ?? 20,
   );
   const [wantsTarget, setWantsTarget] = useState(
-    strategyCurrent?.protocol?.wants || user?.budgetTargets?.wants || 30,
+    strategyCurrent?.protocol?.wants ?? user?.budgetTargets?.wants ?? 30,
   );
   const [isUpdating, setIsUpdating] = useState(false);
 
@@ -51,30 +52,35 @@ export function ProfileTab() {
     dispatch(fetchStrategy());
   }, [dispatch]);
 
-  useEffect(() => {
-    if (user) {
-      setDisplayName(user.displayName || "");
-      setEmail(user.email || "");
-      setGender(user.gender || "not_specified");
-      setPhone(user.phone || "");
-      setDob(user.dob || "");
-      setMonthStartDate(user.monthStartDate || 1);
-    }
-  }, [user]);
+  // Each field follows its own saved value, so a refresh in the background does
+  // not undo what is being typed.
+  const savedName = user?.displayName || "";
+  const savedGender = user?.gender || "not_specified";
+  const savedPhone = user?.phone || "";
+  const savedDob = user?.dob || "";
+  const savedDay = user?.monthStartDate || 1;
+  useEffect(() => setDisplayName(savedName), [savedName]);
+  useEffect(() => setGender(savedGender), [savedGender]);
+  useEffect(() => setPhone(savedPhone), [savedPhone]);
+  useEffect(() => setDob(savedDob), [savedDob]);
+  useEffect(() => setMonthStartDate(savedDay), [savedDay]);
 
-  useEffect(() => {
-    const effectiveProtocol = strategyCurrent?.protocol || user?.budgetTargets;
-    if (effectiveProtocol) {
-      setNeedsTarget(effectiveProtocol.needs ?? 50);
-      setSavingsTarget(effectiveProtocol.savings ?? 20);
-      setWantsTarget(effectiveProtocol.wants ?? 30);
-    }
-  }, [strategyCurrent?.protocol, user?.budgetTargets]);
+  const savedTargets = strategyCurrent?.protocol || user?.budgetTargets;
+  const savedNeeds = savedTargets?.needs ?? 50;
+  const savedSavings = savedTargets?.savings ?? 20;
+  const savedWants = savedTargets?.wants ?? 30;
+  useEffect(() => setNeedsTarget(savedNeeds), [savedNeeds]);
+  useEffect(() => setSavingsTarget(savedSavings), [savedSavings]);
+  useEffect(() => setWantsTarget(savedWants), [savedWants]);
 
   const isAdmin = user?.role === "admin";
 
   const handleUpdateProfile = async () => {
     if (!user) return;
+    if (!displayName.trim()) {
+      toast.error("Please enter your name");
+      return;
+    }
     if (!isAdmin) {
       const total = needsTarget + savingsTarget + wantsTarget;
       if (total !== 100) {
@@ -92,8 +98,7 @@ export function ProfileTab() {
 
       // 1. Sync User Profile
       await updateProfile({
-        displayName,
-        email,
+        displayName: displayName.trim(),
         gender,
         phone,
         dob,
@@ -107,30 +112,27 @@ export function ProfileTab() {
           saveStrategy({
             protocol: budgetTargets,
           }),
-        );
+        ).unwrap();
       }
 
       toast.success("Profile saved");
     } catch (err) {
       console.error("Failed to update profile:", err);
-      toast.error("Could not save. Please try again.");
+      toast.error(getErrorMessage(err, "Could not save. Please try again."));
     } finally {
       setIsUpdating(false);
     }
   };
 
-  const currentProtocol = strategyCurrent?.protocol || user?.budgetTargets;
-
   const hasChanges =
-    displayName !== (user?.displayName || "") ||
-    email !== (user?.email || "") ||
-    gender !== (user?.gender || "not_specified") ||
-    phone !== (user?.phone || "") ||
-    dob !== (user?.dob || "") ||
-    monthStartDate !== (user?.monthStartDate || 1) ||
-    needsTarget !== (currentProtocol?.needs ?? 50) ||
-    savingsTarget !== (currentProtocol?.savings ?? 20) ||
-    wantsTarget !== (currentProtocol?.wants ?? 30);
+    displayName !== savedName ||
+    gender !== savedGender ||
+    phone !== savedPhone ||
+    dob !== savedDob ||
+    monthStartDate !== savedDay ||
+    needsTarget !== savedNeeds ||
+    savingsTarget !== savedSavings ||
+    wantsTarget !== savedWants;
 
   const totalAllocated = needsTarget + savingsTarget + wantsTarget;
 
@@ -154,6 +156,7 @@ export function ProfileTab() {
         <SettingsField label="Full name">
           <Input
             placeholder="Your full name"
+            maxLength={100}
             value={displayName}
             onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
               setDisplayName(e.target.value)
@@ -164,19 +167,22 @@ export function ProfileTab() {
         <SettingsField label="Email address">
           <Input
             placeholder="Email address"
-            value={email}
-            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-              setEmail(e.target.value)
-            }
+            type="email"
+            value={user?.email ?? ""}
+            disabled
+            title="The email you sign in with cannot be changed"
           />
         </SettingsField>
 
         <SettingsField label="Mobile number">
           <Input
+            type="tel"
+            autoComplete="tel"
+            maxLength={20}
             placeholder="Mobile number"
             value={phone}
             onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-              setPhone(e.target.value)
+              setPhone(e.target.value.replace(/[^\d+() -]/g, ""))
             }
           />
         </SettingsField>
@@ -207,19 +213,11 @@ export function ProfileTab() {
 
         <SettingsField label="Month starts on day (1 to 28)">
           <div className="relative group">
-            <Input
-              type="number"
-              name="monthStartDate"
-              inputMode="numeric"
-              pattern="[0-9]*"
-              min="1"
-              max="28"
+            <WholeNumberInput
+              min={1}
+              max={28}
               value={monthStartDate}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                const val = parseInt(e.target.value);
-                if (isNaN(val)) setMonthStartDate(1);
-                else setMonthStartDate(Math.max(1, Math.min(28, val)));
-              }}
+              onChange={setMonthStartDate}
               className="pl-10 sm:pl-10 pr-3"
             />
             <Calendar className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 group-focus-within:text-primary transition-colors pointer-events-none" />
@@ -303,14 +301,12 @@ export function ProfileTab() {
                     {field.label}
                   </label>
                 </div>
-                <Input
-                  type="number"
-                  min="0"
-                  max="100"
+                <WholeNumberInput
+                  aria-label={`${field.label} in percent`}
+                  min={0}
+                  max={100}
                   value={field.val}
-                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                    field.set(parseInt(e.target.value) || 0)
-                  }
+                  onChange={field.set}
                 />
               </div>
             ))}

@@ -16,6 +16,7 @@ import {
   resolveBase,
 } from './ledger';
 import type { LedgerBase, LedgerResult } from './ledger';
+import { commitInParts } from '../common/database';
 
 const COUNTED_STATUSES = ['completed', 'approved'];
 const TRANSACTION_TYPES = ['income', 'expense', 'transfer'];
@@ -120,15 +121,25 @@ export class TransactionsService {
     return { amount, interestAmount };
   }
 
-  /** Recalculates every listed account and goal, skipping blanks and repeats. */
+  /**
+   * Recalculates every listed account and goal, skipping blanks and repeats.
+   * Returns the running balances recorded against one transaction.
+   */
   private async recalculateAffected(
     ids: (string | undefined | null)[],
-  ): Promise<void> {
-    for (const id of new Set(ids)) {
-      if (!id) continue;
-      await this.recalculateBalances(id);
-      await this.recalculateGoalProgress(id);
+    txId: string,
+  ): Promise<Pick<Transaction, 'balanceAfter' | 'toBalanceAfter'>> {
+    const unique = [...new Set(ids)].filter((id): id is string => !!id);
+    // Each one saves its own account or goal, so they do not wait in line.
+    const [ledgers] = await Promise.all([
+      Promise.all(unique.map((id) => this.replayAccount(id))),
+      Promise.all(unique.map((id) => this.recalculateGoalProgress(id))),
+    ]);
+    const stamps: Pick<Transaction, 'balanceAfter' | 'toBalanceAfter'> = {};
+    for (const stamp of ledgers.flatMap((ledger) => ledger?.stamps ?? [])) {
+      if (stamp.id === txId) stamps[stamp.field] = stamp.value;
     }
+    return stamps;
   }
 
   // ---------------------------------------------------------------------------
@@ -188,13 +199,14 @@ export class TransactionsService {
       this.parseTransactionAmounts(transaction);
 
     // The user must own both ends of the transaction.
-    await this.assertAccountOwned(transaction.accountId, transaction.userId);
-    if (transaction.toAccountId) {
-      await this.assertDestinationOwned(
-        transaction.toAccountId,
-        transaction.userId,
-      );
-    }
+    await Promise.all([
+      this.assertAccountOwned(transaction.accountId, transaction.userId),
+      transaction.toAccountId &&
+        this.assertDestinationOwned(
+          transaction.toAccountId,
+          transaction.userId,
+        ),
+    ]);
 
     const txRef = this.collection.doc();
 
@@ -214,7 +226,7 @@ export class TransactionsService {
       transaction.toAccountId,
     ]);
 
-    await txRef.set({
+    const saved = {
       ...transaction,
       id: txRef.id,
       amount,
@@ -223,15 +235,16 @@ export class TransactionsService {
       status,
       date: transaction.date ?? new Date().toISOString(),
       deletedAt: null,
-    });
+    } as Transaction;
+    await txRef.set(saved);
 
     // Trigger recalculation after persisting.
-    if (COUNTED_STATUSES.includes(status)) {
-      await this.recalculateAffected([
-        transaction.accountId,
-        transaction.toAccountId,
-      ]);
-    }
+    const stamps = COUNTED_STATUSES.includes(status)
+      ? await this.recalculateAffected(
+          [transaction.accountId, transaction.toAccountId],
+          txRef.id,
+        )
+      : {};
 
     // Log the activity
     await this.activityLogService.logActivity({
@@ -243,7 +256,7 @@ export class TransactionsService {
       metadata: { amount, type: effectiveType },
     });
 
-    return (await txRef.get()).data() as Transaction;
+    return { ...saved, ...stamps };
   }
 
   async update(
@@ -254,15 +267,15 @@ export class TransactionsService {
     const oldTx = await this.findOne(id, userId);
     const txRef = this.collection.doc(id);
 
-    if (updateData.accountId && updateData.accountId !== oldTx.accountId) {
-      await this.assertAccountOwned(updateData.accountId, oldTx.userId);
-    }
-    if (
-      updateData.toAccountId &&
-      updateData.toAccountId !== oldTx.toAccountId
-    ) {
-      await this.assertDestinationOwned(updateData.toAccountId, oldTx.userId);
-    }
+    const { accountId, toAccountId } = updateData;
+    await Promise.all([
+      accountId &&
+        accountId !== oldTx.accountId &&
+        this.assertAccountOwned(accountId, oldTx.userId),
+      toAccountId &&
+        toAccountId !== oldTx.toAccountId &&
+        this.assertDestinationOwned(toAccountId, oldTx.userId),
+    ]);
 
     // Re-evaluate whether this is a transfer based on merged state.
     const effectiveType =
@@ -291,18 +304,18 @@ export class TransactionsService {
     ];
     await this.ensureLedgerBases(affected);
 
-    await txRef.update({
+    const changes = {
       ...sanitizedUpdate,
       amount,
       interestAmount,
       type: effectiveType,
       lastSyncedAt: new Date().toISOString(),
-    });
+    };
+    await txRef.update(changes);
 
     // Recalculate all accounts that were or are now involved.
-    await this.recalculateAffected(affected);
-
-    const updatedTx = await this.findOne(id, userId);
+    const stamps = await this.recalculateAffected(affected, id);
+    const updatedTx: Transaction = { ...oldTx, ...changes, ...stamps };
 
     // Log the activity
     await this.activityLogService.logActivity({
@@ -328,7 +341,10 @@ export class TransactionsService {
       .update({ deletedAt: new Date().toISOString() });
 
     if (COUNTED_STATUSES.includes(txData.status)) {
-      await this.recalculateAffected([txData.accountId, txData.toAccountId]);
+      await this.recalculateAffected(
+        [txData.accountId, txData.toAccountId],
+        id,
+      );
     }
 
     // Log the activity
@@ -358,13 +374,9 @@ export class TransactionsService {
       (doc) => !(doc.data() as Transaction).toAccountId,
     );
     const now = new Date().toISOString();
-    for (let i = 0; i < removable.length; i += 400) {
-      const batch = this.db.batch();
-      removable
-        .slice(i, i + 400)
-        .forEach((doc) => batch.update(doc.ref, { deletedAt: now }));
-      await batch.commit();
-    }
+    await commitInParts(this.db, removable, (batch, doc) =>
+      batch.update(doc.ref, { deletedAt: now }),
+    );
   }
 
   async confirm(id: string, userId?: string): Promise<Transaction> {
@@ -404,8 +416,15 @@ export class TransactionsService {
 
     await batch.commit();
 
-    await this.recalculateAffected([txData.accountId, txData.toAccountId]);
-    const updatedTx = { ...txData, status: 'completed' } as Transaction;
+    const stamps = await this.recalculateAffected(
+      [txData.accountId, txData.toAccountId],
+      id,
+    );
+    const updatedTx: Transaction = {
+      ...txData,
+      status: 'completed',
+      ...stamps,
+    };
 
     // Log the activity
     await this.activityLogService.logActivity({
@@ -443,8 +462,9 @@ export class TransactionsService {
   /** The account's position worked out from its history, without saving it. */
   async readLedger(
     account: Account,
+    history?: Transaction[],
   ): Promise<LedgerResult & { base: LedgerBase; txs: Transaction[] }> {
-    const txs = await this.loadHistory(account.id);
+    const txs = history ?? (await this.loadHistory(account.id));
     const base = resolveBase(account, txs);
     return { ...replayLedger(account, base, txs), base, txs };
   }
@@ -456,13 +476,12 @@ export class TransactionsService {
   private async ensureLedgerBases(
     accountIds: (string | undefined | null)[],
   ): Promise<void> {
-    for (const id of new Set(accountIds)) {
-      if (!id) continue;
+    const ensure = async (id: string) => {
       const ref = this.db.collection(this.accountsCollection).doc(id);
       const doc = await ref.get();
       if (!doc.exists) {
         await this.ensureGoalBase(id);
-        continue;
+        return;
       }
       const acc = { ...doc.data(), id } as Account;
       const isMissing =
@@ -470,11 +489,13 @@ export class TransactionsService {
         (acc.type === 'investment' && acc.investedBase == null) ||
         (acc.type === 'debt' &&
           (acc.repaidBase == null || acc.interestBase == null));
-      if (!isMissing) continue;
+      if (!isMissing) return;
       const txs = await this.loadHistory(id);
       const base = resolveBase(acc, txs);
       await ref.update(this.basePatch(acc, base, txs.length > 0));
-    }
+    };
+    const unique = [...new Set(accountIds)].filter((id): id is string => !!id);
+    await Promise.all(unique.map(ensure));
   }
 
   private async ensureGoalBase(goalId: string): Promise<void> {
@@ -517,13 +538,24 @@ export class TransactionsService {
    * Replays the account's history from its opening position (see ledger.ts) and
    * saves the result. Safe to run any number of times.
    */
-  public async recalculateBalances(accountId: string): Promise<void> {
+  public async recalculateBalances(
+    accountId: string,
+  ): Promise<Account | undefined> {
+    return (await this.replayAccount(accountId))?.account;
+  }
+
+  private async replayAccount(
+    accountId: string,
+  ): Promise<{ account: Account; stamps: LedgerResult['stamps'] } | undefined> {
     const accRef = this.db.collection(this.accountsCollection).doc(accountId);
-    const accDoc = await accRef.get();
-    if (!accDoc.exists) return;
+    const [accDoc, history] = await Promise.all([
+      accRef.get(),
+      this.loadHistory(accountId),
+    ]);
+    if (!accDoc.exists) return undefined;
 
     const acc = { ...accDoc.data(), id: accountId } as Account;
-    const ledger = await this.readLedger(acc);
+    const ledger = await this.readLedger(acc, history);
 
     const accUpdate: Partial<Account> = {
       balance: ledger.balance,
@@ -541,16 +573,15 @@ export class TransactionsService {
     const changed = ledger.stamps.filter(
       (stamp) => txById.get(stamp.id)?.[stamp.field] !== stamp.value,
     );
-    for (let i = 0; i < changed.length; i += 400) {
-      const batch = this.db.batch();
-      changed.slice(i, i + 400).forEach((stamp) =>
+    await Promise.all([
+      commitInParts(this.db, changed, (batch, stamp) =>
         batch.update(this.collection.doc(stamp.id), {
           [stamp.field]: stamp.value,
         }),
-      );
-      await batch.commit();
-    }
-    await accRef.update(accUpdate);
+      ),
+      accRef.update(accUpdate),
+    ]);
+    return { account: { ...acc, ...accUpdate }, stamps: ledger.stamps };
   }
 
   // ---------------------------------------------------------------------------
@@ -558,10 +589,12 @@ export class TransactionsService {
   // ---------------------------------------------------------------------------
 
   /** Recalculates a goal's currentAmount as the sum of all transfers into it. */
-  public async recalculateGoalProgress(goalId: string): Promise<void> {
+  public async recalculateGoalProgress(
+    goalId: string,
+  ): Promise<number | undefined> {
     const goalRef = this.db.collection(this.goalsCollection).doc(goalId);
     const goalDoc = await goalRef.get();
-    if (!goalDoc.exists) return;
+    if (!goalDoc.exists) return undefined;
 
     const goal = goalDoc.data() as FinancialGoal;
     const snapshot = await this.collection
@@ -572,7 +605,7 @@ export class TransactionsService {
 
     // Goals saved without an opening amount and never transferred to keep the
     // progress the user entered.
-    if (goal.initialAmount == null && snapshot.empty) return;
+    if (goal.initialAmount == null && snapshot.empty) return undefined;
 
     const total = snapshot.docs.reduce(
       (sum, doc) => sum + (Number((doc.data() as Transaction).amount) || 0),
@@ -580,6 +613,7 @@ export class TransactionsService {
     );
 
     await goalRef.update({ currentAmount: total });
+    return total;
   }
 
   // ---------------------------------------------------------------------------
@@ -601,11 +635,9 @@ export class TransactionsService {
         .get(),
     ]);
 
-    for (const doc of accountsSnap.docs) {
-      await this.recalculateBalances(doc.id);
-    }
-    for (const doc of goalsSnap.docs) {
-      await this.recalculateGoalProgress(doc.id);
-    }
+    await Promise.all([
+      ...accountsSnap.docs.map((doc) => this.recalculateBalances(doc.id)),
+      ...goalsSnap.docs.map((doc) => this.recalculateGoalProgress(doc.id)),
+    ]);
   }
 }

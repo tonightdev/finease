@@ -5,31 +5,11 @@ import { cn } from "@/lib/utils";
 export type InputProps = React.InputHTMLAttributes<HTMLInputElement>;
 
 const Input = React.forwardRef<HTMLInputElement, InputProps>(
-  ({ className, type, inputMode, pattern, onWheel, ...props }, ref) => {
-    const testStr = `${props.name || ""} ${props.id || ""} ${props.placeholder || ""}`;
-    const isInteger =
-      /(day|date|count|pin|pinCode|monthStartDate|dueDay|targetDay|notice)/i.test(
-        testStr,
-      );
-
-    const isNumericField =
-      type === "number" ||
-      type === "tel" ||
-      /(amount|balance|price|rate|limit|target|debt|interest|pin|day|count|cost|val|shares|percent|fee|tax|due)/i.test(
-        testStr,
-      );
-
-    const effectiveInputMode =
-      inputMode ||
-      (isInteger ? "numeric" : isNumericField ? "decimal" : undefined);
-
-    const effectivePattern = pattern || (isNumericField ? "[0-9]*" : undefined);
-
+  ({ className, type, inputMode, onWheel, ...props }, ref) => {
     return (
       <input
         type={type}
-        inputMode={effectiveInputMode}
-        pattern={effectivePattern}
+        inputMode={inputMode ?? (type === "number" ? "decimal" : undefined)}
         onWheel={(e) => {
           if (type === "number") {
             (e.target as HTMLElement).blur();

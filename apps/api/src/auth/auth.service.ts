@@ -2,13 +2,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   Injectable,
+  Logger,
   UnauthorizedException,
   ConflictException,
   NotFoundException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
-import * as admin from 'firebase-admin';
 import { ActivityType, UserSession } from '@repo/types';
 import { FirebaseAdminService } from '../common/services/firebase-admin.service';
 import { SignupDto, LoginDto, ResetPasswordDto } from './dto/auth.dto';
@@ -16,6 +16,7 @@ import { ActivityLogService } from '../common/services/activity-log.service';
 import type { JwtPayload } from '../common/interfaces/request.interface';
 import { AuthGuard } from '../common/guards/auth.guard';
 import { parseText } from '../common/validation';
+import { commitInParts } from '../common/database';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD_LENGTH = 8;
@@ -52,6 +53,7 @@ interface StoredUser {
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
   private readonly collectionName = 'users';
   private readonly sessionsCollection = 'sessions';
 
@@ -78,11 +80,12 @@ export class AuthService {
   private async findUserByEmail(email: unknown) {
     if (typeof email !== 'string' || !email.trim()) return undefined;
     const typed = email.trim();
-    for (const candidate of new Set([typed, typed.toLowerCase()])) {
-      const found = await this.collection.where('email', '==', candidate).get();
-      if (found.docs[0]) return found.docs[0];
-    }
-    return undefined;
+    const found = await Promise.all(
+      [...new Set([typed, typed.toLowerCase()])].map((candidate) =>
+        this.collection.where('email', '==', candidate).get(),
+      ),
+    );
+    return found.find((result) => result.docs[0])?.docs[0];
   }
 
   /** The random id keeps tokens unique when issued in the same second. */
@@ -104,11 +107,11 @@ export class AuthService {
     const sessions = await this.sessionCollection
       .where('userId', '==', userId)
       .get();
-    for (let i = 0; i < sessions.docs.length; i += 400) {
-      const batch = this.firebaseAdmin.getFirestore().batch();
-      sessions.docs.slice(i, i + 400).forEach((doc) => batch.delete(doc.ref));
-      await batch.commit();
-    }
+    await commitInParts(
+      this.firebaseAdmin.getFirestore(),
+      sessions.docs,
+      (batch, doc) => batch.delete(doc.ref),
+    );
     sessions.docs.forEach((doc) => {
       AuthGuard.invalidate(doc.id);
       AuthGuard.invalidate(doc.data().token as string | undefined);
@@ -207,21 +210,20 @@ export class AuthService {
     // Correctly determine role from available fields
     const role: string = userData.role || 'user';
 
-    const lastActiveAt = new Date().toISOString();
-    await userDoc.ref.update({ lastActiveAt });
-
     const token = this.issueToken({
       uid: userDoc.id,
       email: userData.email,
       role: role,
     });
 
-    // Store session in DB
-    await this.createSession(userDoc.id, token, {
-      ...metadata,
-      isPWA,
-      userName: userData.displayName,
-    });
+    await Promise.all([
+      userDoc.ref.update({ lastActiveAt: new Date().toISOString() }),
+      this.createSession(userDoc.id, token, {
+        ...metadata,
+        isPWA,
+        userName: userData.displayName,
+      }),
+    ]);
 
     // Log activity
     await this.activityLogService.logActivity({
@@ -365,7 +367,12 @@ export class AuthService {
       throw new UnauthorizedException('Invalid token payload');
     }
 
-    const userDoc = await this.collection.doc(payload.uid).get();
+    const [userDoc, savedSession, copies] = await Promise.all([
+      this.collection.doc(payload.uid).get(),
+      this.sessionCollection.doc(oldToken).get(),
+      // Older app versions saved sessions under another name.
+      this.sessionCollection.where('token', '==', oldToken).get(),
+    ]);
     if (!userDoc.exists) {
       throw new UnauthorizedException('User not found');
     }
@@ -376,47 +383,13 @@ export class AuthService {
     };
     this.assertActive(userData);
 
-    // Verify the session still exists (not revoked)
-    let oldSessionDoc: admin.firestore.DocumentSnapshot | undefined =
-      await this.sessionCollection.doc(oldToken).get();
-    let oldSessionData = oldSessionDoc.exists ? oldSessionDoc.data() : null;
-
-    if (!oldSessionDoc.exists) {
-      const querySnap = await this.sessionCollection
-        .where('token', '==', oldToken)
-        .limit(1)
-        .get();
-      if (!querySnap.empty && querySnap.docs[0]) {
-        oldSessionDoc = querySnap.docs[0];
-        oldSessionData = oldSessionDoc.data();
-      }
-    }
-
-    if (!oldSessionDoc || !oldSessionDoc.exists) {
+    const oldSession = savedSession.exists ? savedSession : copies.docs[0];
+    if (!oldSession) {
       throw new UnauthorizedException(
         'Session has been revoked. Please log in again.',
       );
     }
-
-    // Invalidate in-memory session cache immediately
-    AuthGuard.invalidate(oldToken);
-
-    // Remove old session doc from Firestore to prevent accumulation in Identity Nodes
-    await oldSessionDoc.ref.delete().catch(() => {});
-
-    // Also purge any duplicate records matching oldToken
-    try {
-      const duplicateDocs = await this.sessionCollection
-        .where('token', '==', oldToken)
-        .get();
-      if (!duplicateDocs.empty) {
-        const batch = this.firebaseAdmin.getFirestore().batch();
-        duplicateDocs.docs.forEach((doc) => batch.delete(doc.ref));
-        await batch.commit();
-      }
-    } catch {
-      // Non-fatal
-    }
+    const oldSessionData = oldSession.data();
 
     const role: string = userData.role || payload.role || 'user';
 
@@ -432,6 +405,8 @@ export class AuthService {
         ? oldSessionData['isPWA']
         : false);
 
+    // The new session is saved before the old one ends. The other way round, a
+    // failure in between would sign the person out.
     await this.createSession(userDoc.id, newToken, {
       userAgent: metadata?.userAgent,
       ipAddress: metadata?.ipAddress,
@@ -439,7 +414,16 @@ export class AuthService {
       userName: userData.displayName,
     });
 
-    await userDoc.ref.update({ lastActiveAt: new Date().toISOString() });
+    AuthGuard.invalidate(oldToken);
+    const oldRefs = new Map(
+      [oldSession, ...copies.docs].map((doc) => [doc.id, doc.ref]),
+    );
+    await Promise.all([
+      userDoc.ref.update({ lastActiveAt: new Date().toISOString() }),
+      ...[...oldRefs.values()].map((ref) => ref.delete()),
+    ]).catch((error: unknown) =>
+      this.logger.warn(`Old session not cleaned up: ${String(error)}`),
+    );
 
     // Log activity
     await this.activityLogService.logActivity({
@@ -457,22 +441,13 @@ export class AuthService {
 
   async logout(token: string): Promise<void> {
     AuthGuard.invalidate(token);
-    await this.sessionCollection
-      .doc(token)
-      .delete()
-      .catch(() => {});
-    try {
-      const matchDocs = await this.sessionCollection
-        .where('token', '==', token)
-        .get();
-      if (!matchDocs.empty) {
-        const batch = this.firebaseAdmin.getFirestore().batch();
-        matchDocs.docs.forEach((d) => batch.delete(d.ref));
-        await batch.commit();
-      }
-    } catch {
-      // Non-fatal
-    }
+    const sessions = this.sessionCollection;
+    // A failure is reported, so nobody believes a session ended that did not.
+    const [, copies] = await Promise.all([
+      sessions.doc(token).delete(),
+      sessions.where('token', '==', token).get(),
+    ]);
+    await Promise.all(copies.docs.map((doc) => doc.ref.delete()));
   }
 
   async getSessionsForUser(
@@ -512,11 +487,13 @@ export class AuthService {
     if (matches.length === 0) {
       throw new NotFoundException('Session not found');
     }
-    for (const doc of matches) {
-      AuthGuard.invalidate(doc.id);
-      AuthGuard.invalidate(doc.data().token as string | undefined);
-      await doc.ref.delete();
-    }
+    await Promise.all(
+      matches.map((doc) => {
+        AuthGuard.invalidate(doc.id);
+        AuthGuard.invalidate(doc.data().token as string | undefined);
+        return doc.ref.delete();
+      }),
+    );
 
     // Log activity
     await this.activityLogService.logActivity({
@@ -535,22 +512,22 @@ export class AuthService {
       .where('userId', '==', userId)
       .get();
 
-    const batch = this.firebaseAdmin.getFirestore().batch();
-    let count = 0;
-
-    snapshot.docs.forEach((doc) => {
-      const data = doc.data();
-      const tokenVal = (data?.token as string) || doc.id;
-      if (doc.id !== currentToken && tokenVal !== currentToken) {
-        AuthGuard.invalidate(doc.id);
-        AuthGuard.invalidate(tokenVal);
-        batch.delete(doc.ref);
-        count++;
-      }
+    const others = snapshot.docs.filter((doc) => {
+      const value = (doc.data().token as string | undefined) || doc.id;
+      return doc.id !== currentToken && value !== currentToken;
     });
+    others.forEach((doc) => {
+      AuthGuard.invalidate(doc.id);
+      AuthGuard.invalidate(doc.data().token as string | undefined);
+    });
+    const count = others.length;
 
     if (count > 0) {
-      await batch.commit();
+      await commitInParts(
+        this.firebaseAdmin.getFirestore(),
+        others,
+        (batch, doc) => batch.delete(doc.ref),
+      );
 
       // Log activity
       await this.activityLogService.logActivity({

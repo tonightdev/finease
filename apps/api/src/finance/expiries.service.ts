@@ -69,6 +69,9 @@ export class ExpiriesService {
         min: 0,
       });
     }
+    if (clean.type && !['policy', 'document', 'other'].includes(clean.type)) {
+      throw new BadRequestException('Type must be policy, document or other');
+    }
     if (clean.cover) {
       const { kind, amount } = clean.cover;
       if (!['term', 'life', 'health'].includes(kind)) {
@@ -118,9 +121,11 @@ export class ExpiriesService {
 
     const prevExpiry = this.mapDocToExpiry(doc);
 
-    await expiryRef.update(this.sanitize(data));
-    const updated = await expiryRef.get();
-    const currentExpiry = this.mapDocToExpiry(updated);
+    const clean = this.sanitize(data);
+    if (Object.keys(clean).length > 0) {
+      await expiryRef.update(clean);
+    }
+    const currentExpiry: Expiry = { ...prevExpiry, ...clean };
 
     // Log activity
     await this.activityLogService.logActivity({

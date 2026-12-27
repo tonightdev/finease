@@ -10,6 +10,7 @@ import {
   BadRequestException,
   NotFoundException,
 } from '@nestjs/common';
+import { commitInParts } from '../common/database';
 import { AuthGuard } from '../common/guards/auth.guard';
 import { AdminGuard } from '../common/guards/admin.guard';
 import { UsersService } from '../common/services/users.service';
@@ -115,28 +116,41 @@ export class AdminController {
     @Param('uid') uid: string,
   ): Promise<Record<string, any>[]> {
     const db = this.usersService.getFirestore();
-    const collections = PURGEABLE_COLLECTIONS;
-    const results: Record<string, any>[] = [];
+    const lists = await Promise.all(
+      PURGEABLE_COLLECTIONS.map(async (collection) => {
+        const snapshot = await db
+          .collection(collection)
+          .where('userId', '==', uid)
+          .get();
+        return snapshot.docs
+          .filter((doc) => doc.data().deletedAt)
+          .map((doc) => ({ id: doc.id, collection, ...doc.data() }));
+      }),
+    );
+    return lists.flat();
+  }
 
-    for (const collectionName of collections) {
-      const snapshot = await db
-        .collection(collectionName)
-        .where('userId', '==', uid)
-        .get();
-
-      snapshot.docs.forEach((doc) => {
-        const data = doc.data();
-        if (data.deletedAt) {
-          results.push({
-            id: doc.id,
-            collection: collectionName,
-            ...data,
-          });
-        }
-      });
-    }
-
-    return results;
+  /** Erases records of one user for good and returns how many there were. */
+  private async eraseRecords(
+    uid: string,
+    collections: string[],
+    onlyDeleted = false,
+  ): Promise<number> {
+    const db = this.usersService.getFirestore();
+    const counts = await Promise.all(
+      collections.map(async (name) => {
+        const snapshot = await db
+          .collection(name)
+          .where('userId', '==', uid)
+          .get();
+        const docs = snapshot.docs.filter(
+          (doc) => !onlyDeleted || doc.data().deletedAt,
+        );
+        await commitInParts(db, docs, (batch, doc) => batch.delete(doc.ref));
+        return docs.length;
+      }),
+    );
+    return counts.reduce((sum, count) => sum + count, 0);
   }
 
   @Delete('purge/user/:uid')
@@ -144,31 +158,11 @@ export class AdminController {
     @Param('uid') uid: string,
     @Req() req: RequestWithUser,
   ) {
-    const db = this.usersService.getFirestore();
-    const collections = PURGEABLE_COLLECTIONS;
-    let totalPurged = 0;
-
-    for (const collectionName of collections) {
-      const snapshot = await db
-        .collection(collectionName)
-        .where('userId', '==', uid)
-        .get();
-
-      const batch = db.batch();
-      let count = 0;
-      snapshot.docs.forEach((doc) => {
-        const data = doc.data();
-        if (data.deletedAt) {
-          batch.delete(doc.ref);
-          count++;
-        }
-      });
-
-      if (count > 0) {
-        await batch.commit();
-        totalPurged += count;
-      }
-    }
+    const totalPurged = await this.eraseRecords(
+      uid,
+      PURGEABLE_COLLECTIONS,
+      true,
+    );
 
     await this.activityLogService.logActivity({
       userId: req.user.uid,
@@ -218,33 +212,14 @@ export class AdminController {
   @Delete('users/:uid')
   async hardDeleteUser(@Param('uid') uid: string, @Req() req: RequestWithUser) {
     const db = this.usersService.getFirestore();
-    const collections = USER_COLLECTIONS;
-    let totalPurged = 0;
+    const records = await this.eraseRecords(uid, USER_COLLECTIONS);
+    await Promise.all(
+      USER_DOCUMENTS.map((name) => db.collection(name).doc(uid).delete()),
+    );
+    const totalPurged = records + USER_DOCUMENTS.length + 1;
 
-    for (const collectionName of collections) {
-      const snapshot = await db
-        .collection(collectionName)
-        .where('userId', '==', uid)
-        .get();
-
-      const docs = snapshot.docs;
-      for (let i = 0; i < docs.length; i += 500) {
-        const batch = db.batch();
-        const chunk = docs.slice(i, i + 500);
-        chunk.forEach((doc) => batch.delete(doc.ref));
-        await batch.commit();
-        totalPurged += chunk.length;
-      }
-    }
-
-    for (const name of USER_DOCUMENTS) {
-      await db.collection(name).doc(uid).delete();
-      totalPurged++;
-    }
-
-    // Finally delete the user document
+    // The user goes last, so a removal that failed halfway can be repeated.
     await db.collection('users').doc(uid).delete();
-    totalPurged++;
 
     await this.activityLogService.logActivity({
       userId: req.user.uid,
@@ -263,29 +238,13 @@ export class AdminController {
   @Post('users/:uid/nuclear-purge')
   async nuclearPurge(@Param('uid') uid: string, @Req() req: RequestWithUser) {
     const db = this.usersService.getFirestore();
-    const collections = USER_COLLECTIONS;
-    let totalPurged = 0;
-
-    for (const collectionName of collections) {
-      const snapshot = await db
-        .collection(collectionName)
-        .where('userId', '==', uid)
-        .get();
-
-      const docs = snapshot.docs;
-      for (let i = 0; i < docs.length; i += 500) {
-        const batch = db.batch();
-        const chunk = docs.slice(i, i + 500);
-        chunk.forEach((doc) => batch.delete(doc.ref));
-        await batch.commit();
-        totalPurged += chunk.length;
-      }
-    }
-
-    for (const name of USER_DOCUMENTS) {
-      await db.collection(name).doc(uid).delete();
-      totalPurged++;
-    }
+    // Answers "not found" before anything is erased.
+    await this.usersService.findOne(uid);
+    const records = await this.eraseRecords(uid, USER_COLLECTIONS);
+    await Promise.all(
+      USER_DOCUMENTS.map((name) => db.collection(name).doc(uid).delete()),
+    );
+    const totalPurged = records + USER_DOCUMENTS.length;
 
     // Reset user document instead of deleting it
     await db.collection('users').doc(uid).update({
@@ -326,26 +285,19 @@ export class AdminController {
       'asset_classes',
       'reminders',
     ];
-    let totalUpdated = 0;
-
-    for (const collectionName of collections) {
-      const snapshot = await db.collection(collectionName).get();
-      const batch = db.batch();
-      let count = 0;
-
-      snapshot.docs.forEach((doc) => {
-        const data = doc.data() as { deletedAt?: string | null };
-        if (data.deletedAt === undefined) {
-          batch.update(doc.ref, { deletedAt: null });
-          count++;
-        }
-      });
-
-      if (count > 0) {
-        await batch.commit();
-        totalUpdated += count;
-      }
-    }
+    const counts = await Promise.all(
+      collections.map(async (name) => {
+        const snapshot = await db.collection(name).get();
+        const docs = snapshot.docs.filter(
+          (doc) => doc.data().deletedAt === undefined,
+        );
+        await commitInParts(db, docs, (batch, doc) =>
+          batch.update(doc.ref, { deletedAt: null }),
+        );
+        return docs.length;
+      }),
+    );
+    const totalUpdated = counts.reduce((sum, count) => sum + count, 0);
 
     await this.activityLogService.logActivity({
       userId: req.user.uid,

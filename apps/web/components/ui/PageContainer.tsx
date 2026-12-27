@@ -1,5 +1,6 @@
 import React from "react";
 import { cn } from "@/lib/utils";
+import { LoadNotice } from "@/components/ui/LoadNotice";
 
 interface PageContainerProps {
   children: React.ReactNode;
@@ -20,6 +21,7 @@ export const PageContainer: React.FC<PageContainerProps> = ({
         className,
       )}
     >
+      <LoadNotice />
       {children}
     </div>
   );

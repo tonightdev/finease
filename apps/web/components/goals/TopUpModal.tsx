@@ -95,6 +95,7 @@ export function TopUpModal({ isOpen, onClose, goal, onSave }: TopUpModalProps) {
           </label>
           <div className="relative">
             <AmountInput
+              positive
               value={amount}
               onChange={(val) => setAmount(val)}
               disabled={isSaving}

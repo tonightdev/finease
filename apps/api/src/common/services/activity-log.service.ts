@@ -1,6 +1,18 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { FirebaseAdminService } from './firebase-admin.service';
 import { ActivityLog, ActivityType } from '@repo/types';
+import { runInBackground } from '../background';
+
+interface Activity {
+  userId: string;
+  action: ActivityType;
+  entityType: string;
+  entityId?: string;
+  description: string;
+  metadata?: Record<string, unknown>;
+  previousState?: unknown;
+  newState?: unknown;
+}
 
 @Injectable()
 export class ActivityLogService {
@@ -13,16 +25,12 @@ export class ActivityLogService {
 
   constructor(private readonly firebaseAdmin: FirebaseAdminService) {}
 
-  async logActivity(params: {
-    userId: string;
-    action: ActivityType;
-    entityType: string;
-    entityId?: string;
-    description: string;
-    metadata?: Record<string, unknown>;
-    previousState?: unknown;
-    newState?: unknown;
-  }): Promise<void> {
+  /** Saving the log never holds up, or fails, what the person asked for. */
+  logActivity(params: Activity): Promise<void> {
+    return runInBackground(this.save(params, new Date().toISOString()));
+  }
+
+  private async save(params: Activity, timestamp: string): Promise<void> {
     try {
       const db = this.firebaseAdmin.getFirestore();
 
@@ -60,7 +68,7 @@ export class ActivityLogService {
         metadata: params.metadata,
         previousState: params.previousState,
         newState: params.newState,
-        timestamp: new Date().toISOString(),
+        timestamp,
       };
 
       await db.collection('activity_logs').add(activityLog);

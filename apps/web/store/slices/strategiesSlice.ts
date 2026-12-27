@@ -118,6 +118,7 @@ export const strategiesSlice = createSlice({
       })
       .addCase(fetchStrategy.fulfilled, (state, action) => {
         state.loading = false;
+        state.error = null;
         if (action.payload) {
           state.current = action.payload;
         }

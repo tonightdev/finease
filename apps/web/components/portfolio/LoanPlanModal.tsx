@@ -241,6 +241,7 @@ function PayMore({ loan, now }: { loan: Account; now: number }) {
               Amount (₹)
             </span>
             <AmountInput
+              positive
               value={text}
               onChange={setText}
               placeholder="e.g. 50,000"

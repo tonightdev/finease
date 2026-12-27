@@ -55,7 +55,9 @@ export function LendingModal({
           ? "The amount paid back cannot be more than the total"
           : !form.date
             ? "Please choose a date"
-            : null;
+            : form.dueDate && form.dueDate < form.date
+              ? "The due date cannot be before the start date"
+              : null;
     if (problem) {
       toast.error(problem);
       return;
@@ -125,6 +127,7 @@ export function LendingModal({
           <label className="block min-w-0 space-y-1.5">
             <span className={label}>Amount (₹)</span>
             <AmountInput
+              positive
               value={form.amount}
               onChange={(amount) => set({ amount })}
               placeholder="0"
@@ -133,6 +136,7 @@ export function LendingModal({
           <label className="block min-w-0 space-y-1.5">
             <span className={label}>Paid back (₹)</span>
             <AmountInput
+              positive
               value={form.returned}
               onChange={(returned) => set({ returned })}
               placeholder="0"

@@ -7,6 +7,7 @@ import {
 import { User, ActivityType } from '@repo/types';
 import { FirebaseAdminService } from '../services/firebase-admin.service';
 import { ActivityLogService } from './activity-log.service';
+import { commitInParts } from '../database';
 import { parseAmount, parseId, parseText, pick } from '../validation';
 
 /** What people may change about themselves. Never role, email or password. */
@@ -65,6 +66,19 @@ export class UsersService {
     const clean = pick(data, PROFILE_FIELDS);
     if (clean.displayName !== undefined) {
       clean.displayName = parseText(clean.displayName, 'Name', 100);
+    }
+    for (const field of ['gender', 'dob', 'phone'] as const) {
+      const value: unknown = clean[field];
+      if (value === undefined || value === null) continue;
+      if (typeof value !== 'string' || value.length > 40) {
+        throw new BadRequestException('Profile details are not valid');
+      }
+    }
+    if (
+      clean.preferences !== undefined &&
+      (clean.preferences === null || typeof clean.preferences !== 'object')
+    ) {
+      throw new BadRequestException('Preferences are not valid');
     }
     if (clean.monthStartDate !== undefined) {
       const day = Number(clean.monthStartDate);
@@ -143,20 +157,13 @@ export class UsersService {
 
   async enableTourForAll(adminId: string): Promise<{ updatedCount: number }> {
     const snapshot = await this.collection.get();
-    const batch = this.getFirestore().batch();
-    let count = 0;
-
-    snapshot.docs.forEach((doc) => {
+    const count = snapshot.docs.length;
+    await commitInParts(this.getFirestore(), snapshot.docs, (batch, doc) =>
       batch.update(doc.ref, {
         hasOnboarded: false,
         updatedAt: new Date().toISOString(),
-      });
-      count++;
-    });
-
-    if (count > 0) {
-      await batch.commit();
-    }
+      }),
+    );
 
     // Log the global action
     await this.activityLogService.logActivity({

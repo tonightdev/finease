@@ -2,6 +2,7 @@
 
 import React, { useRef, useEffect } from "react";
 import { cn } from "@/lib/utils";
+import { MAX_AMOUNT } from "@/lib/validation";
 
 interface AmountInputProps {
   value: string;
@@ -10,6 +11,12 @@ interface AmountInputProps {
   className?: string;
   disabled?: boolean;
   autoFocus?: boolean;
+  /** Read out by screen readers when there is no visible label. */
+  label?: string;
+  /** Refuses a minus sign. */
+  positive?: boolean;
+  /** Digits only, such as a day of the month. */
+  whole?: boolean;
 }
 
 export function AmountInput({
@@ -19,6 +26,9 @@ export function AmountInput({
   className,
   disabled,
   autoFocus,
+  label,
+  positive,
+  whole,
 }: AmountInputProps) {
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -53,7 +63,11 @@ export function AmountInput({
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const raw = e.target.value.replace(/,/g, "");
+    const raw = e.target.value.replace(/[,₹\s]/g, "");
+    if (positive && raw.startsWith("-")) return;
+    if (whole && !/^\d*$/.test(raw)) return;
+    // More digits than the app can save are not taken.
+    if (Math.abs(Number(raw)) > MAX_AMOUNT) return;
     if (/^-?\d*\.?\d*$/.test(raw)) {
       onChange(raw);
     }
@@ -63,8 +77,8 @@ export function AmountInput({
     <input
       ref={inputRef}
       type="text"
-      inputMode="decimal"
-      pattern="[0-9]*"
+      inputMode={whole ? "numeric" : "decimal"}
+      aria-label={label}
       autoComplete="off"
       value={formatWithCommas(value)}
       onChange={handleChange}

@@ -1,8 +1,15 @@
 import type { INestApplication } from '@nestjs/common';
+import { HttpAdapterHost } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { BodyPipe } from './common/body.pipe';
+import { DatabaseErrorFilter } from './common/database';
 
 /** Shared by the long-running server (main.ts) and the Vercel entry point. */
 export function configureApp(app: INestApplication): void {
+  const { httpAdapter } = app.get(HttpAdapterHost);
+  app.useGlobalFilters(new DatabaseErrorFilter(httpAdapter));
+  app.useGlobalPipes(new BodyPipe());
+
   const allowedOrigins = process.env.FRONTEND_URL
     ? process.env.FRONTEND_URL.split(',').map((origin) => origin.trim())
     : ['http://localhost:3000', 'https://finease.app'];

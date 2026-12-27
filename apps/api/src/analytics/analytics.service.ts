@@ -10,10 +10,16 @@ export class AnalyticsService {
     const db = this.firebaseAdmin.getFirestore();
 
     // Fetch real counts (only non-deleted users)
-    const usersSnapshot = await db
-      .collection('users')
-      .where('deletedAt', '==', null)
-      .get();
+    const [usersSnapshot, accountsSnapshot, activitiesSnapshot] =
+      await Promise.all([
+        db.collection('users').where('deletedAt', '==', null).get(),
+        db.collection('accounts').where('deletedAt', '==', null).get(),
+        db
+          .collection('activity_logs')
+          .orderBy('timestamp', 'desc')
+          .limit(5)
+          .get(),
+      ]);
 
     // Filter non-admins in memory to bypass composite index requirement
     const userDocs = usersSnapshot.docs.filter(
@@ -23,10 +29,6 @@ export class AnalyticsService {
     const validUserIds = new Set(userDocs.map((doc) => doc.id));
     const totalUsers = userDocs.length;
 
-    const accountsSnapshot = await db
-      .collection('accounts')
-      .where('deletedAt', '==', null)
-      .get();
     const totalAssetsTracked = accountsSnapshot.docs.reduce(
       (sum: number, doc) => {
         const data = doc.data() as {
@@ -38,13 +40,6 @@ export class AnalyticsService {
       },
       0,
     );
-
-    // Fetch real recent activities from activity_logs collection
-    const activitiesSnapshot = await db
-      .collection('activity_logs')
-      .orderBy('timestamp', 'desc')
-      .limit(5)
-      .get();
 
     const recentActivities = activitiesSnapshot.docs.map((doc) => {
       const data = doc.data() as ActivityLog;

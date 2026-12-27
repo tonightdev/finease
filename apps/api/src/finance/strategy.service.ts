@@ -41,6 +41,13 @@ export class StrategyService {
       throw new BadRequestException('Strategy entries are not valid');
     }
 
+    // Each change is saved on top of the list, so a broken line would stay.
+    if (
+      data.entries?.some((e) => !e || typeof e !== 'object' || Array.isArray(e))
+    ) {
+      throw new BadRequestException('Strategy entries are not valid');
+    }
+
     const payload = {
       ...pick(data, EDITABLE_FIELDS),
       userId,
@@ -68,15 +75,11 @@ export class StrategyService {
   ): Promise<BudgetStrategy> {
     parseText(entry?.id, 'Entry id');
     parseAmount(entry.amount, 'Amount', { min: 0 });
-    const docRef = this.collection.doc(userId);
-    const doc = await docRef.get();
-    const currentData = doc.exists ? (doc.data() as BudgetStrategy) : null;
-    const entries = currentData?.entries || [];
-
-    const newEntries = entries.some((e) => e.id === entry.id)
-      ? entries.map((e) => (e.id === entry.id ? entry : e))
-      : [...entries, entry];
-    return this.saveStrategy(userId, { entries: newEntries });
+    return this.changeEntries(userId, (entries) =>
+      entries.some((e) => e.id === entry.id)
+        ? entries.map((e) => (e.id === entry.id ? entry : e))
+        : [...entries, entry],
+    );
   }
 
   async updateEntry(
@@ -87,24 +90,49 @@ export class StrategyService {
     if (entryData.amount !== undefined) {
       parseAmount(entryData.amount, 'Amount', { min: 0 });
     }
-    const docRef = this.collection.doc(userId);
-    const doc = await docRef.get();
-    const currentData = doc.exists ? (doc.data() as BudgetStrategy) : null;
-    const entries = currentData?.entries || [];
-
-    const newEntries = entries.map((e) =>
-      e.id === entryId ? { ...e, ...entryData, id: e.id } : e,
+    return this.changeEntries(userId, (entries) =>
+      entries.map((e) =>
+        e.id === entryId ? { ...e, ...entryData, id: e.id } : e,
+      ),
     );
-    return this.saveStrategy(userId, { entries: newEntries });
   }
 
-  async removeEntry(userId: string, entryId: string): Promise<BudgetStrategy> {
-    const docRef = this.collection.doc(userId);
-    const doc = await docRef.get();
-    const currentData = doc.exists ? (doc.data() as BudgetStrategy) : null;
-    const entries = currentData?.entries || [];
+  removeEntry(userId: string, entryId: string): Promise<BudgetStrategy> {
+    return this.changeEntries(userId, (entries) =>
+      entries.filter((e) => e.id !== entryId),
+    );
+  }
 
-    const newEntries = entries.filter((e) => e.id !== entryId);
-    return this.saveStrategy(userId, { entries: newEntries });
+  /**
+   * Reads and saves the list in one step. All entries live in one record, so
+   * without this two changes at the same moment would erase one another.
+   */
+  async changeEntries(
+    userId: string,
+    change: (entries: StrategyEntry[]) => StrategyEntry[],
+  ): Promise<BudgetStrategy> {
+    const ref = this.collection.doc(userId);
+    const saved = await this.firebaseAdmin
+      .getFirestore()
+      .runTransaction(async (transaction) => {
+        const current = (await transaction.get(ref)).data() as
+          | BudgetStrategy
+          | undefined;
+        const entries = change((current?.entries ?? []).filter(Boolean));
+        if (entries.length > MAX_ENTRIES) {
+          throw new BadRequestException('Too many entries');
+        }
+        const patch = { entries, userId, updatedAt: new Date().toISOString() };
+        transaction.set(ref, patch, { merge: true });
+        return { ...current, ...patch } as BudgetStrategy;
+      });
+    await this.activityLogService.logActivity({
+      userId,
+      action: 'update',
+      entityType: 'strategy',
+      entityId: userId,
+      description: `Saved Budget Strategy state`,
+    });
+    return saved;
   }
 }

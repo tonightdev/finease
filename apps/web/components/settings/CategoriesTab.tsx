@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { Tag, Plus } from "lucide-react";
 import { useSelector, useDispatch } from "react-redux";
 import toast from "react-hot-toast";
+import { getErrorMessage } from "@/lib/validation";
 import { RootState, AppDispatch } from "@/store";
 import {
   fetchCategories,
@@ -201,13 +202,10 @@ export function CategoriesTab() {
       setIsCategoryModalOpen(false);
       setEditingCategory(null);
       dispatch(fetchCategories({ force: true }));
-    } catch {
-      toast.error(
-        editingCategory
-          ? "Failed to update category"
-          : "Failed to create category",
-      );
-      throw new Error("failed");
+    } catch (error) {
+      // The form stays open.
+      toast.error(getErrorMessage(error, "Could not save the category"));
+      throw error;
     }
   };
 

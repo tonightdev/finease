@@ -14,6 +14,7 @@ import type {
   CreateVaultItemDto,
   UpdateVaultItemDto,
 } from '@repo/types';
+import { commitInParts } from '../common/database';
 
 const MAX_SECRET_LENGTH = 20000;
 
@@ -114,13 +115,11 @@ export class VaultService {
       .where('userId', '==', userId)
       .get();
 
-    const batch = this.db.batch();
-    snapshot.docs.forEach((doc) => {
-      batch.delete(doc.ref);
-    });
-    // Delete settings
-    batch.delete(this.settingsCollection.doc(userId));
-    await batch.commit();
+    await commitInParts(this.db, snapshot.docs, (batch, doc) =>
+      batch.delete(doc.ref),
+    );
+    // Last, so a vault that was only partly emptied can be reset again.
+    await this.settingsCollection.doc(userId).delete();
 
     await this.activityLogService.logActivity({
       userId,

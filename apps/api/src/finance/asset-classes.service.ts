@@ -40,14 +40,14 @@ export class AssetClassesService {
   }
 
   async create(assetClass: Partial<AssetClass>): Promise<AssetClass> {
-    const docRef = await this.collection.add({
+    const data = {
       ...pick(assetClass, EDITABLE_FIELDS),
       name: parseText(assetClass.name, 'Asset type name', 60),
       userId: assetClass.userId,
       deletedAt: null,
-    });
-    const doc = await docRef.get();
-    return { id: doc.id, ...(doc.data() as Omit<AssetClass, 'id'>) };
+    };
+    const doc = await this.collection.add(data);
+    return { ...data, id: doc.id } as AssetClass;
   }
 
   async update(
@@ -79,12 +79,10 @@ export class AssetClassesService {
       );
     }
 
-    await docRef.update(sanitizedAssetClass);
-    const doc = await docRef.get();
-    const updatedAssetClass = {
-      id: doc.id,
-      ...(doc.data() as Omit<AssetClass, 'id'>),
-    };
+    if (Object.keys(sanitizedAssetClass).length > 0) {
+      await docRef.update(sanitizedAssetClass);
+    }
+    const updatedAssetClass = { ...currentAssetClass, ...sanitizedAssetClass };
 
     // Log activity
     await this.activityLogService.logActivity({

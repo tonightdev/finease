@@ -291,7 +291,7 @@ export class AccountsService {
           )
         : null;
 
-    const docRef = await this.collection.add({
+    const data = {
       ...clean,
       name,
       type,
@@ -312,9 +312,9 @@ export class AccountsService {
       ...(loan ? loanPatch(loan, today) : {}),
       deletedAt: null,
       lastSyncedAt: new Date().toISOString(),
-    });
-    const doc = await docRef.get();
-    const result = { id: doc.id, ...doc.data() } as Account;
+    };
+    const doc = await this.collection.add(data);
+    const result = { ...data, id: doc.id } as Account;
 
     // Log activity
     await this.activityLogService.logActivity({
@@ -496,15 +496,13 @@ export class AccountsService {
       );
     }
 
-    await this.collection.doc(id).update({
-      ...updateData,
-      lastSyncedAt: new Date().toISOString(),
-    });
-    if (type === 'debt' || type === 'investment' || balanceChanged) {
-      await this.transactionsService.recalculateBalances(id);
-    }
-
-    const updatedAccount = await this.findOne(id);
+    const changes = { ...updateData, lastSyncedAt: new Date().toISOString() };
+    await this.collection.doc(id).update(changes);
+    const recalculated =
+      type === 'debt' || type === 'investment' || balanceChanged
+        ? await this.transactionsService.recalculateBalances(id)
+        : undefined;
+    const updatedAccount = recalculated ?? { ...currentAccount, ...changes };
 
     // Log activity
     await this.activityLogService.logActivity({
@@ -523,12 +521,11 @@ export class AccountsService {
 
   async remove(id: string, userId?: string): Promise<void> {
     const account = await this.findOne(id, userId);
-    // Cascade soft-delete transactions related to this account
-    await this.transactionsService.removeByAccountId(id);
-    // Soft-delete the account itself
-    await this.collection.doc(id).update({
-      deletedAt: new Date().toISOString(),
-    });
+    // Its own transactions are deleted with it.
+    await Promise.all([
+      this.transactionsService.removeByAccountId(id),
+      this.collection.doc(id).update({ deletedAt: new Date().toISOString() }),
+    ]);
 
     // Log activity
     await this.activityLogService.logActivity({
@@ -554,6 +551,9 @@ export class AccountsService {
     // Check everything first so a bad value never leaves a half-saved pulse.
     const targets = new Map<string, number>();
     for (const item of dto.accounts) {
+      if (typeof item?.accountId !== 'string') {
+        throw new BadRequestException('Account is not valid');
+      }
       targets.set(item.accountId, parseAmount(item.balance, 'Balance'));
     }
     const note = this.parseNote(dto.note);
@@ -899,7 +899,22 @@ export class AccountsService {
 
     try {
       // 1. Fetch current accounts - strictly Liquid Cash & Bank accounts only
-      const accounts = await this.findAll(userId);
+      const firestore = this.firebaseAdmin.getFirestore();
+      const [accounts, snapshots, activity] = await Promise.all([
+        this.findAll(userId),
+        this.getSnapshots(userId, 5),
+        // Optional: without it the figures come from the monthly updates.
+        Promise.all([
+          firestore.collection('users').doc(userId).get(),
+          firestore
+            .collection('transactions')
+            .where('userId', '==', userId)
+            .get(),
+        ]).catch((error: unknown) => {
+          this.logger.warn(`Debrief without transactions: ${String(error)}`);
+          return null;
+        }),
+      ]);
       const excludedIds = new Set(
         accounts.filter((a) => a.excludeFromAnalytics).map((a) => a.id),
       );
@@ -925,7 +940,6 @@ export class AccountsService {
       const liquidBalance = Number(bankBalance + cashBalance) || 0;
 
       // 2. Fetch historical snapshots & extract liquid accounts changes
-      const snapshots = await this.getSnapshots(userId, 5);
       const sortedDesc = [...snapshots].sort((a, b) => {
         const timeB = new Date(b.date || b.createdAt || 0).getTime() || 0;
         const timeA = new Date(a.date || a.createdAt || 0).getTime() || 0;
@@ -998,9 +1012,8 @@ export class AccountsService {
       // Check transactions if available, otherwise safely fall back to pulse flow
       let txInflow = 0;
       let txOutflow = 0;
-      try {
-        const firestore = this.firebaseAdmin.getFirestore();
-        const userDoc = await firestore.collection('users').doc(userId).get();
+      if (activity) {
+        const [userDoc, txSnapshot] = activity;
         const userData = userDoc.exists ? userDoc.data() : null;
         const monthStartDate = (userData?.monthStartDate as number) || 1;
 
@@ -1017,12 +1030,6 @@ export class AccountsService {
           );
         }
         const startDateStr = currentFiscalStart.toISOString().slice(0, 10);
-        // Single-field equality query on userId avoids Firestore composite index requirement
-        const txSnapshot = await firestore
-          .collection('transactions')
-          .where('userId', '==', userId)
-          .get();
-
         for (const doc of txSnapshot.docs) {
           const tx = doc.data() as Record<string, unknown>;
           if (tx.deletedAt || tx.status === 'pending_confirmation') continue;
@@ -1043,10 +1050,6 @@ export class AccountsService {
           if (tx.type === 'income') txInflow += Number(tx.amount) || 0;
           if (tx.type === 'expense') txOutflow += Number(tx.amount) || 0;
         }
-      } catch (err) {
-        this.logger.debug(
-          `Transactions not queried for debrief, using pulse deltas: ${err instanceof Error ? err.message : String(err)}`,
-        );
       }
 
       const inflow = txInflow > 0 || txOutflow > 0 ? txInflow : pulseInflow;

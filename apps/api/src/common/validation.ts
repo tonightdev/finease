@@ -49,7 +49,9 @@ export function parseId(value: unknown, field: string): string {
 
 /** Requires a date that can be read; returns it unchanged. */
 export function parseDate(value: unknown, field: string): string {
-  if (typeof value !== 'string' || Number.isNaN(new Date(value).getTime())) {
+  const year = typeof value === 'string' ? new Date(value).getFullYear() : NaN;
+  // A slip such as the year 20255 is a valid date for the computer.
+  if (typeof value !== 'string' || !(year >= 1900 && year <= 2200)) {
     throw new BadRequestException(`${field} must be a valid date`);
   }
   return value;

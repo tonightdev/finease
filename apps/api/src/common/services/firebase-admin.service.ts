@@ -43,6 +43,16 @@ export class FirebaseAdminService implements OnModuleInit {
       });
 
       admin.firestore().settings({ ignoreUndefinedProperties: true });
+      // The first connection takes up to a second. Opening it now, with a
+      // record that does not exist, saves the first visitor from waiting.
+      admin
+        .firestore()
+        .collection('users')
+        .doc('connection-check')
+        .get()
+        .catch((error: Error) =>
+          this.logger.warn(`Database not reachable yet: ${error.message}`),
+        );
     }
   }
 

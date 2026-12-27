@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo } from "react";
 import { useSelector } from "react-redux";
 import { RootState } from "@/store";
 import toast from "react-hot-toast";
-import { getErrorMessage } from "@/lib/validation";
+import { getErrorMessage, parseMoney } from "@/lib/validation";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { AmountInput } from "@/components/ui/AmountInput";
@@ -63,27 +63,30 @@ export function AddYearlyExpenseModal({
     [allAccounts],
   );
 
-  const [formData, setFormData] = useState<YearlyExpenseFormData>({
+  const [formData, setFormData] = useState<
+    Omit<YearlyExpenseFormData, "yearlyAmount">
+  >({
     title: "",
-    yearlyAmount: 0,
     month: new Date().getMonth() + 1,
     accountId: "",
   });
+  // Kept as typed: a number would lose the point of "99.5" on the way.
+  const [amount, setAmount] = useState("");
+  const yearlyAmount = parseMoney(amount) ?? 0;
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
+      setAmount(editingExpense ? String(editingExpense.yearlyAmount) : "");
       if (editingExpense) {
         setFormData({
           title: editingExpense.title,
-          yearlyAmount: editingExpense.yearlyAmount,
           month: editingExpense.month ?? null,
           accountId: editingExpense.accountId,
         });
       } else {
         setFormData((prev) => ({
           title: "",
-          yearlyAmount: 0,
           month: new Date().getMonth() + 1,
           accountId: prev.accountId,
         }));
@@ -91,29 +94,33 @@ export function AddYearlyExpenseModal({
     }
   }, [isOpen, editingExpense]);
 
-  // Set default account if none selected and accounts are available
-  useEffect(() => {
-    if (isOpen && !formData.accountId && accounts.length > 0) {
-      setFormData((prev) => ({ ...prev, accountId: accounts[0]?.id || "" }));
-    }
-  }, [accounts, isOpen, formData.accountId]);
+  // What is shown as selected is what gets saved: the first account until
+  // another one is chosen.
+  const accountId = accounts.some((acc) => acc.id === formData.accountId)
+    ? formData.accountId
+    : (accounts[0]?.id ?? "");
 
   const handleSave = async () => {
     if (!formData.title.trim()) {
       toast.error("Please enter a name");
       return;
     }
-    if (!(formData.yearlyAmount > 0)) {
+    if (!(yearlyAmount > 0)) {
       toast.error("Please enter a yearly amount above 0");
       return;
     }
-    if (!formData.accountId) {
+    if (!accountId) {
       toast.error("Please add a bank or cash account first");
       return;
     }
     setIsSaving(true);
     try {
-      await onSave(formData);
+      await onSave({
+        ...formData,
+        accountId,
+        title: formData.title.trim(),
+        yearlyAmount,
+      });
       onClose();
     } catch (error) {
       toast.error(getErrorMessage(error, "Could not save the bill"));
@@ -162,6 +169,7 @@ export function AddYearlyExpenseModal({
                 setFormData({ ...formData, title: e.target.value })
               }
               placeholder="e.g. Life insurance"
+              maxLength={200}
               className="pl-11 sm:pl-11 pr-3"
             />
             <Target className="absolute left-4 top-1/2 -translate-y-1/2 size-4 text-slate-400 group-focus-within:text-primary transition-colors pointer-events-none" />
@@ -174,7 +182,7 @@ export function AddYearlyExpenseModal({
               Paid from
             </label>
             <NativeSelect
-              value={formData.accountId}
+              value={accountId}
               onChange={(e) =>
                 setFormData({ ...formData, accountId: e.target.value })
               }
@@ -215,19 +223,16 @@ export function AddYearlyExpenseModal({
             Amount per year (₹)
           </label>
           <AmountInput
-            value={
-              formData.yearlyAmount === 0 ? "" : String(formData.yearlyAmount)
-            }
-            onChange={(val) =>
-              setFormData({ ...formData, yearlyAmount: Number(val) })
-            }
+            positive
+            value={amount}
+            onChange={setAmount}
             placeholder="0"
             disabled={isSaving}
           />
           <div className="pt-2 px-1">
             <p className="text-[13px] font-semibold text-primary dark:text-blue-400">
               Set aside each month: ₹
-              {(formData.yearlyAmount / 12).toLocaleString("en-IN", {
+              {(yearlyAmount / 12).toLocaleString("en-IN", {
                 maximumFractionDigits: 0,
               })}
             </p>

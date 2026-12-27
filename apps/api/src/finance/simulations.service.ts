@@ -5,11 +5,44 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { FirebaseAdminService } from '../common/services/firebase-admin.service';
-import { Simulation } from '@repo/types';
+import type { SimAccount, SimExpense, Simulation } from '@repo/types';
 import { ActivityLogService } from '../common/services/activity-log.service';
-import { parseText, pick } from '../common/validation';
+import { parseAmount, parseDate, parseText, pick } from '../common/validation';
 
 const EDITABLE_FIELDS = ['name', 'accounts', 'expenses', 'status'] as const;
+
+/** Checks a list of accounts or expenses and keeps only the known fields. */
+function parseList<T>(list: unknown, read: (item: Partial<T>) => T): T[] {
+  if (
+    !Array.isArray(list) ||
+    list.length > 500 ||
+    list.some((item) => !item || typeof item !== 'object')
+  ) {
+    throw new BadRequestException('Simulation data is not valid');
+  }
+  return list.map((item: Partial<T>) => read(item));
+}
+
+const parseAccount = (a: Partial<SimAccount>): SimAccount => {
+  const name = parseText(a.name, 'Account name');
+  return {
+    id: parseText(a.id, 'Account ID', 100),
+    name,
+    balance: parseAmount(a.balance, `Balance of "${name}"`, { min: 0 }),
+  };
+};
+
+const parseExpense = (e: Partial<SimExpense>): SimExpense => {
+  const name = parseText(e.name, 'Expense name');
+  return {
+    id: parseText(e.id, 'Expense ID', 100),
+    name,
+    amount: parseAmount(e.amount, `Amount of "${name}"`, { min: 0 }),
+    // Empty when its account was removed from the simulation.
+    accountId: e.accountId ? parseText(e.accountId, 'Account', 100) : '',
+    isPaid: e.isPaid === true,
+  };
+};
 
 @Injectable()
 export class SimulationsService {
@@ -47,25 +80,36 @@ export class SimulationsService {
   private sanitize(plan: Partial<Simulation>): Partial<Simulation> {
     const clean = pick(plan, EDITABLE_FIELDS);
     if (clean.name !== undefined) clean.name = parseText(clean.name, 'Name');
-    for (const list of [clean.accounts, clean.expenses]) {
-      if (list !== undefined && (!Array.isArray(list) || list.length > 500)) {
-        throw new BadRequestException('Simulation data is not valid');
-      }
+    if (clean.accounts !== undefined) {
+      clean.accounts = parseList(clean.accounts, parseAccount);
+    }
+    if (clean.expenses !== undefined) {
+      clean.expenses = parseList(clean.expenses, parseExpense);
+    }
+    if (
+      clean.status !== undefined &&
+      !['ongoing', 'completed'].includes(clean.status)
+    ) {
+      throw new BadRequestException('Status is not valid');
     }
     return clean;
   }
 
   async create(plan: Partial<Simulation>): Promise<Simulation> {
     parseText(plan.name, 'Name');
-    const docRef = await this.collection.add({
+    const data = {
+      accounts: [],
+      expenses: [],
       ...this.sanitize(plan),
       userId: plan.userId,
-      createdAt: plan.createdAt || new Date().toISOString(),
+      createdAt: plan.createdAt
+        ? parseDate(plan.createdAt, 'Created date')
+        : new Date().toISOString(),
       deletedAt: null,
       status: plan.status || 'ongoing',
-    });
-    const doc = await docRef.get();
-    const result = { id: doc.id, ...doc.data() } as Simulation;
+    };
+    const doc = await this.collection.add(data);
+    const result = { ...data, id: doc.id } as Simulation;
 
     // Log activity
     if (result.userId) {
@@ -86,11 +130,12 @@ export class SimulationsService {
     plan: Partial<Simulation>,
     userId?: string,
   ): Promise<Simulation> {
-    await this.findOne(id, userId);
-
-    await this.collection.doc(id).update({ ...this.sanitize(plan) });
-
-    const updatedPlan = await this.findOne(id, userId);
+    const clean = this.sanitize(plan);
+    const current = await this.findOne(id, userId);
+    if (Object.keys(clean).length > 0) {
+      await this.collection.doc(id).update({ ...clean });
+    }
+    const updatedPlan = { ...current, ...clean };
 
     // Log activity
     if (updatedPlan.userId) {

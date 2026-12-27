@@ -108,6 +108,7 @@ export function AddAssetModal({
             value={formData.name}
             onChange={(e) => setFormData({ ...formData, name: e.target.value })}
             placeholder="e.g. Gold, flat, car"
+            maxLength={100}
           />
         </div>
 
@@ -116,6 +117,7 @@ export function AddAssetModal({
             Value today (₹)
           </label>
           <AmountInput
+            positive
             value={formData.balance}
             onChange={(val) => setFormData({ ...formData, balance: val })}
             disabled={isSaving}

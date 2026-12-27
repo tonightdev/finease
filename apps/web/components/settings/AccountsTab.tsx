@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useSelector, useDispatch } from "react-redux";
 import toast from "react-hot-toast";
+import { getErrorMessage } from "@/lib/validation";
 import { RootState, AppDispatch } from "@/store";
 import {
   fetchAccounts,
@@ -80,11 +81,15 @@ export function AccountsTab() {
             data: {
               ...data,
               type: data.type as AccountType,
-              balance: parseFloat(data.balance) || 0,
-              minimumBalance: data.minimumBalance
-                ? parseFloat(data.minimumBalance)
-                : undefined,
-              maxLimit: data.maxLimit ? parseFloat(data.maxLimit) : undefined,
+              // Only a card's balance is edited here. An old figure sent along
+              // for others could undo a newer one.
+              balance:
+                editingBankAccount.type === "card"
+                  ? parseFloat(data.balance) || 0
+                  : undefined,
+              // An emptied limit is saved as "none".
+              minimumBalance: parseFloat(data.minimumBalance || "") || 0,
+              maxLimit: parseFloat(data.maxLimit || "") || 0,
             },
           }),
         ).unwrap();
@@ -122,8 +127,8 @@ export function AccountsTab() {
         }),
       ).unwrap();
       toast.success(account.isClosed ? "Account reopened" : "Account closed");
-    } catch {
-      toast.error("Failed to update account status");
+    } catch (error) {
+      toast.error(getErrorMessage(error, "Could not update the account"));
     }
   };
 

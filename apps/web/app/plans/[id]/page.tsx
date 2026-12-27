@@ -11,8 +11,9 @@ import {
   updateSimulationAction,
   fetchSimulations,
 } from "@/store/slices/simulationsSlice";
-import { parseMoney } from "@/lib/validation";
+import { getErrorMessage, parseMoney } from "@/lib/validation";
 import { useMoney } from "@/lib/useMoney";
+import { AmountInput } from "@/components/ui/AmountInput";
 import { Button } from "@/components/ui/Button";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { Input } from "@/components/ui/Input";
@@ -28,6 +29,8 @@ type Item =
   | { kind: "expense"; item: SimExpense };
 
 const FIELD = "h-11 rounded-xl text-sm font-medium sm:h-10 sm:rounded-xl";
+
+const MAX_NAME = 100;
 
 const newId = () => Math.random().toString(36).substring(7);
 
@@ -88,8 +91,8 @@ export default function SimulationPage({
       await dispatch(updateSimulationAction({ id: planId, data })).unwrap();
       toast.success(done);
       return true;
-    } catch {
-      toast.error("Could not save. Please try again.");
+    } catch (error) {
+      toast.error(getErrorMessage(error, "Could not save. Please try again."));
       return false;
     } finally {
       setSaving(false);
@@ -107,6 +110,16 @@ export default function SimulationPage({
   };
 
   const saveAccount = async (name: string, balance: number, id?: string) => {
+    // Two accounts with one name cannot be told apart when choosing one.
+    const same = name.toLowerCase();
+    if (
+      plan.accounts.some(
+        (a) => a.id !== id && a.name?.trim().toLowerCase() === same,
+      )
+    ) {
+      toast.error("An account with this name is already here");
+      return false;
+    }
     const ok = await save(
       {
         accounts: id
@@ -181,6 +194,8 @@ export default function SimulationPage({
             type="text"
             aria-label="Simulation name"
             value={planName}
+            maxLength={MAX_NAME}
+            autoComplete="off"
             onChange={(e) => setPlanName(e.target.value)}
             onBlur={saveName}
             onKeyDown={(e) => {
@@ -443,11 +458,22 @@ function ItemForm({
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (saving) return;
+    const isExpense = !!accounts;
     const value = parseMoney(amount);
     if (!name.trim()) return void toast.error("Please enter a name");
-    if (value === null || value < 0) {
+    if (value === null) {
       return void toast.error(
-        `Please enter ${amountLabel === "Balance" ? "a balance" : "an amount"} of 0 or more`,
+        Number(amount) > 0
+          ? "This amount is too large"
+          : `Please enter the ${amountLabel.toLowerCase()}`,
+      );
+    }
+    if (value < 0 || (isExpense && value === 0)) {
+      return void toast.error(
+        isExpense
+          ? "The amount must be more than 0"
+          : "The balance cannot be below 0",
       );
     }
     if (accounts && !accountId) {
@@ -470,16 +496,18 @@ function ItemForm({
         aria-label="Name"
         placeholder={namePlaceholder}
         value={name}
+        maxLength={MAX_NAME}
+        autoComplete="off"
         onChange={(e) => setName(e.target.value)}
         className={`${FIELD} ${accounts ? "col-span-2" : ""}`}
       />
-      <Input
-        aria-label={amountLabel}
-        inputMode="decimal"
+      <AmountInput
+        label={amountLabel}
+        positive
         placeholder={`${amountLabel} (₹)`}
         value={amount}
-        onChange={(e) => setAmount(e.target.value)}
-        className={`${FIELD} tabular-nums`}
+        onChange={setAmount}
+        className={FIELD}
       />
       {accounts && (
         <NativeSelect

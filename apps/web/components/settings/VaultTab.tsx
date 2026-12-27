@@ -869,6 +869,7 @@ export function VaultTab() {
                 value={formTitle}
                 onChange={(e) => setFormTitle(e.target.value)}
                 placeholder="e.g. Netflix"
+                maxLength={200}
               />
             </div>
 

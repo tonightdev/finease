@@ -1,6 +1,7 @@
 import * as admin from 'firebase-admin';
 import {
   BadRequestException,
+  HttpException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -66,16 +67,28 @@ export class YearlyExpensesService {
     }
     const item = { id: doc.id, ...doc.data() } as YearlyExpense;
 
-    // Hydrate account name
+    return {
+      ...item,
+      accountName: await this.accountName(userId, item.accountId),
+    };
+  }
+
+  private async accountName(
+    userId: string,
+    accountId: string,
+  ): Promise<string> {
     try {
-      const account = await this.accountsService.findOne(
-        item.accountId,
-        userId,
-      );
-      return { ...item, accountName: account.name };
-    } catch {
-      return { ...item, accountName: 'Unlinked Node' };
+      return (await this.accountsService.findOne(accountId, userId)).name;
+    } catch (error) {
+      // Deleted or not theirs. A database problem is not the same thing.
+      if (accountId && !(error instanceof HttpException)) throw error;
+      return 'Unlinked Node';
     }
+  }
+
+  private parseAccountId(value: unknown): string {
+    if (value === undefined || value === null || value === '') return '';
+    return parseText(value, 'Account', 100);
   }
 
   /** Months are saved as 0 to 12 because older entries used both styles. */
@@ -100,18 +113,10 @@ export class YearlyExpensesService {
     const docRef = this.collection.doc();
     const now = new Date().toISOString();
 
+    const accountId = this.parseAccountId(data.accountId);
     let accountName = data.accountName;
-    if (!accountName && data.accountId) {
-      try {
-        const account = await this.accountsService.findOne(
-          data.accountId,
-          userId,
-        );
-        accountName = account.name;
-      } catch {
-        accountName = 'Unlinked Node';
-      }
-    }
+    if (accountName) accountName = parseText(accountName, 'Account name');
+    else if (accountId) accountName = await this.accountName(userId, accountId);
 
     const newExpense: YearlyExpense = {
       id: docRef.id,
@@ -119,7 +124,7 @@ export class YearlyExpensesService {
       title,
       yearlyAmount,
       month,
-      accountId: data.accountId || '',
+      accountId,
       ...(accountName ? { accountName } : {}),
       createdAt: now,
       deletedAt: null,
@@ -155,7 +160,7 @@ export class YearlyExpensesService {
     }
 
     const prevState = { id: doc.id, ...doc.data() } as YearlyExpense;
-    const finalUpdate: admin.firestore.UpdateData<YearlyExpense> = {};
+    const finalUpdate: Partial<YearlyExpense> = {};
     if (data.title !== undefined)
       finalUpdate.title = parseText(data.title, 'Title');
     if (data.yearlyAmount !== undefined)
@@ -168,21 +173,15 @@ export class YearlyExpensesService {
       finalUpdate.month = this.parseMonth(data.month);
     }
     if (data.accountId !== undefined) {
-      finalUpdate.accountId = data.accountId;
-      try {
-        const account = await this.accountsService.findOne(
-          data.accountId,
-          userId,
-        );
-        finalUpdate.accountName = account.name;
-      } catch {
-        finalUpdate.accountName = 'Unlinked Node';
-      }
+      finalUpdate.accountId = this.parseAccountId(data.accountId);
     }
-    if (data.deletedAt !== undefined) finalUpdate.deletedAt = data.deletedAt;
+    finalUpdate.accountName = await this.accountName(
+      userId,
+      finalUpdate.accountId ?? prevState.accountId,
+    );
 
     await expenseRef.update(finalUpdate);
-    const updated = await this.findOne(userId, id);
+    const updated: YearlyExpense = { ...prevState, ...finalUpdate };
 
     // Log activity
     await this.activityLogService.logActivity({
@@ -240,37 +239,43 @@ export class YearlyExpensesService {
     const uniqueIds = Array.from(new Set(accountIds.filter(Boolean)));
     if (uniqueIds.length === 0) return;
 
-    const strategy = await this.strategyService.getStrategy(userId);
-    const entries = strategy?.entries || [];
-    if (entries.length === 0) return;
+    const [strategy, snapshot] = await Promise.all([
+      this.strategyService.getStrategy(userId),
+      this.collection.where('userId', '==', userId).get(),
+    ]);
+    const expenses = snapshot.docs
+      .map((doc) => doc.data())
+      .filter((expense) => !expense.deletedAt);
 
-    const snapshot = await this.collection.where('userId', '==', userId).get();
-    const activeExpenses = snapshot.docs
-      .map((doc) => ({ ...doc.data(), id: doc.id }) as YearlyExpense)
-      .filter((exp) => !exp.deletedAt);
-
-    for (const accId of uniqueIds) {
-      const existingEntry = entries.find(
+    // The monthly amount each linked transfer should have now.
+    const amounts = new Map<string, number>();
+    for (const accountId of uniqueIds) {
+      const transfer = strategy?.entries?.find(
         (e) =>
-          e.type === 'transfer' &&
-          (e.id === `yearly-transfer-${accId}` ||
-            (e.toAccountId === accId && e.id?.startsWith('yearly-transfer-'))),
+          e?.type === 'transfer' &&
+          (e.id === `yearly-transfer-${accountId}` ||
+            (e.toAccountId === accountId &&
+              e.id?.startsWith('yearly-transfer-'))),
       );
-      if (!existingEntry) continue;
-
-      const monthlyPlan = Math.round(
-        activeExpenses
-          .filter((exp) => exp.accountId === accId)
-          .reduce((sum, exp) => sum + (Number(exp.yearlyAmount) || 0) / 12, 0),
+      if (!transfer) continue;
+      const monthly = Math.round(
+        expenses
+          .filter((expense) => expense.accountId === accountId)
+          .reduce((sum, e) => sum + (Number(e.yearlyAmount) || 0) / 12, 0),
       );
-
-      if (monthlyPlan <= 0) {
-        await this.strategyService.removeEntry(userId, existingEntry.id);
-      } else if (String(monthlyPlan) !== existingEntry.amount) {
-        await this.strategyService.updateEntry(userId, existingEntry.id, {
-          amount: String(monthlyPlan),
-        });
+      if (monthly <= 0 || String(monthly) !== transfer.amount) {
+        amounts.set(transfer.id, monthly);
       }
     }
+    if (amounts.size === 0) return;
+
+    await this.strategyService.changeEntries(userId, (entries) =>
+      entries
+        .filter((e) => (amounts.get(e.id) ?? 1) > 0)
+        .map((e) => {
+          const amount = amounts.get(e.id);
+          return amount === undefined ? e : { ...e, amount: String(amount) };
+        }),
+    );
   }
 }

@@ -45,6 +45,7 @@ export const transactionsSlice = createSlice({
       })
       .addCase(fetchTransactions.fulfilled, (state, action) => {
         state.loading = false;
+        state.error = null;
         state.items = [...action.payload].sort(
           (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
         );

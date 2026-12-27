@@ -87,7 +87,7 @@ export class GoalService {
     parseDate(input.targetDate, 'Target date');
     const goal = this.sanitize(input);
     const currentAmount = goal.currentAmount ?? 0;
-    const docRef = await this.collection.add({
+    const data = {
       ...goal,
       userId: input.userId,
       currentAmount,
@@ -95,9 +95,9 @@ export class GoalService {
       initialAmount: currentAmount,
       deletedAt: null,
       startDate: goal.startDate || new Date().toISOString(),
-    });
-    const doc = await docRef.get();
-    const result = { id: doc.id, ...(doc.data() as Omit<FinancialGoal, 'id'>) };
+    };
+    const doc = await this.collection.add(data);
+    const result = { ...data, id: doc.id } as FinancialGoal;
 
     // Log activity
     await this.activityLogService.logActivity({
@@ -122,12 +122,13 @@ export class GoalService {
       throw new NotFoundException(`Goal with ID ${id} not found`);
     }
 
-    const currentGoal = doc.data() as FinancialGoal;
+    const currentGoal = { ...doc.data(), id: doc.id } as FinancialGoal;
     if (userId && currentGoal.userId !== userId) {
       throw new ForbiddenException('Access denied to this goal');
     }
 
     const sanitizedGoal = this.sanitize(goal);
+    let result: FinancialGoal = { ...currentGoal, ...sanitizedGoal };
 
     if (
       sanitizedGoal.currentAmount !== undefined &&
@@ -144,17 +145,19 @@ export class GoalService {
       });
 
       // Trigger recalculation to ensure everything is consistent
-      await this.transactionsService.recalculateGoalProgress(id);
+      const currentAmount =
+        await this.transactionsService.recalculateGoalProgress(id);
+      result = {
+        ...result,
+        initialAmount: newInitial,
+        currentAmount: currentAmount ?? result.currentAmount,
+      };
     } else {
       // General update for non-financial fields
-      await this.collection.doc(id).update(sanitizedGoal);
+      if (Object.keys(sanitizedGoal).length > 0) {
+        await this.collection.doc(id).update(sanitizedGoal);
+      }
     }
-
-    const updatedDoc = await this.collection.doc(id).get();
-    const result = {
-      id: updatedDoc.id,
-      ...(updatedDoc.data() as Omit<FinancialGoal, 'id'>),
-    };
 
     // Log activity
     await this.activityLogService.logActivity({

@@ -14,7 +14,7 @@ import { fetchStrategy } from "@/store/slices/strategiesSlice";
 export const SNAPSHOT_LIMIT = 120;
 
 /**
- * Reloads from the server everything the person has opened in this visit, plus
+ * Reloads from the server everything the person has opened (or tried to), plus
  * the figures every page relies on. Figures on screen stay until the new ones
  * arrive. Returns false when at least one part could not be loaded.
  */
@@ -32,22 +32,25 @@ export async function refreshData(
     dispatch(fetchExpiries(force)),
     dispatch(fetchSnapshots({ limit: SNAPSHOT_LIMIT, force: true })),
   ];
-  if (state.assetClasses.lastFetched) {
+  if (state.assetClasses.lastFetched || state.assetClasses.error) {
     requests.push(dispatch(fetchAssetClasses(force)));
   }
-  if (state.categories.lastFetched) {
+  if (state.categories.lastFetched || state.categories.error) {
     requests.push(dispatch(fetchCategories(force)));
   }
-  if (state.simulations.lastFetched) {
+  if (state.simulations.lastFetched || state.simulations.error) {
     requests.push(dispatch(fetchSimulations(force)));
   }
-  if (state.yearlyExpenses.lastFetched) {
+  if (state.yearlyExpenses.lastFetched || state.yearlyExpenses.error) {
     requests.push(dispatch(fetchYearlyExpenses(force)));
   }
-  if (state.lendings.lastFetched) {
+  if (state.lendings.lastFetched || state.lendings.error) {
     requests.push(dispatch(fetchLendings(force)));
   }
-  if (includeStrategy && state.strategies.lastFetched) {
+  if (
+    includeStrategy &&
+    (state.strategies.lastFetched || state.strategies.error)
+  ) {
     requests.push(dispatch(fetchStrategy(force)));
   }
 

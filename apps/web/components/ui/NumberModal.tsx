@@ -85,7 +85,7 @@ function NumberForm({
         <span className="block text-[13px] font-medium text-slate-600 dark:text-slate-300">
           {label}
         </span>
-        <AmountInput value={text} onChange={setText} placeholder="0" />
+        <AmountInput positive value={text} onChange={setText} placeholder="0" />
       </label>
       <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">{hint}</p>
       {onReset && (

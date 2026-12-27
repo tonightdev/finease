@@ -1,4 +1,4 @@
-import type { INestApplication } from '@nestjs/common';
+import { Logger, type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { Server } from 'node:http';
 import request from 'supertest';
@@ -24,7 +24,8 @@ describe('API', () => {
       .compile();
     app = moduleRef.createNestApplication<INestApplication<Server>>();
     configureApp(app);
-    await app.init();
+    // One open server, so several requests can run at the same time.
+    await app.listen(0);
   });
 
   afterAll(() => app.close());
@@ -188,6 +189,67 @@ describe('API', () => {
       expect(
         (await call('get', '/finance/accounts', { token: fresh })).status,
       ).toBe(200);
+    });
+  });
+
+  describe('when something goes wrong', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    const away = () =>
+      jest.spyOn(db, 'collection').mockImplementation(() => {
+        throw Object.assign(new Error('UNAVAILABLE'), { code: 14 });
+      });
+
+    it('asks to try again, and signs nobody out, while the database is away', async () => {
+      const { token } = await newUser();
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+      const spy = away();
+      const open = await call('get', '/finance/accounts', { token });
+      const refresh = await call('post', '/auth/refresh', { body: { token } });
+      expect([open.status, refresh.status]).toEqual([503, 503]);
+      expect(open.body.message).toMatch(/try again/);
+      spy.mockRestore();
+      expect((await call('get', '/finance/accounts', { token })).status).toBe(
+        200,
+      );
+    });
+
+    it.each([
+      '/finance/accounts',
+      '/finance/goals',
+      '/finance/transactions',
+      '/finance/expiries',
+      '/finance/lendings',
+      '/finance/categories',
+      '/finance/yearly-expenses',
+      '/finance/strategy/entries',
+      '/auth/signup',
+    ])('answers a request without data to %s with a reason', async (path) => {
+      const { token } = await newUser();
+      expect((await call('post', path, { token })).status).toBe(400);
+    });
+
+    it('keeps every plan entry when several are saved at once', async () => {
+      const { token } = await newUser();
+      await Promise.all(
+        ['a', 'b', 'c', 'd'].map((id) =>
+          call('post', '/finance/strategy/entries', {
+            token,
+            body: { id, name: id, amount: 10 },
+          }),
+        ),
+      );
+      const { body } = await call('get', '/finance/strategy', { token });
+      expect(body.entries).toHaveLength(4);
+    });
+
+    it('refuses a date with a mistyped year', async () => {
+      const { token } = await newUser();
+      const res = await call('post', '/finance/goals', {
+        token,
+        body: { name: 'Trip', targetAmount: 100, targetDate: '+020255-01-01' },
+      });
+      expect(res.status).toBe(400);
     });
   });
 
@@ -466,6 +528,49 @@ describe('API', () => {
       });
       expect(res.body).toMatchObject({ name: 'Policy 2', userId: uid });
     });
+  });
+
+  it('saves the parts of a simulation and refuses broken ones', async () => {
+    const { token } = await newUser();
+    const { body } = await call('post', '/finance/simulations', {
+      token,
+      body: { name: 'New car' },
+    });
+    expect(body).toMatchObject({ accounts: [], expenses: [] });
+    const put = (data: object) =>
+      call('put', `/finance/simulations/${body.id as string}`, {
+        token,
+        body: data,
+      });
+    const account = { id: 'a1', name: 'Savings', balance: 5000.5 };
+    const expense = { id: 'e1', name: 'Tyres', amount: 900, accountId: 'a1' };
+
+    const saved = await put({
+      accounts: [{ ...account, extra: 1 }],
+      expenses: [expense, { ...expense, id: 'e2', accountId: '' }],
+      status: 'completed',
+    });
+    expect(saved.status).toBe(200);
+    expect(saved.body.accounts).toEqual([account]);
+    expect(saved.body.expenses).toMatchObject([
+      { accountId: 'a1', isPaid: false },
+      { accountId: '' },
+    ]);
+
+    const broken = [
+      { accounts: 'none' },
+      { accounts: [null] },
+      { accounts: [{ ...account, name: ' ' }] },
+      { accounts: [{ ...account, balance: 'abc' }] },
+      { accounts: [{ ...account, balance: -1 }] },
+      { accounts: [{ ...account, balance: 1e13 }] },
+      { accounts: [{ ...account, id: undefined }] },
+      { expenses: [{ ...expense, amount: null }] },
+      { expenses: [{ ...expense, amount: -5 }] },
+      { status: 'paused' },
+      { name: '' },
+    ];
+    for (const data of broken) expect((await put(data)).status).toBe(400);
   });
 
   it('does not overwrite an existing vault', async () => {

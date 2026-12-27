@@ -303,6 +303,7 @@ export function WealthPulseModal() {
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="Note (optional)"
+            maxLength={500}
             className="mt-3"
           />
         </>

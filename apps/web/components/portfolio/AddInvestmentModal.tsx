@@ -56,7 +56,7 @@ export function AddInvestmentModal({
       if (investment) {
         setFormData({
           assetName: investment.name,
-          assetType: investment.assetType || assetTypes[0]?.id || "",
+          assetType: investment.assetType || "",
           investedAmount: String(
             investment.investedAmount ?? investment.balance,
           ),
@@ -66,21 +66,35 @@ export function AddInvestmentModal({
       } else {
         setFormData({
           assetName: "",
-          assetType: assetTypes[0]?.id || "",
+          assetType: "",
           investedAmount: "",
           currentAmount: "",
           excludeFromAnalytics: false,
         });
       }
     }
-  }, [investment, isOpen, assetTypes]);
+  }, [investment, isOpen]);
+
+  // What is shown as selected is what gets saved. Worked out here, so a list
+  // that arrives late does not empty a form being filled in.
+  const assetType =
+    assetTypes.find(
+      (type) =>
+        type.id === formData.assetType || type.name === formData.assetType,
+    )?.id ??
+    (investment
+      ? // Its category was deleted: ask for a new one.
+        assetTypes.length > 0
+        ? ""
+        : formData.assetType
+      : (assetTypes[0]?.id ?? ""));
 
   const handleSave = async () => {
     if (!formData.assetName.trim()) {
       toast.error("Please enter a name");
       return;
     }
-    if (!formData.assetType) {
+    if (!assetType) {
       toast.error("Please choose a type");
       return;
     }
@@ -95,7 +109,7 @@ export function AddInvestmentModal({
 
     setIsSaving(true);
     try {
-      await onSave(formData);
+      await onSave({ ...formData, assetType });
       toast.success(investment ? "Investment saved" : "Investment added");
       onClose();
     } catch (error) {
@@ -144,6 +158,7 @@ export function AddInvestmentModal({
               setFormData({ ...formData, assetName: e.target.value })
             }
             placeholder="e.g. Nifty 50 index fund"
+            maxLength={100}
           />
         </div>
 
@@ -152,7 +167,7 @@ export function AddInvestmentModal({
             Type
           </label>
           <NativeSelect
-            value={formData.assetType}
+            value={assetType}
             onChange={(e) =>
               setFormData({ ...formData, assetType: e.target.value })
             }
@@ -174,6 +189,7 @@ export function AddInvestmentModal({
               Invested (₹)
             </label>
             <AmountInput
+              positive
               value={formData.investedAmount}
               onChange={(val) =>
                 setFormData({ ...formData, investedAmount: val })
@@ -187,6 +203,7 @@ export function AddInvestmentModal({
               Value today (₹)
             </label>
             <AmountInput
+              positive
               value={formData.currentAmount}
               onChange={(val) =>
                 setFormData({ ...formData, currentAmount: val })

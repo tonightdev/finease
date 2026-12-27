@@ -7,6 +7,9 @@ const api = axios.create({
   timeout: 15000, // 15-second timeout prevents indefinite hanging
 });
 
+const UNREACHABLE =
+  "Could not reach the server. Check your internet and try again.";
+
 let activeRequests = 0;
 
 function updateLoadingState(delta: number) {
@@ -58,6 +61,24 @@ export function signOutToken(token: string): void {
   }).catch(() => {});
 }
 
+/** Forgets one sign-in on this device. Other people's sign-ins stay. */
+function endSession(token: string): void {
+  try {
+    const tokenMap = JSON.parse(
+      localStorage.getItem("finease_token_map") || "{}",
+    ) as Record<string, string>;
+    for (const uid of Object.keys(tokenMap)) {
+      if (tokenMap[uid] === token) delete tokenMap[uid];
+    }
+    localStorage.setItem("finease_token_map", JSON.stringify(tokenMap));
+  } catch {
+    localStorage.removeItem("finease_token_map");
+  }
+  if (localStorage.getItem("finease_token") !== token) return;
+  localStorage.removeItem("finease_token");
+  window.dispatchEvent(new CustomEvent("finease-auth-failure"));
+}
+
 let refreshPromise: Promise<string | null> | null = null;
 
 export async function refreshAuthToken(
@@ -86,6 +107,7 @@ export async function refreshAuthToken(
           headers: {
             Authorization: `Bearer ${token}`,
           },
+          timeout: 15000,
         },
       );
 
@@ -126,13 +148,13 @@ export async function refreshAuthToken(
         "response" in err &&
         (err as { response?: { status?: number } }).response?.status;
 
-      // 401 means the session was revoked — force logout immediately
+      // Only a clear "no" from the server ends the session. A server or
+      // connection that is away for a moment must not sign anyone out.
       if (status === 401) {
-        if (typeof window !== "undefined") {
-          localStorage.removeItem("finease_token");
-          localStorage.removeItem("finease_token_map");
-          window.dispatchEvent(new CustomEvent("finease-auth-failure"));
-        }
+        const stored = localStorage.getItem("finease_token");
+        // Another tab renewed the session in the meantime.
+        if (!currentToken && stored && stored !== token) return stored;
+        endSession(token);
       } else {
         console.warn("Failed to refresh token:", err);
       }
@@ -218,19 +240,33 @@ api.interceptors.response.use(
       )
     ) {
       originalRequest._retry = true;
-      const newToken = await refreshAuthToken();
+      // The session may have been renewed while this request was on its way.
+      const usedToken = String(
+        originalRequest.headers?.Authorization ?? "",
+      ).replace("Bearer ", "");
+      const stored =
+        typeof window !== "undefined"
+          ? localStorage.getItem("finease_token")
+          : null;
+      const newToken =
+        stored && usedToken && stored !== usedToken
+          ? stored
+          : await refreshAuthToken();
       if (newToken) {
         originalRequest.headers = originalRequest.headers || {};
         originalRequest.headers.Authorization = `Bearer ${newToken}`;
         return api(originalRequest);
-      } else {
-        if (typeof window !== "undefined") {
-          localStorage.removeItem("finease_token");
-          window.dispatchEvent(new CustomEvent("finease-auth-failure"));
-        }
+      }
+      if (stored && localStorage.getItem("finease_token")) {
+        // Still signed in: the server could not be asked, which is not a "no".
+        return Promise.reject(new Error(UNREACHABLE));
       }
     }
 
+    if (!error.response) error.message = UNREACHABLE;
+    else if (!serverMessage || error.response.status === 500) {
+      error.message = "Something went wrong. Please try again.";
+    }
     return Promise.reject(error);
   },
 );

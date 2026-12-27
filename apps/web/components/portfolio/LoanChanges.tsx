@@ -133,6 +133,7 @@ export function LoanChanges({
             {KINDS[kind].field}
           </span>
           <AmountInput
+            positive
             value={text}
             onChange={setText}
             placeholder={KINDS[kind].placeholder}

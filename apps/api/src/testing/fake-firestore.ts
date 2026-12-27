@@ -59,6 +59,9 @@ export class FakeFirestore {
       update: (data: Data) =>
         Promise.resolve().then(() => {
           if (!rows.has(id)) throw new Error(`No document ${table}/${id}`);
+          if (Object.keys(FakeFirestore.clean(data)).length === 0) {
+            throw new Error('At least one field must be updated');
+          }
           this.writes++;
           rows.set(id, { ...rows.get(id), ...FakeFirestore.clean(data) });
         }),
@@ -75,6 +78,8 @@ export class FakeFirestore {
       where: (field: string, op: string, value: unknown) =>
         this.query(table, [...filters, [field, op, value]], max),
       limit: (count: number) => this.query(table, filters, count),
+      /** Rows stay in the order they were added. */
+      orderBy: () => this.query(table, filters, max),
       get: () =>
         Promise.resolve().then(() => {
           const docs = [...this.table(table)]
@@ -111,6 +116,11 @@ export class FakeFirestore {
         ref: ReturnType<FakeFirestore['doc']>,
       ) => Promise<ReturnType<FakeFirestore['snapshot']>>;
       update: (ref: ReturnType<FakeFirestore['doc']>, data: Data) => void;
+      set: (
+        ref: ReturnType<FakeFirestore['doc']>,
+        data: Data,
+        options?: { merge?: boolean },
+      ) => void;
     }) => Promise<T>,
   ): Promise<T> {
     const result = this.queue.then(async () => {
@@ -119,6 +129,9 @@ export class FakeFirestore {
         get: (ref) => ref.get(),
         update: (ref, data) => {
           changes.push(() => ref.update(data));
+        },
+        set: (ref, data, options) => {
+          changes.push(() => ref.set(data, options));
         },
       });
       for (const change of changes) await change();

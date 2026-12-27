@@ -636,8 +636,12 @@ function PlansDirectoryPageContent() {
   const handleCreatePlan = async () => {
     setIsProcessing(true);
     try {
+      // The next free number, also after one was deleted.
+      const names = new Set(plans.map((p) => p.name));
+      let number = plans.length + 1;
+      while (names.has(`Simulation ${number}`)) number++;
       const newPlan = {
-        name: `Simulation ${plans.length + 1}`,
+        name: `Simulation ${number}`,
         createdAt: new Date().toISOString(),
         accounts: [],
         expenses: [],
@@ -1352,7 +1356,7 @@ function PlansDirectoryPageContent() {
                 await dispatch(
                   updateGoalAction({
                     id,
-                    data: { ...editingGoal, ...data },
+                    data,
                   }),
                 ).unwrap();
                 toast.success("Goal updated");
@@ -1372,8 +1376,6 @@ function PlansDirectoryPageContent() {
                 toast.success("Goal added");
               }
               setIsGoalModalOpen(false);
-            } catch {
-              toast.error("Could not save the goal");
             } finally {
               setIsProcessing(false);
             }
@@ -1414,8 +1416,6 @@ function PlansDirectoryPageContent() {
                     `₹${amount.toLocaleString("en-IN")} added to ${topUpGoal.name}`,
                   );
                 }
-              } catch {
-                toast.error("Could not add the money");
               } finally {
                 setIsProcessing(false);
               }
@@ -1471,8 +1471,6 @@ function PlansDirectoryPageContent() {
                 toast.success("Expiry added");
               }
               setIsExpiryModalOpen(false);
-            } catch {
-              toast.error("Could not save the expiry");
             } finally {
               setIsProcessing(false);
             }
@@ -1498,10 +1496,11 @@ function PlansDirectoryPageContent() {
                 const nextExpenses = yearlyExpenses.map((exp) =>
                   exp.id === editingYearly.id ? updated : exp,
                 );
+                // The bill is saved; the server updates the plan by itself too.
                 await syncLinkedStrategyTransfers(
                   [editingYearly.accountId, data.accountId],
                   nextExpenses,
-                );
+                ).catch(() => undefined);
                 toast.success("Yearly bill saved");
               } else {
                 const created = await dispatch(
@@ -1511,13 +1510,11 @@ function PlansDirectoryPageContent() {
                 await syncLinkedStrategyTransfers(
                   [created.accountId || data.accountId],
                   nextExpenses,
-                );
+                ).catch(() => undefined);
                 toast.success("Yearly bill added");
               }
               setIsYearlyModalOpen(false);
               setEditingYearly(null);
-            } catch {
-              toast.error("Could not save the yearly bill");
             } finally {
               setIsProcessing(false);
             }
@@ -1542,7 +1539,7 @@ function PlansDirectoryPageContent() {
                   await syncLinkedStrategyTransfers(
                     [deletedItem.accountId],
                     nextExpenses,
-                  );
+                  ).catch(() => undefined);
                 }
                 toast.success("Yearly bill deleted");
                 setYearlyToDelete(null);
@@ -1653,6 +1650,7 @@ function PlansDirectoryPageContent() {
                 value={transferDescription}
                 onChange={(e) => setTransferDescription(e.target.value)}
                 placeholder="e.g. For yearly bills"
+                maxLength={100}
               />
             </div>
           </div>

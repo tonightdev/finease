@@ -76,6 +76,7 @@ export default function SignupPage() {
               value={userName}
               onChange={(e) => setUserName(e.target.value)}
               placeholder="Your name"
+              maxLength={100}
             />
           </div>
 

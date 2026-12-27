@@ -176,6 +176,7 @@ export function AddCategoryModal({
             onChange={(e) => setName(e.target.value)}
             disabled={isSaving}
             placeholder="e.g. Groceries, salary"
+            maxLength={60}
           />
         </div>
 

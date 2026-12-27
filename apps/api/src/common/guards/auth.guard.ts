@@ -73,105 +73,107 @@ export class AuthGuard implements CanActivate {
       throw new UnauthorizedException('No token provided');
     }
 
-    try {
-      const secret = process.env.JWT_SECRET;
-      if (!secret) {
-        throw new UnauthorizedException('JWT_SECRET configuration missing');
-      }
+    const secret = process.env.JWT_SECRET;
+    if (!secret) {
+      throw new UnauthorizedException('JWT_SECRET configuration missing');
+    }
 
-      const payload = await this.jwtService.verifyAsync<JwtPayload>(token, {
+    let payload: JwtPayload;
+    try {
+      payload = await this.jwtService.verifyAsync<JwtPayload>(token, {
         secret,
       });
-
-      const now = Date.now();
-      const cached = AuthGuard.sessionCache.get(token);
-
-      // Fast-path: Valid memory cache hit (eliminates concurrent Firestore read/write contention)
-      if (
-        cached &&
-        now - cached.cachedAt < AuthGuard.CACHE_TTL_MS &&
-        cached.expiresAt > now
-      ) {
-        // Throttled asynchronous background update for last active timestamp
-        if (now - cached.lastActiveAtMs > AuthGuard.ACTIVITY_THROTTLE_MS) {
-          cached.lastActiveAtMs = now;
-          this.firebaseAdmin
-            .getFirestore()
-            .collection('sessions')
-            .doc(token)
-            .update({ lastActiveAt: new Date().toISOString() })
-            .catch(() => {});
-        }
-        (request as RequestWithUser).user = cached.payload;
-        return true;
-      }
-
-      // Slow-path: Validate session in Firestore DB
-      const sessionRef = this.firebaseAdmin
-        .getFirestore()
-        .collection('sessions')
-        .doc(token);
-
-      const sessionDoc = await sessionRef.get();
-
-      if (!sessionDoc.exists) {
-        AuthGuard.sessionCache.delete(token);
-        throw new UnauthorizedException('Session expired or revoked');
-      }
-
-      const sessionData = sessionDoc.data() as
-        | { expiresAt: string; lastActiveAt?: string }
-        | undefined;
-
-      const sessionExpiresAt = sessionData?.expiresAt
-        ? new Date(sessionData.expiresAt).getTime()
-        : 0;
-
-      if (sessionExpiresAt && sessionExpiresAt < now) {
-        AuthGuard.sessionCache.delete(token);
-        sessionRef.delete().catch(() => {});
-        throw new UnauthorizedException('Session expired');
-      }
-
-      const lastActiveMs = sessionData?.lastActiveAt
-        ? new Date(sessionData.lastActiveAt).getTime()
-        : 0;
-
-      // Only perform DB write if lastActiveAt is older than throttle window
-      if (now - lastActiveMs > AuthGuard.ACTIVITY_THROTTLE_MS) {
-        const updates: Record<string, any> = {
-          lastActiveAt: new Date().toISOString(),
-        };
-
-        if (sessionData?.expiresAt) {
-          const expDate = new Date(sessionData.expiresAt);
-          const oneYearFromNow = new Date();
-          oneYearFromNow.setFullYear(oneYearFromNow.getFullYear() + 1);
-          if (expDate < oneYearFromNow) {
-            const newExp = new Date();
-            newExp.setFullYear(newExp.getFullYear() + 10);
-            updates.expiresAt = newExp.toISOString();
-          }
-        }
-
-        // Fire-and-forget in background without blocking API request latency
-        sessionRef.update(updates).catch(() => {});
-      }
-
-      // Store verified session in cache (with bounded size protection)
-      AuthGuard.pruneSessionCache();
-      AuthGuard.sessionCache.set(token, {
-        payload,
-        expiresAt: sessionExpiresAt || now + 30 * 24 * 60 * 60 * 1000,
-        cachedAt: now,
-        lastActiveAtMs: now,
-      });
-
-      (request as RequestWithUser).user = payload;
-      return true;
-    } catch (error) {
-      if (error instanceof UnauthorizedException) throw error;
+    } catch {
       throw new UnauthorizedException('Invalid or expired token');
     }
+
+    // Not inside the try: when the database cannot be reached the session is
+    // unknown, and answering "expired" would sign people out.
+    const now = Date.now();
+    const cached = AuthGuard.sessionCache.get(token);
+
+    // Fast-path: Valid memory cache hit (eliminates concurrent Firestore read/write contention)
+    if (
+      cached &&
+      now - cached.cachedAt < AuthGuard.CACHE_TTL_MS &&
+      cached.expiresAt > now
+    ) {
+      // Throttled asynchronous background update for last active timestamp
+      if (now - cached.lastActiveAtMs > AuthGuard.ACTIVITY_THROTTLE_MS) {
+        cached.lastActiveAtMs = now;
+        this.firebaseAdmin
+          .getFirestore()
+          .collection('sessions')
+          .doc(token)
+          .update({ lastActiveAt: new Date().toISOString() })
+          .catch(() => {});
+      }
+      (request as RequestWithUser).user = cached.payload;
+      return true;
+    }
+
+    // Slow-path: Validate session in Firestore DB
+    const sessionRef = this.firebaseAdmin
+      .getFirestore()
+      .collection('sessions')
+      .doc(token);
+
+    const sessionDoc = await sessionRef.get();
+
+    if (!sessionDoc.exists) {
+      AuthGuard.sessionCache.delete(token);
+      throw new UnauthorizedException('Session expired or revoked');
+    }
+
+    const sessionData = sessionDoc.data() as
+      | { expiresAt: string; lastActiveAt?: string }
+      | undefined;
+
+    const sessionExpiresAt = sessionData?.expiresAt
+      ? new Date(sessionData.expiresAt).getTime()
+      : 0;
+
+    if (sessionExpiresAt && sessionExpiresAt < now) {
+      AuthGuard.sessionCache.delete(token);
+      sessionRef.delete().catch(() => {});
+      throw new UnauthorizedException('Session expired');
+    }
+
+    const lastActiveMs = sessionData?.lastActiveAt
+      ? new Date(sessionData.lastActiveAt).getTime()
+      : 0;
+
+    // Only perform DB write if lastActiveAt is older than throttle window
+    if (now - lastActiveMs > AuthGuard.ACTIVITY_THROTTLE_MS) {
+      const updates: Record<string, any> = {
+        lastActiveAt: new Date().toISOString(),
+      };
+
+      if (sessionData?.expiresAt) {
+        const expDate = new Date(sessionData.expiresAt);
+        const oneYearFromNow = new Date();
+        oneYearFromNow.setFullYear(oneYearFromNow.getFullYear() + 1);
+        if (expDate < oneYearFromNow) {
+          const newExp = new Date();
+          newExp.setFullYear(newExp.getFullYear() + 10);
+          updates.expiresAt = newExp.toISOString();
+        }
+      }
+
+      // Fire-and-forget in background without blocking API request latency
+      sessionRef.update(updates).catch(() => {});
+    }
+
+    // Store verified session in cache (with bounded size protection)
+    AuthGuard.pruneSessionCache();
+    AuthGuard.sessionCache.set(token, {
+      payload,
+      expiresAt: sessionExpiresAt || now + 30 * 24 * 60 * 60 * 1000,
+      cachedAt: now,
+      lastActiveAtMs: now,
+    });
+
+    (request as RequestWithUser).user = payload;
+    return true;
   }
 }

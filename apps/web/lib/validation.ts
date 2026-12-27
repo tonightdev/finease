@@ -1,5 +1,5 @@
 /** Largest amount the API accepts. */
-const MAX_AMOUNT = 1e12;
+export const MAX_AMOUNT = 1e12;
 
 /** Reads a typed amount. Returns null for blank, partial or oversized input. */
 export function parseMoney(value: string | number | undefined): number | null {

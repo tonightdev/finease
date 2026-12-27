@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { Flag } from "lucide-react";
 import toast from "react-hot-toast";
 import { ITEM_ICONS } from "@/lib/icons";
-import { getErrorMessage } from "@/lib/validation";
+import { getErrorMessage, parseMoney } from "@/lib/validation";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { AmountInput } from "@/components/ui/AmountInput";
@@ -39,23 +39,24 @@ export function EditGoalModal({
   onSave,
   editingGoal,
 }: EditGoalModalProps) {
-  const [formData, setFormData] = useState<GoalFormData>({
+  const [formData, setFormData] = useState<Omit<GoalFormData, "targetAmount">>({
     name: "",
-    targetAmount: 0,
     targetDate: "",
   });
+  // Kept as typed: a number would lose the point of "99.5" on the way.
+  const [amount, setAmount] = useState("");
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
+    setAmount(editingGoal ? String(editingGoal.targetAmount) : "");
     if (editingGoal) {
       setFormData({
         name: editingGoal.name,
-        targetAmount: editingGoal.targetAmount,
         targetDate: editingGoal.targetDate,
         icon: ITEM_ICONS.find((i) => i.id === editingGoal.icon)?.id,
       });
     } else {
-      setFormData({ name: "", targetAmount: 0, targetDate: "" });
+      setFormData({ name: "", targetDate: "" });
     }
   }, [editingGoal, isOpen]);
 
@@ -64,7 +65,8 @@ export function EditGoalModal({
       toast.error("Please enter a goal name");
       return;
     }
-    if (!(formData.targetAmount >= 1)) {
+    const targetAmount = parseMoney(amount) ?? 0;
+    if (targetAmount < 1) {
       toast.error("Please enter a target amount");
       return;
     }
@@ -72,9 +74,21 @@ export function EditGoalModal({
       toast.error("Please choose a target date");
       return;
     }
+    const today = new Date().toLocaleDateString("en-CA");
+    if (
+      formData.targetDate !== editingGoal?.targetDate &&
+      formData.targetDate.slice(0, 10) <= today
+    ) {
+      toast.error("Choose a target date after today");
+      return;
+    }
     setIsSaving(true);
     try {
-      await onSave(editingGoal?.id || null, formData);
+      await onSave(editingGoal?.id || null, {
+        ...formData,
+        name: formData.name.trim(),
+        targetAmount,
+      });
       onClose();
     } catch (error) {
       toast.error(getErrorMessage(error, "Could not save the goal"));
@@ -120,6 +134,7 @@ export function EditGoalModal({
             value={formData.name}
             onChange={(e) => setFormData({ ...formData, name: e.target.value })}
             placeholder="e.g. Europe trip"
+            maxLength={100}
           />
         </div>
 
@@ -128,10 +143,9 @@ export function EditGoalModal({
             Target amount (₹)
           </label>
           <AmountInput
-            value={String(formData.targetAmount || "")}
-            onChange={(val) =>
-              setFormData({ ...formData, targetAmount: Number(val) })
-            }
+            positive
+            value={amount}
+            onChange={setAmount}
             placeholder="0"
             disabled={isSaving}
           />

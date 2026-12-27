@@ -86,6 +86,7 @@ export const yearlySlice = createSlice({
       })
       .addCase(fetchYearlyExpenses.fulfilled, (state, action) => {
         state.loading = false;
+        state.error = null;
         state.items = action.payload;
         state.lastFetched = Date.now();
       })

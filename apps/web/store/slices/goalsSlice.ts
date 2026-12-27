@@ -69,6 +69,7 @@ export const goalsSlice = createSlice({
       })
       .addCase(fetchGoals.fulfilled, (state, action) => {
         state.loading = false;
+        state.error = null;
         state.items = action.payload;
         state.lastFetched = Date.now();
       })

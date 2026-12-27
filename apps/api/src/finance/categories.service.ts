@@ -54,7 +54,7 @@ export class CategoriesService {
   }
 
   async create(category: Partial<Category>): Promise<Category> {
-    const docRef = await this.collection.add({
+    const data = {
       ...pick(category, EDITABLE_FIELDS),
       name: parseText(category.name, 'Category name', 60),
       ...(category.icon !== undefined && {
@@ -62,9 +62,9 @@ export class CategoriesService {
       }),
       userId: category.userId,
       deletedAt: null,
-    });
-    const doc = await docRef.get();
-    const result = { id: doc.id, ...(doc.data() as Omit<Category, 'id'>) };
+    };
+    const doc = await this.collection.add(data);
+    const result = { ...data, id: doc.id } as Category;
 
     // Log activity
     await this.activityLogService.logActivity({
@@ -101,13 +101,10 @@ export class CategoriesService {
       sanitizedCategory.icon = parseId(sanitizedCategory.icon, 'Icon');
     }
 
-    await this.collection.doc(id).update(sanitizedCategory);
-    const updatedCategory = await this.findOne(id, userId);
-    if (!updatedCategory) {
-      throw new NotFoundException(
-        `Category with ID ${id} not found after update.`,
-      );
+    if (Object.keys(sanitizedCategory).length > 0) {
+      await this.collection.doc(id).update(sanitizedCategory);
     }
+    const updatedCategory = { ...currentCategory, ...sanitizedCategory };
 
     // Log activity
     await this.activityLogService.logActivity({
@@ -134,17 +131,13 @@ export class CategoriesService {
       deletedAt: new Date().toISOString(),
     });
 
-    // Fetch details for logging
-    const categoryDoc = await this.collection.doc(id).get();
-    const categoryData = categoryDoc.data() as Category;
-
     // Log activity
     await this.activityLogService.logActivity({
-      userId: categoryData.userId,
+      userId: category.userId,
       action: 'delete',
       entityType: 'category',
       entityId: id,
-      description: `Deleted category: ${categoryData.name}`,
+      description: `Deleted category: ${category.name}`,
     });
   }
 }
