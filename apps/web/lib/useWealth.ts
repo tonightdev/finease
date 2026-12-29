@@ -3,6 +3,7 @@ import { useSelector } from "react-redux";
 import type { RootState } from "@/store";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { monthlyPlan } from "@/lib/plan";
+import { steadyHistory } from "@/lib/steady";
 import {
   buildHistory,
   byMonth,
@@ -34,9 +35,10 @@ export function useWealth() {
     () => buildHistory(snapshots ?? [], allAccounts),
     [snapshots, allAccounts],
   );
+  const steady = useMemo(() => steadyHistory(history, live), [history, live]);
   const months = useMemo(
-    () => byMonth(history, live, startDay),
-    [history, live, startDay],
+    () => byMonth(steady, live, startDay),
+    [steady, live, startDay],
   );
   const spending = useMemo(
     () => monthlySpending(strategy, transactions, allAccounts, now),
@@ -52,7 +54,10 @@ export function useWealth() {
     allAccounts,
     snapshots,
     live,
+    /** What was saved, exactly as it was. */
     history,
+    /** The same without unreal jumps; every growth figure uses this. */
+    steady,
     months,
     spending,
     plan,

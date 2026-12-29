@@ -76,6 +76,8 @@ interface ListCardProps {
   progress?: number;
   /** One small line below everything: left and right part. */
   footer?: [ReactNode, ReactNode?];
+  /** A second such line. */
+  details?: [ReactNode, ReactNode?];
   children?: ReactNode;
   /** What can be done with it, besides editing and deleting. */
   actions?: CardAction[];
@@ -100,6 +102,7 @@ export function ListCard({
   badge,
   progress,
   footer,
+  details,
   children,
   actions = [],
   highlight,
@@ -223,16 +226,21 @@ export function ListCard({
           />
         </div>
       )}
-      {footer && (
-        <div
-          className={cn(
-            "mt-1 flex items-center justify-between gap-2 text-xs whitespace-nowrap text-slate-500 dark:text-slate-400",
-            hasButtons && "mr-1.5",
-          )}
-        >
-          <span className="min-w-0 truncate">{footer[0]}</span>
-          {footer[1] && <span className="shrink-0">{footer[1]}</span>}
-        </div>
+      {[footer, details].map(
+        (line, index) =>
+          line && (
+            <div
+              key={index}
+              className={cn(
+                "flex items-center justify-between gap-2 text-xs whitespace-nowrap text-slate-500 dark:text-slate-400",
+                index === 0 ? "mt-1" : "mt-0.5",
+                hasButtons && "mr-1.5",
+              )}
+            >
+              <span className="min-w-0 truncate">{line[0]}</span>
+              {line[1] && <span className="shrink-0">{line[1]}</span>}
+            </div>
+          ),
       )}
       {children && (
         <div className={cn("relative z-10 mt-1.5", hasButtons && "mr-1.5")}>

@@ -22,66 +22,23 @@ export function yearAgo(
   return found;
 }
 
-export interface Milestone {
-  /** The next amount to reach; 0 while more is owed than owned. */
-  next: number;
-  /** The amount the current stretch started from. */
-  from: number;
-  /** From 0 to 100. */
-  progress: number;
-  toGo: number;
-  /** How many steps have been reached already. */
-  reached: number;
-  /** At the pace of the last year; null when unknown or not growing. */
-  months: number | null;
-  /** Five amounts, smallest first: where it started or got to, then next. */
-  trail: number[];
-  /** Higher than every update before it. */
-  best: boolean;
-}
-
+/** The next round amount, 0 while more is owed than owned, and how close. */
 export function nextMilestone(
   live: WealthPoint,
   history: WealthPoint[],
-): Milestone {
+): { next: number; progress: number } {
   const worth = live.totals.netWorth;
-  const past = history.map((p) => p.totals.netWorth);
-  let next: number;
-  let from: number;
   if (worth < 0) {
-    next = 0;
-    from = Math.min(worth, ...past);
-  } else {
-    from = 0;
-    next = STEPS[0] ?? LAKH;
-    for (let i = 0; next <= worth; i++) {
-      from = next;
-      next = STEPS[i + 1] ?? next * 2;
-    }
+    const from = Math.min(worth, ...history.map((p) => p.totals.netWorth));
+    return { next: 0, progress: ((worth - from) / -from) * 100 };
   }
-  // The last one or two reached, the next one, and what comes after it.
-  const passed = STEPS.filter((step) => step <= from).slice(-2);
-  const trail = passed.includes(from) ? passed : [from];
-  for (let step = next; trail.length < 5; ) {
-    trail.push(step);
-    const last = step;
-    step = STEPS.find((s) => s > last) ?? last * 2;
+  let from = 0;
+  let next = STEPS[0] ?? LAKH;
+  for (let i = 0; next <= worth; i++) {
+    from = next;
+    next = STEPS[i + 1] ?? next * 2;
   }
-  const start = yearAgo(history, live.time);
-  const months = start ? (live.time - start.time) / MONTH : 0;
-  // Less than a month says too little about the pace.
-  const pace =
-    start && months >= 1 ? (worth - start.totals.netWorth) / months : 0;
-  return {
-    next,
-    from,
-    progress: ((worth - from) / (next - from)) * 100,
-    toGo: next - worth,
-    reached: STEPS.filter((step) => step <= worth).length,
-    months: pace > 0 ? (next - worth) / pace : null,
-    trail,
-    best: past.length > 1 && worth > Math.max(...past),
-  };
+  return { next, progress: ((worth - from) / (next - from)) * 100 };
 }
 
 /** The highest step at or below an amount; 0 before the first one. */

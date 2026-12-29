@@ -10,7 +10,10 @@ export interface BarListItem {
   value: number;
 }
 
-/** Shares of a total, largest first. Small ones are added up as "Other". */
+/**
+ * Shares of a total, largest first, one line each. The tint behind a row is
+ * its share. Small ones are added up.
+ */
 export function BarList({
   items,
   max = 6,
@@ -34,39 +37,38 @@ export function BarList({
           },
         ]
       : sorted;
-  const largest = Math.max(...rows.map((r) => r.value), 1);
 
   return (
-    <ul className="flex flex-1 flex-col justify-between gap-3">
+    <ul className="flex flex-1 flex-col gap-1">
       {rows.map((row, i) => {
         const color = COLORS[i] ?? "var(--chart-text)";
         return (
-          <li key={row.name}>
-            <div className="flex items-baseline justify-between gap-3 text-sm">
-              <span className="flex min-w-0 items-center gap-2 text-slate-700 dark:text-slate-200">
-                <span
-                  aria-hidden
-                  className="size-2.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: color }}
-                />
-                <span className="truncate">{row.name}</span>
-              </span>
-              <span className="shrink-0 font-bold tabular-nums text-slate-900 dark:text-white">
-                {money.fit(row.value)}
-                <span className="ml-2 inline-block w-9 text-right text-xs font-medium text-slate-500 dark:text-slate-400">
-                  {percent(row.value, total)}
-                </span>
-              </span>
-            </div>
-            <div className="mt-1.5 h-2">
-              <div
-                className="h-full rounded-r"
-                style={{
-                  backgroundColor: color,
-                  width: `${Math.max(1, (row.value / largest) * 100)}%`,
-                }}
-              />
-            </div>
+          <li
+            key={`${i}-${row.name}`}
+            className="relative flex min-h-8 flex-1 items-center gap-2 overflow-hidden rounded-lg bg-slate-50 px-2.5 py-1 text-[13px] dark:bg-white/5"
+          >
+            <span
+              aria-hidden
+              className="absolute inset-y-0 left-0 opacity-20 dark:opacity-30"
+              style={{
+                backgroundColor: color,
+                width: `${Math.max(1, (row.value / total) * 100)}%`,
+              }}
+            />
+            <span
+              aria-hidden
+              className="relative size-2 shrink-0 rounded-full"
+              style={{ backgroundColor: color }}
+            />
+            <span className="relative line-clamp-2 min-w-0 flex-1 leading-tight text-slate-700 dark:text-slate-200">
+              {row.name}
+            </span>
+            <span className="relative shrink-0 font-bold tabular-nums text-slate-900 dark:text-white">
+              {money.short(row.value)}
+            </span>
+            <span className="relative w-9 shrink-0 text-right text-xs font-medium tabular-nums text-slate-600 dark:text-slate-300">
+              {percent(row.value, total)}
+            </span>
           </li>
         );
       })}

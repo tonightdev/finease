@@ -1,19 +1,24 @@
 "use client";
 
 import { useState } from "react";
-import { Pencil } from "lucide-react";
+import {
+  Equal,
+  Pencil,
+  ShoppingCart,
+  TrendingDown,
+  TrendingUp,
+  Wallet,
+} from "lucide-react";
 import { OFFICIAL_INFLATION, realGrowth } from "@/lib/inflation";
 import { yearAgo } from "@/lib/motivation";
 import type { WealthPoint } from "@/lib/wealth";
-import { formatDate } from "@/lib/utils";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { NumberModal } from "@/components/ui/NumberModal";
-import { Panel } from "@/components/wealth/Panel";
+import { Headline } from "@/components/wealth/Headline";
+import { EmptyNote, Panel } from "@/components/wealth/Panel";
 
-const signed = (value: number) =>
-  Math.abs(value) < 0.05
-    ? "0%"
-    : `${value > 0 ? "+" : "−"}${Math.abs(value).toFixed(Math.abs(value) < 10 ? 1 : 0)}%`;
+const size = (value: number) =>
+  `${Math.abs(value).toFixed(Math.abs(value) < 10 ? 1 : 0)}%`;
 
 /** How much of the growth is left once prices have gone up. */
 export function InflationPanel({
@@ -28,75 +33,112 @@ export function InflationPanel({
   const own = user?.preferences?.inflation;
   const inflation = own ?? OFFICIAL_INFLATION.rate;
   const growth = realGrowth(yearAgo(history, live.time), live, inflation);
-  if (!growth) return null;
+  if (!growth) {
+    return (
+      <Panel title="Buying power">
+        <EmptyNote>Shown after a month of updates.</EmptyNote>
+      </Panel>
+    );
+  }
 
-  const largest = Math.max(
-    Math.abs(growth.nominal),
-    Math.abs(growth.real),
-    0.1,
-  );
+  const beats = growth.real >= 0.05;
+  const loses = growth.real <= -0.05;
+  const month = new Date(growth.since).toLocaleDateString("en-IN", {
+    month: "short",
+    year: "numeric",
+  });
   const rows = [
     {
-      label: "Net worth",
-      value: growth.nominal,
-      color: "var(--chart-1)",
+      label: "Same shopping now costs",
+      icon: ShoppingCart,
+      amount: 100 + growth.prices,
+      change: growth.prices,
+      color: "var(--chart-2)",
     },
     {
-      label: "Real growth",
-      value: growth.real,
-      color: "var(--chart-3)",
+      label: "Your ₹100 is now",
+      icon: Wallet,
+      amount: 100 + growth.nominal,
+      change: growth.nominal,
+      color: loses ? "var(--chart-down)" : "var(--chart-3)",
     },
   ];
+  const largest = Math.max(...rows.map((row) => row.amount), 100);
   return (
     <Panel
-      title="After inflation"
-      className="lg:col-span-2"
-      info="How much more you can buy with your net worth than before. It includes the money you saved, not only returns. The rate is the official one for India until you set your own."
+      title="Buying power"
+      info="Prices go up every year, so the same money buys less. This compares how much prices rose with how much your net worth rose, including what you saved. Property counts with a normal price rise only. Tap the rate to set your own."
       action={
         <button
           type="button"
           onClick={() => setEditing(true)}
           className="-my-2 -mr-2 inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[13px] font-semibold whitespace-nowrap text-primary hover:bg-primary/5"
         >
-          {inflation}% a year
+          Prices +{inflation}%
           <Pencil aria-hidden className="size-3.5" />
           <span className="sr-only">, change the inflation</span>
         </button>
       }
     >
-      <dl className="grid gap-3 lg:grid-cols-2 lg:gap-6">
-        {rows.map((row) => (
-          <div key={row.label}>
-            <div className="flex items-baseline justify-between gap-3 text-sm">
-              <dt className="text-slate-600 dark:text-slate-300">
-                {row.label}
-              </dt>
-              <dd className="font-bold tabular-nums text-slate-900 dark:text-white">
-                {signed(row.value)}
-              </dd>
+      <Headline
+        icon={beats ? TrendingUp : loses ? TrendingDown : Equal}
+        tone={beats ? "green" : loses ? "rose" : "amber"}
+        title={
+          beats
+            ? `You can buy ${size(growth.real)} more`
+            : loses
+              ? `You can buy ${size(growth.real)} less`
+              : "You can buy the same"
+        }
+      >
+        {beats
+          ? "Your wealth grew faster than prices"
+          : loses
+            ? "Prices grew faster than your wealth"
+            : "Your wealth grew as fast as prices"}
+      </Headline>
+      <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
+        For every ₹100 you had in {month}
+      </p>
+      <ul className="mt-1.5 flex flex-1 flex-col justify-around gap-2">
+        {rows.map(({ label, icon: Icon, amount, change, color }) => (
+          <li key={label}>
+            <div className="flex items-center gap-2 text-[13px]">
+              <Icon
+                aria-hidden
+                className="size-4 shrink-0 text-slate-500 dark:text-slate-400"
+              />
+              <span className="min-w-0 flex-1 text-slate-600 dark:text-slate-300">
+                {label}
+              </span>
+              <span className="text-sm font-bold tabular-nums text-slate-900 dark:text-white">
+                ₹{Math.round(amount)}
+              </span>
             </div>
             <div
               aria-hidden
-              className="mt-1.5 h-2 overflow-hidden rounded-full bg-[var(--chart-grid)]"
+              className="fill-in mt-1 flex h-2 gap-0.5 rounded-full bg-[var(--chart-grid)]"
             >
-              <div
-                className="fill-in h-full rounded-full"
+              {/* Grey is what it was, the colour is what came on top. */}
+              <span
+                className="rounded-l-full bg-slate-400 dark:bg-slate-500"
                 style={{
-                  width: `${Math.max(1, (Math.abs(row.value) / largest) * 100)}%`,
-                  backgroundColor:
-                    row.value < 0 ? "var(--chart-down)" : row.color,
+                  width: `${(Math.max(0, Math.min(100, amount)) / largest) * 100}%`,
                 }}
               />
+              {change > 0 && (
+                <span
+                  className="rounded-r-full"
+                  style={{
+                    width: `${(change / largest) * 100}%`,
+                    backgroundColor: color,
+                  }}
+                />
+              )}
             </div>
-          </div>
+          </li>
         ))}
-      </dl>
-      <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
-        Since {formatDate(growth.since)} ·{" "}
-        {own == null
-          ? `Official rate, ${OFFICIAL_INFLATION.month}`
-          : "Your rate"}
-      </p>
+      </ul>
       <NumberModal
         isOpen={editing}
         onClose={() => setEditing(false)}

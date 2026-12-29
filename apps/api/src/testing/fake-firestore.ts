@@ -112,26 +112,29 @@ export class FakeFirestore {
   /** One after the other, as Firestore does for the same document. */
   runTransaction<T>(
     run: (transaction: {
-      get: (
-        ref: ReturnType<FakeFirestore['doc']>,
-      ) => Promise<ReturnType<FakeFirestore['snapshot']>>;
+      /** A document or a query. */
+      get: <R>(source: { get: () => Promise<R> }) => Promise<R>;
       update: (ref: ReturnType<FakeFirestore['doc']>, data: Data) => void;
       set: (
         ref: ReturnType<FakeFirestore['doc']>,
         data: Data,
         options?: { merge?: boolean },
       ) => void;
+      delete: (ref: ReturnType<FakeFirestore['doc']>) => void;
     }) => Promise<T>,
   ): Promise<T> {
     const result = this.queue.then(async () => {
       const changes: (() => Promise<void>)[] = [];
       const value = await run({
-        get: (ref) => ref.get(),
+        get: (source) => source.get(),
         update: (ref, data) => {
           changes.push(() => ref.update(data));
         },
         set: (ref, data, options) => {
           changes.push(() => ref.set(data, options));
+        },
+        delete: (ref) => {
+          changes.push(() => ref.delete());
         },
       });
       for (const change of changes) await change();

@@ -14,10 +14,10 @@ import {
   freePerDay,
   keptShare,
   loanOutlook,
-  nextMilestone,
   updateStreak,
 } from "@/lib/motivation";
 import { bestMoves } from "@/lib/bestMove";
+import { monthlyPace, recentWins } from "@/lib/insights";
 import { coverChecks } from "@/lib/insurance";
 import { billTotal, safeToInvest } from "@/lib/safeToInvest";
 import { upcomingItems } from "@/lib/upcoming";
@@ -32,7 +32,9 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { PullToRefresh } from "@/components/ui/PullToRefresh";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { BestMove } from "@/components/dashboard/BestMove";
+import { FuturePace } from "@/components/dashboard/FuturePace";
 import { InvestSafely } from "@/components/dashboard/InvestSafely";
+import { RecentWins } from "@/components/dashboard/RecentWins";
 import { YearBanner } from "@/components/dashboard/YearBanner";
 import { BreakdownModal } from "@/components/dashboard/BreakdownModal";
 import { ChooseWidgets } from "@/components/dashboard/ChooseWidgets";
@@ -42,7 +44,7 @@ import { KeepGoing } from "@/components/dashboard/KeepGoing";
 import { MilestoneParty } from "@/components/dashboard/MilestoneParty";
 import { MonthlyOverview } from "@/components/dashboard/MonthlyOverview";
 import { NetWorthHero } from "@/components/dashboard/NetWorthHero";
-import { NextMilestone } from "@/components/dashboard/NextMilestone";
+import { PayMore } from "@/components/dashboard/PayMore";
 import { SetupSteps } from "@/components/dashboard/SetupSteps";
 import { WealthSplit } from "@/components/dashboard/WealthSplit";
 
@@ -58,6 +60,7 @@ export default function Home() {
     snapshots,
     live,
     history,
+    steady,
     months,
     spending,
     plan,
@@ -110,10 +113,6 @@ export default function Home() {
     [accounts, live, spending, money],
   );
 
-  const milestone = useMemo(
-    () => nextMilestone(live, history),
-    [live, history],
-  );
   const streak = useMemo(
     () => updateStreak(snapshots ?? [], now, startDay),
     [snapshots, now, startDay],
@@ -121,6 +120,12 @@ export default function Home() {
   const loans = useMemo(
     () => loanOutlook(accounts, history, now),
     [accounts, history, now],
+  );
+
+  const pace = useMemo(() => monthlyPace(live, steady), [live, steady]);
+  const wins = useMemo(
+    () => recentWins(accounts, live, steady, months),
+    [accounts, live, steady, months],
   );
 
   const safe = useMemo(
@@ -165,7 +170,11 @@ export default function Home() {
         <Skeleton className="h-44 rounded-2xl" />
       ),
     invest: () => <InvestSafely safe={safe} />,
-    milestone: () => <NextMilestone milestone={milestone} />,
+    extra: () => <PayMore accounts={accounts} now={now} />,
+    future: () => (
+      <FuturePace worth={live.totals.netWorth} pace={pace} now={now} />
+    ),
+    wins: () => <RecentWins wins={wins} />,
     progress: () => (
       <KeepGoing
         streak={streak}
@@ -231,7 +240,7 @@ export default function Home() {
               onDetails={() => setBreakdown("all")}
               onPulse={openPulse}
             />
-            <YearBanner live={live} history={history} startDay={startDay} />
+            <YearBanner live={live} history={steady} startDay={startDay} />
             {/* Once everything is loaded, so it never flashes by. */}
             {snapshotsLoaded && planLoaded && (
               <SetupSteps
@@ -263,6 +272,7 @@ export default function Home() {
         <BreakdownModal
           open={breakdown}
           live={live}
+          change={months[months.length - 1]?.change ?? 0}
           excludedCount={
             allAccounts.filter((a) => a.excludeFromAnalytics && !a.isClosed)
               .length

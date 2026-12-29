@@ -17,7 +17,7 @@ export interface Recap {
   debtPaid: number;
   /** What was owed at the start of the month. */
   debtFrom: number;
-  /** What moved net worth the most. */
+  /** What moved the most. New accounts and property prices are not news. */
   biggest: WealthChange | null;
   /** How many updates were saved in this month. */
   updates: number;
@@ -59,7 +59,9 @@ export function monthRecap(
       : null,
     debtPaid: opening.totals.debt - closing.totals.debt,
     debtFrom: opening.totals.debt,
-    biggest: changes[0] ?? null,
+    biggest:
+      changes.find((c) => c.kind === "changed" && c.group !== "property") ??
+      null,
     updates: until.filter((p) => p.time >= start).length,
   };
 }

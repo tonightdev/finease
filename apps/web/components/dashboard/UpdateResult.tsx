@@ -33,8 +33,8 @@ export function UpdateResult({
   onRecap: () => void;
 }) {
   const money = useMoney();
-  const { live, history, snapshots, now, startDay } = useWealth();
-  const recap = monthRecap(history, live, startDay);
+  const { live, history, steady, snapshots, now, startDay } = useWealth();
+  const recap = monthRecap(steady, live, startDay);
   const streak = updateStreak(snapshots ?? [], now, startDay);
   const next = nextMilestone(live, history);
   const change = Math.round(recap?.change ?? 0);

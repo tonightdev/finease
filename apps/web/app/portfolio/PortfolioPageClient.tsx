@@ -14,7 +14,7 @@ import { fetchTransactions } from "@/store/slices/transactionsSlice";
 import { parseMoney } from "@/lib/validation";
 import { AddInvestmentModal } from "@/components/portfolio/AddInvestmentModal";
 import { AddLiabilityModal } from "@/components/portfolio/AddLiabilityModal";
-import { dayDate, nextEmi } from "@/lib/loanPlan";
+import { dayDate, nextEmi, loanFreeMonth, loanMonths } from "@/lib/loanPlan";
 import { LoanPlanModal } from "@/components/portfolio/LoanPlanModal";
 import { AddAssetTypeModal } from "@/components/portfolio/AddAssetTypeModal";
 import { AddAssetModal } from "@/components/portfolio/AddAssetModal";
@@ -374,6 +374,7 @@ export default function PortfolioPageClient() {
           {paginatedDebts.map((debt) => {
             const { total, left, share } = loanProgress(debt);
             const next = nextEmi(debt, now);
+            const months = loanMonths(debt, now);
             return (
               <ListCard
                 key={debt.id}
@@ -393,6 +394,14 @@ export default function PortfolioPageClient() {
                   `${Math.floor(share)}% repaid`,
                   `${money.short(debt.burnedInterest ?? 0)} interest paid`,
                 ]}
+                details={
+                  months && months.left > 0
+                    ? [
+                        `${months.left} of ${months.exact ? "" : "about "}${months.total} months left`,
+                        `Ends ${loanFreeMonth(debt, months.left, now)}`,
+                      ]
+                    : undefined
+                }
                 actions={[
                   {
                     label: "Plan payoff",

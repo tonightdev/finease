@@ -27,12 +27,12 @@ export function InvestmentsPanel({ accounts }: { accounts: Account[] }) {
 
   const invested = rows.reduce((sum, r) => sum + r.invested, 0);
   const value = rows.reduce((sum, r) => sum + r.value, 0);
-  const largest = Math.max(...rows.flatMap((r) => [r.value, r.invested]), 1);
   const shown = showAll ? rows : rows.slice(0, FIRST);
 
   return (
     <Panel
       title="Investment returns"
+      className="lg:col-span-2"
       info="Compares what each investment is worth now with what you put in. Largest first."
       action={<PanelLink href="/portfolio">Portfolio</PanelLink>}
     >
@@ -40,53 +40,52 @@ export function InvestmentsPanel({ accounts }: { accounts: Account[] }) {
         <EmptyNote>Add an investment to see its return.</EmptyNote>
       ) : (
         <>
-          <div className="mb-4 flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
-            <span className="flex items-center gap-3 whitespace-nowrap">
-              <span className="flex items-center gap-1.5">
-                <span className="size-2.5 rounded-sm bg-[var(--chart-1)]" />
-                Now
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="size-2.5 rounded-sm bg-slate-400 dark:bg-slate-500" />
-                Put in
-              </span>
-            </span>
-            <Change
-              zero="No gain yet"
-              value={Math.round(value - invested)}
-              text={`${money.shortChange(value - invested)} (${percent(value - invested, invested)})`}
-              className="text-sm"
-            />
-          </div>
-          <ul className="grid grid-cols-1 gap-x-8 gap-y-5 lg:grid-cols-2">
+          <dl className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 text-xs text-slate-500 dark:text-slate-400">
+            <div className="flex items-baseline gap-1.5">
+              <dt>Put in {money.short(invested)}, now</dt>
+              <dd className="text-base font-bold tabular-nums text-slate-900 dark:text-white">
+                {money.short(value)}
+              </dd>
+            </div>
+            <div>
+              <dt className="sr-only">Gain</dt>
+              <dd>
+                <Change
+                  zero="No gain yet"
+                  value={Math.round(value - invested)}
+                  text={`${money.shortChange(value - invested)} (${percent(value - invested, invested)})`}
+                  className="text-sm"
+                />
+              </dd>
+            </div>
+          </dl>
+          <ul className="grid grid-cols-1 gap-x-8 lg:grid-cols-2">
             {shown.map((r) => {
               const gain = Math.round(r.value - r.invested);
               return (
-                <li key={r.id} className="min-w-0">
-                  <div className="flex items-baseline justify-between gap-3 text-sm">
-                    <span className="min-w-0 truncate font-semibold text-slate-900 dark:text-white">
+                <li
+                  key={r.id}
+                  className="flex min-w-0 items-center justify-between gap-3 border-t border-slate-100 py-1.5 dark:border-white/5"
+                >
+                  <span className="min-w-0">
+                    <span className="line-clamp-2 text-[13px] leading-tight font-semibold text-slate-900 dark:text-white">
                       {r.name}
                     </span>
+                    <span className="block text-xs text-slate-500 dark:text-slate-400">
+                      Put in {money.short(r.invested)}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-right text-[13px] leading-tight">
+                    <b className="block whitespace-nowrap tabular-nums text-slate-900 dark:text-white">
+                      {money.short(r.value)}
+                    </b>
                     <Change
                       zero="No gain yet"
                       value={gain}
                       text={`${money.shortChange(gain)} (${percent(gain, r.invested)})`}
-                      className="shrink-0"
+                      className="text-xs"
                     />
-                  </div>
-                  <div className="mt-1.5 space-y-0.5">
-                    <Bar
-                      share={r.value / largest}
-                      className="bg-[var(--chart-1)]"
-                    />
-                    <Bar
-                      share={r.invested / largest}
-                      className="bg-slate-400 dark:bg-slate-500"
-                    />
-                  </div>
-                  <p className="mt-1.5 text-[13px] text-slate-500 dark:text-slate-400">
-                    {money.short(r.value)} now, {money.short(r.invested)} put in
-                  </p>
+                  </span>
                 </li>
               );
             })}
@@ -104,14 +103,5 @@ export function InvestmentsPanel({ accounts }: { accounts: Account[] }) {
         </>
       )}
     </Panel>
-  );
-}
-
-function Bar({ share, className }: { share: number; className: string }) {
-  return (
-    <div
-      className={`h-2 rounded-r ${className}`}
-      style={{ width: `${Math.max(0.5, share * 100)}%` }}
-    />
   );
 }

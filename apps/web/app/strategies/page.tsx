@@ -61,7 +61,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/Select";
-import { formatCurrency } from "@/lib/utils";
+import { budgetCategories } from "@/lib/budget";
+import { cn, formatCurrency } from "@/lib/utils";
 import { PLAN_COLORS, sliderStyle } from "@/lib/colors";
 import { useMoney } from "@/lib/useMoney";
 import toast from "react-hot-toast";
@@ -535,10 +536,13 @@ export default function StrategiesPage() {
         const monthlyNetFlow =
           current?.basis === "yearly" ? data.netFlow / 12 : data.netFlow;
         const projectedBalance = monthlyNetFlow * projectionMonths;
+        const account = accounts.find((a) => a.id === id && !a.isClosed);
 
         return {
           id,
-          name: data.name,
+          name: account?.name ?? data.name,
+          type: account?.type,
+          balance: account?.balance,
           netFlow: data.netFlow,
           monthlyNetFlow,
           projectedBalance,
@@ -1328,13 +1332,13 @@ export default function StrategiesPage() {
                   )}
                 </div>
 
-                {filteredEntries.length > 0 && (
-                  <EntryTotals
-                    totals={filteredTotals}
-                    count={filteredEntries.length}
-                    period={current?.basis === "yearly" ? "year" : "month"}
-                  />
-                )}
+                {/* On large screens it stands next to the list instead. */}
+                <EntryTotals
+                  className="lg:hidden"
+                  totals={filteredTotals}
+                  count={filteredEntries.length}
+                  period={current?.basis === "yearly" ? "year" : "month"}
+                />
 
                 <div className="-mr-1.5 max-h-[290px] overflow-y-auto pr-1.5">
                   {filteredEntries.length === 0 ? (
@@ -1549,42 +1553,52 @@ export default function StrategiesPage() {
                 </div>
               </div>
             ) : (
-              <PlanOverview
-                yearly={current?.basis === "yearly"}
-                income={strategyMetrics.income}
-                surplus={strategyMetrics.surplus}
-                buckets={[
-                  {
-                    key: "needs",
-                    total: strategyMetrics.needsTotal,
-                    target: protocol.needs,
-                    count: categoryCounts.needs,
-                  },
-                  {
-                    key: "savings",
-                    total: strategyMetrics.savingsTotal,
-                    target: protocol.savings,
-                    count: categoryCounts.savings,
-                  },
-                  {
-                    key: "wants",
-                    total: strategyMetrics.wantsTotal,
-                    target: protocol.wants,
-                    count: categoryCounts.wants,
-                  },
-                ]}
-                verdict={verdict}
-                savedInYear={strategyIntelligence.annualWealthGain}
-                runwayMonths={strategyIntelligence.runwayMonths}
-                reserves={strategyIntelligence.liquidReserves}
-                suggestions={strategyMetrics.suggestions}
-                accounts={strategyMetrics.activeAccounts}
-                months={projectionMonths}
-                onMonths={setProjectionMonths}
-                onLeftOver={() => setIsNetFlowModalOpen(true)}
-                onSaved={() => setIsSavingsModalOpen(true)}
-                onRunway={() => setIsRunwayModalOpen(true)}
-              />
+              <div className="space-y-4">
+                <EntryTotals
+                  className="hidden lg:flex"
+                  totals={filteredTotals}
+                  count={filteredEntries.length}
+                  period={current?.basis === "yearly" ? "year" : "month"}
+                />
+                <PlanOverview
+                  yearly={current?.basis === "yearly"}
+                  income={strategyMetrics.income}
+                  surplus={strategyMetrics.surplus}
+                  buckets={[
+                    {
+                      key: "needs",
+                      total: strategyMetrics.needsTotal,
+                      target: protocol.needs,
+                    },
+                    {
+                      key: "savings",
+                      total: strategyMetrics.savingsTotal,
+                      target: protocol.savings,
+                    },
+                    {
+                      key: "wants",
+                      total: strategyMetrics.wantsTotal,
+                      target: protocol.wants,
+                    },
+                  ]}
+                  categories={budgetCategories(
+                    entries,
+                    current?.basis === "yearly",
+                  )}
+                  savedCategories={categories}
+                  verdict={verdict}
+                  savedInYear={strategyIntelligence.annualWealthGain}
+                  runwayMonths={strategyIntelligence.runwayMonths}
+                  reserves={strategyIntelligence.liquidReserves}
+                  suggestions={strategyMetrics.suggestions}
+                  accounts={strategyMetrics.activeAccounts}
+                  months={projectionMonths}
+                  onMonths={setProjectionMonths}
+                  onLeftOver={() => setIsNetFlowModalOpen(true)}
+                  onSaved={() => setIsSavingsModalOpen(true)}
+                  onRunway={() => setIsRunwayModalOpen(true)}
+                />
+              </div>
             )}
           </div>
         </div>
@@ -2157,64 +2171,54 @@ function entryLook(
   return { icon: pick(ShoppingBasket), tone: "amber" };
 }
 
-/** What the filtered entries add up to. */
+/** What the filtered entries add up to, in one slim strip. */
 function EntryTotals({
   totals,
   count,
   period,
+  className,
 }: {
   totals: { income: number; out: number; transfer: number };
   count: number;
   period: "month" | "year";
+  className?: string;
 }) {
   const money = useMoney();
+  if (count === 0) return null;
   const parts = [
-    { label: "Money in", value: totals.income },
-    { label: "Money out", value: totals.out },
-    { label: "Transfers", value: totals.transfer },
+    { label: "In", value: totals.income, color: PLAN_COLORS.left.color },
+    { label: "Out", value: totals.out, color: "var(--chart-2)" },
+    { label: "Moved", value: totals.transfer, color: "var(--chart-text)" },
   ].filter((p) => p.value > 0);
-  const single = parts.length <= 1;
 
   return (
     <div
       aria-live="polite"
-      className="rounded-xl bg-primary/5 px-3 py-2.5 dark:bg-primary/15"
-    >
-      {single ? (
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-xs text-slate-600 dark:text-slate-300">
-            Total of {count} {count === 1 ? "entry" : "entries"}
-          </span>
-          <span className="text-base font-bold whitespace-nowrap tabular-nums text-slate-900 dark:text-white">
-            {money.fit(parts[0]?.value ?? 0)}
-            <span className="ml-1 text-xs font-medium text-slate-500 dark:text-slate-400">
-              a {period}
-            </span>
-          </span>
-        </div>
-      ) : (
-        <>
-          <p className="text-xs text-slate-600 dark:text-slate-300">
-            Total of {count} entries a {period}
-          </p>
-          <dl
-            className={`mt-1.5 grid gap-3 ${parts.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}
-          >
-            {parts.map((p) => (
-              <div key={p.label} className="min-w-0">
-                <dt className="text-xs whitespace-nowrap text-slate-500 dark:text-slate-400">
-                  {p.label}
-                </dt>
-                <dd className="text-sm font-bold whitespace-nowrap tabular-nums text-slate-900 dark:text-white">
-                  {parts.length === 3
-                    ? money.short(p.value)
-                    : money.fit(p.value)}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </>
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-xl bg-primary/5 px-3 py-2 dark:bg-primary/15",
+        className,
       )}
+    >
+      <span className="text-xs text-slate-600 dark:text-slate-300">
+        {count} {count === 1 ? "entry" : "entries"} a {period}
+      </span>
+      <dl className="flex flex-wrap gap-x-4 gap-y-1">
+        {parts.map((p) => (
+          <div key={p.label} className="flex items-center gap-1.5 text-[13px]">
+            <span
+              aria-hidden
+              className="size-2 rounded-full"
+              style={{ backgroundColor: p.color }}
+            />
+            <dt className="text-xs text-slate-500 dark:text-slate-400">
+              {p.label}
+            </dt>
+            <dd className="font-bold whitespace-nowrap tabular-nums text-slate-900 dark:text-white">
+              {money.short(p.value)}
+            </dd>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 }

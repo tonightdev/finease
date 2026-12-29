@@ -26,7 +26,7 @@ export default function MonthBars({ months }: { months: WealthMonth[] }) {
   );
   return (
     <div
-      className="h-56 sm:h-64"
+      className="h-56 sm:h-64 lg:h-[19.5rem]"
       role="img"
       aria-label="Change in net worth for each month"
     >

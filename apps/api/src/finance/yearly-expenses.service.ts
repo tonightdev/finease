@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { FirebaseAdminService } from '../common/services/firebase-admin.service';
-import { YearlyExpense, ActivityType } from '@repo/types';
+import { YearlyExpense, ActivityType, StrategyEntry } from '@repo/types';
 import { ActivityLogService } from '../common/services/activity-log.service';
 import { parseAmount, parseText } from '../common/validation';
 import { AccountsService } from './accounts.service';
@@ -130,7 +130,7 @@ export class YearlyExpensesService {
       deletedAt: null,
     };
 
-    await docRef.set(newExpense);
+    await this.save(userId, docRef, () => newExpense);
 
     // Log activity
     await this.activityLogService.logActivity({
@@ -142,8 +142,6 @@ export class YearlyExpensesService {
       metadata: { amount: newExpense.yearlyAmount },
     });
 
-    await this.syncLinkedStrategyTransfers(userId, [newExpense.accountId]);
-
     return newExpense;
   }
 
@@ -152,14 +150,6 @@ export class YearlyExpensesService {
     id: string,
     data: Partial<YearlyExpense>,
   ): Promise<YearlyExpense> {
-    const expenseRef = this.collection.doc(id);
-    const doc = await expenseRef.get();
-
-    if (!doc.exists || doc.data()?.userId !== userId || doc.data()?.deletedAt) {
-      throw new NotFoundException(`Yearly expense with ID ${id} not found`);
-    }
-
-    const prevState = { id: doc.id, ...doc.data() } as YearlyExpense;
     const finalUpdate: Partial<YearlyExpense> = {};
     if (data.title !== undefined)
       finalUpdate.title = parseText(data.title, 'Title');
@@ -175,13 +165,26 @@ export class YearlyExpensesService {
     if (data.accountId !== undefined) {
       finalUpdate.accountId = this.parseAccountId(data.accountId);
     }
-    finalUpdate.accountName = await this.accountName(
-      userId,
-      finalUpdate.accountId ?? prevState.accountId,
-    );
 
-    await expenseRef.update(finalUpdate);
-    const updated: YearlyExpense = { ...prevState, ...finalUpdate };
+    // Looked up while the bill is read, so nothing waits for it.
+    const name =
+      finalUpdate.accountId === undefined
+        ? undefined
+        : this.accountName(userId, finalUpdate.accountId);
+    const [{ before: prevState, after: updated }] = await Promise.all([
+      this.save(userId, this.collection.doc(id), async (before) => {
+        if (!before || before.deletedAt) {
+          throw new NotFoundException(`Yearly expense with ID ${id} not found`);
+        }
+        const accountName = (await name) ?? before.accountName;
+        return {
+          ...before,
+          ...finalUpdate,
+          ...(accountName ? { accountName } : {}),
+        };
+      }),
+      name,
+    ]);
 
     // Log activity
     await this.activityLogService.logActivity({
@@ -194,33 +197,20 @@ export class YearlyExpensesService {
       newState: updated,
     });
 
-    await this.syncLinkedStrategyTransfers(userId, [
-      prevState.accountId,
-      updated.accountId,
-    ]);
-
     return updated;
   }
 
   async remove(userId: string, id: string, hard = false): Promise<void> {
-    const expenseRef = this.collection.doc(id);
-    const doc = await expenseRef.get();
-
-    if (!doc.exists || doc.data()?.userId !== userId) {
-      throw new NotFoundException(`Yearly expense with ID ${id} not found`);
-    }
-
-    const item = doc.data() as YearlyExpense;
-
-    if (hard) {
-      await expenseRef.delete();
-    } else {
-      await expenseRef.update({
-        deletedAt: new Date().toISOString(),
-      } as admin.firestore.UpdateData<YearlyExpense>);
-    }
-
-    await this.syncLinkedStrategyTransfers(userId, [item.accountId]);
+    const { before: item } = await this.save(
+      userId,
+      this.collection.doc(id),
+      (before) => {
+        if (!before) {
+          throw new NotFoundException(`Yearly expense with ID ${id} not found`);
+        }
+        return hard ? null : { ...before, deletedAt: new Date().toISOString() };
+      },
+    );
 
     // Log activity
     await this.activityLogService.logActivity({
@@ -228,29 +218,60 @@ export class YearlyExpensesService {
       action: 'delete' as ActivityType,
       entityType: 'yearly_expense',
       entityId: id,
-      description: `Deleted yearly commitment: ${item.title}`,
+      description: `Deleted yearly commitment: ${item?.title}`,
     });
   }
 
-  private async syncLinkedStrategyTransfers(
+  /**
+   * Saves a bill and the plan transfers that follow it in one step, so both are
+   * always right and it takes one trip to read and one to write. `change` gets
+   * the bill if it is theirs, and returns what to save, or null to erase it.
+   */
+  private async save<T extends YearlyExpense | null>(
     userId: string,
-    accountIds: string[],
-  ): Promise<void> {
-    const uniqueIds = Array.from(new Set(accountIds.filter(Boolean)));
-    if (uniqueIds.length === 0) return;
+    ref: admin.firestore.DocumentReference<YearlyExpense>,
+    change: (before: YearlyExpense | undefined) => T | Promise<T>,
+  ): Promise<{ before: YearlyExpense | undefined; after: T }> {
+    const result = await this.firebaseAdmin
+      .getFirestore()
+      .runTransaction(async (transaction) => {
+        const [bills, plan] = await Promise.all([
+          transaction.get(this.collection.where('userId', '==', userId)),
+          this.strategyService.readIn(transaction, userId),
+        ]);
+        const saved = bills.docs.map((doc) => ({ ...doc.data(), id: doc.id }));
+        const before = saved.find((bill) => bill.id === ref.id);
+        const after = await change(before);
 
-    const [strategy, snapshot] = await Promise.all([
-      this.strategyService.getStrategy(userId),
-      this.collection.where('userId', '==', userId).get(),
-    ]);
-    const expenses = snapshot.docs
-      .map((doc) => doc.data())
-      .filter((expense) => !expense.deletedAt);
+        if (after) transaction.set(ref, after);
+        else transaction.delete(ref);
 
-    // The monthly amount each linked transfer should have now.
+        const entries = this.linkedEntries(
+          plan?.entries ?? [],
+          [...saved.filter((bill) => bill.id !== ref.id), after].filter(
+            (bill) => bill !== null && !bill.deletedAt,
+          ) as YearlyExpense[],
+          [before?.accountId, after?.accountId],
+        );
+        if (entries) {
+          this.strategyService.writeIn(transaction, userId, plan, entries);
+        }
+        return { before, after, planChanged: !!entries };
+      });
+    if (result.planChanged) await this.strategyService.logSaved(userId);
+    return result;
+  }
+
+  /** The plan with the right monthly transfers; null when nothing changes. */
+  private linkedEntries(
+    entries: StrategyEntry[],
+    bills: YearlyExpense[],
+    accountIds: (string | undefined)[],
+  ): StrategyEntry[] | null {
     const amounts = new Map<string, number>();
-    for (const accountId of uniqueIds) {
-      const transfer = strategy?.entries?.find(
+    for (const accountId of new Set(accountIds)) {
+      if (!accountId) continue;
+      const transfer = entries.find(
         (e) =>
           e?.type === 'transfer' &&
           (e.id === `yearly-transfer-${accountId}` ||
@@ -259,23 +280,20 @@ export class YearlyExpensesService {
       );
       if (!transfer) continue;
       const monthly = Math.round(
-        expenses
-          .filter((expense) => expense.accountId === accountId)
-          .reduce((sum, e) => sum + (Number(e.yearlyAmount) || 0) / 12, 0),
+        bills
+          .filter((bill) => bill.accountId === accountId)
+          .reduce((sum, b) => sum + (Number(b.yearlyAmount) || 0) / 12, 0),
       );
       if (monthly <= 0 || String(monthly) !== transfer.amount) {
         amounts.set(transfer.id, monthly);
       }
     }
-    if (amounts.size === 0) return;
-
-    await this.strategyService.changeEntries(userId, (entries) =>
-      entries
-        .filter((e) => (amounts.get(e.id) ?? 1) > 0)
-        .map((e) => {
-          const amount = amounts.get(e.id);
-          return amount === undefined ? e : { ...e, amount: String(amount) };
-        }),
-    );
+    if (amounts.size === 0) return null;
+    return entries
+      .filter((e) => e && (amounts.get(e.id) ?? 1) > 0)
+      .map((e) => {
+        const amount = amounts.get(e.id);
+        return amount === undefined ? e : { ...e, amount: String(amount) };
+      });
   }
 }

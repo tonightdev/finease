@@ -38,11 +38,11 @@ function RecapCard({ onClose }: { onClose: () => void }) {
   const money = useMoney();
   // It can be opened from any page, also before Home was visited.
   useWealthData();
-  const { live, history, plan, startDay } = useWealth();
+  const { live, steady, plan, startDay } = useWealth();
   const [picked, setPicked] = useState<number | null>(null);
   const [sharing, setSharing] = useState(false);
 
-  const at = (offset: number) => monthRecap(history, live, startDay, offset);
+  const at = (offset: number) => monthRecap(steady, live, startDay, offset);
   // Early in a month there is little to tell, so start with the last one.
   const offset = picked ?? (at(0)?.updates === 0 && at(-1) ? -1 : 0);
   const recap = at(offset);

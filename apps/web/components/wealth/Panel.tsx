@@ -10,6 +10,8 @@ interface PanelProps {
   subtitle?: ReactNode;
   /** How the widget works, shown when the small "i" is tapped. */
   info?: string;
+  /** A small control right after the title. */
+  beside?: ReactNode;
   action?: ReactNode;
   /** Controls that get their own line on phones. */
   wideAction?: ReactNode;
@@ -21,6 +23,7 @@ export function Panel({
   title,
   subtitle,
   info,
+  beside,
   action,
   wideAction,
   children,
@@ -58,6 +61,7 @@ export function Panel({
                 <Info aria-hidden className="size-4" />
               </button>
             )}
+            {beside}
           </div>
           {subtitle && (
             <p className="mt-0.5 text-[13px] text-slate-500 dark:text-slate-400">

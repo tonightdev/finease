@@ -7,11 +7,10 @@ import { GROUPS } from "@/components/dashboard/groups";
 import { Donut } from "@/components/wealth/Donut";
 import { EmptyNote, Panel } from "@/components/wealth/Panel";
 
-const OWNED: { group: WealthGroup; color: string }[] = [
-  { group: "cash", color: "var(--chart-3)" },
-  { group: "investments", color: "var(--chart-1)" },
-  { group: "property", color: "var(--chart-4)" },
-];
+const OWNED = (["cash", "investments", "property"] as const).map((group) => ({
+  group,
+  color: GROUPS[group].color,
+}));
 
 /** What the owned part of the wealth consists of. */
 export function WealthSplit({

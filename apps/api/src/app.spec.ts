@@ -530,6 +530,71 @@ describe('API', () => {
     });
   });
 
+  it('keeps the plan transfer right when yearly bills change', async () => {
+    const { token } = await newUser();
+    const other = await newUser();
+    const post = async (path: string, body: object) =>
+      (await call('post', path, { token, body })).body.id as string;
+    const bank = (name: string) =>
+      post('/finance/accounts', { name, type: 'bank', balance: 1 });
+    const [a, b] = [await bank('A'), await bank('B')];
+    for (const id of [a, b]) {
+      await post('/finance/strategy/entries', {
+        id: `yearly-transfer-${id}`,
+        type: 'transfer',
+        amount: '0',
+        toAccountId: id,
+      });
+    }
+    const amounts = async () => {
+      const { body } = await call('get', '/finance/strategy', { token });
+      return (body.entries as { id: string; amount: string }[]).map((e) => [
+        e.id === `yearly-transfer-${a}` ? 'A' : 'B',
+        e.amount,
+      ]);
+    };
+    const bill = (yearlyAmount: number, accountId = a) =>
+      post('/finance/yearly-expenses', { title: 'X', yearlyAmount, accountId });
+    const put = (id: string, body: object, as = token) =>
+      call('put', `/finance/yearly-expenses/${id}`, { token: as, body });
+
+    // Saved at the same time, and still both are counted.
+    const [one, two] = await Promise.all([bill(1200), bill(2400)]);
+    expect(await amounts()).toEqual([
+      ['A', '300'],
+      ['B', '0'],
+    ]);
+    await Promise.all([
+      put(one, { yearlyAmount: 12000 }),
+      put(two, { yearlyAmount: 6000 }),
+    ]);
+    expect((await amounts())[0]).toEqual(['A', '1500']);
+
+    const moved = await put(two, { accountId: b, title: 'Moved' });
+    expect(moved.body).toMatchObject({
+      id: two,
+      title: 'Moved',
+      yearlyAmount: 6000,
+      accountName: 'B',
+    });
+    expect(await amounts()).toEqual([
+      ['A', '1000'],
+      ['B', '500'],
+    ]);
+
+    expect((await put(one, { yearlyAmount: 1 }, other.token)).status).toBe(404);
+    expect((await put('nothing', { yearlyAmount: 1 })).status).toBe(404);
+    const remove = (id: string, query = '') =>
+      call('delete', `/finance/yearly-expenses/${id}${query}`, { token });
+    await remove(one);
+    expect(await amounts()).toEqual([['B', '500']]);
+    expect((await put(one, { yearlyAmount: 1 })).status).toBe(404);
+    expect((await remove(two, '?hard=true')).status).toBe(200);
+    expect(await amounts()).toEqual([]);
+    const list = await call('get', '/finance/yearly-expenses', { token });
+    expect(list.body).toEqual([]);
+  });
+
   it('saves the parts of a simulation and refuses broken ones', async () => {
     const { token } = await newUser();
     const { body } = await call('post', '/finance/simulations', {

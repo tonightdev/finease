@@ -1,3 +1,4 @@
+import type { Transaction } from 'firebase-admin/firestore';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { FirebaseAdminService } from '../common/services/firebase-admin.service';
 import { BudgetStrategy, StrategyEntry } from '@repo/types';
@@ -56,14 +57,7 @@ export class StrategyService {
 
     await docRef.set(payload, { merge: true });
 
-    // Log activity
-    await this.activityLogService.logActivity({
-      userId,
-      action: 'update',
-      entityType: 'strategy',
-      entityId: userId,
-      description: `Saved Budget Strategy state`,
-    });
+    await this.logSaved(userId);
 
     const updatedDoc = await docRef.get();
     return updatedDoc.data() as BudgetStrategy;
@@ -111,28 +105,47 @@ export class StrategyService {
     userId: string,
     change: (entries: StrategyEntry[]) => StrategyEntry[],
   ): Promise<BudgetStrategy> {
-    const ref = this.collection.doc(userId);
     const saved = await this.firebaseAdmin
       .getFirestore()
       .runTransaction(async (transaction) => {
-        const current = (await transaction.get(ref)).data() as
-          | BudgetStrategy
-          | undefined;
+        const current = await this.readIn(transaction, userId);
         const entries = change((current?.entries ?? []).filter(Boolean));
-        if (entries.length > MAX_ENTRIES) {
-          throw new BadRequestException('Too many entries');
-        }
-        const patch = { entries, userId, updatedAt: new Date().toISOString() };
-        transaction.set(ref, patch, { merge: true });
-        return { ...current, ...patch } as BudgetStrategy;
+        return this.writeIn(transaction, userId, current, entries);
       });
-    await this.activityLogService.logActivity({
+    await this.logSaved(userId);
+    return saved;
+  }
+
+  /** The plan as part of a larger change. */
+  async readIn(
+    transaction: Transaction,
+    userId: string,
+  ): Promise<BudgetStrategy | undefined> {
+    const doc = await transaction.get(this.collection.doc(userId));
+    return doc.data() as BudgetStrategy | undefined;
+  }
+
+  writeIn(
+    transaction: Transaction,
+    userId: string,
+    current: BudgetStrategy | undefined,
+    entries: StrategyEntry[],
+  ): BudgetStrategy {
+    if (entries.length > MAX_ENTRIES) {
+      throw new BadRequestException('Too many entries');
+    }
+    const patch = { entries, userId, updatedAt: new Date().toISOString() };
+    transaction.set(this.collection.doc(userId), patch, { merge: true });
+    return { ...current, ...patch } as BudgetStrategy;
+  }
+
+  logSaved(userId: string): Promise<void> {
+    return this.activityLogService.logActivity({
       userId,
       action: 'update',
       entityType: 'strategy',
       entityId: userId,
       description: `Saved Budget Strategy state`,
     });
-    return saved;
   }
 }

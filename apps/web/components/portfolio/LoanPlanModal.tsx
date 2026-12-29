@@ -11,6 +11,7 @@ import {
   fullRun,
   isoDay,
   loanFreeMonth,
+  loanMonths,
   loanPlan,
   loanSavings,
   monthsText,
@@ -77,6 +78,7 @@ function LoanPlan({
     [schedule, now],
   );
   const asIs = loanPlan(loan, now);
+  const count = loanMonths(loan, now);
   const next = nextEmi(loan, now);
 
   return (
@@ -128,11 +130,20 @@ function LoanPlan({
                 : loanFreeMonth(loan, asIs.months, now)}
             </Tile>
             <Tile label="Interest to go">{money.fit(asIs.interest)}</Tile>
+            {count && (
+              <>
+                <Tile label="Months left">{asIs.months}</Tile>
+                <Tile
+                  label={count.exact ? "Total months" : "Total months, about"}
+                >
+                  {count.total}
+                </Tile>
+              </>
+            )}
           </dl>
           <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-            {money.short(Math.abs(loan.balance))} left at {loan.interestRate}%,{" "}
-            {asIs.months} {asIs.months === 1 ? "EMI" : "EMIs"} of{" "}
-            {money.fit(emi)}
+            {money.short(Math.abs(loan.balance))} left at {loan.interestRate}%,
+            EMI {money.fit(emi)}
           </p>
           {next ? (
             <NextEmi row={next} className="mt-3 bg-slate-50 dark:bg-white/5" />

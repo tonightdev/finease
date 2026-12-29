@@ -12,6 +12,8 @@ export interface RealGrowth {
   /** Both in percent, over the whole period. */
   nominal: number;
   real: number;
+  /** How much prices went up in that time, in percent. */
+  prices: number;
 }
 
 /** Growth from one point to another, and what is left of it after inflation. */
@@ -24,10 +26,12 @@ export function realGrowth(
   const years = (live.time - start.time) / (365.25 * 24 * 60 * 60 * 1000);
   // Prices hardly move within a month.
   if (years < 1 / 13) return null;
+  const prices = (1 + inflation / 100) ** years;
   const growth = live.totals.netWorth / start.totals.netWorth;
   return {
     since: start.time,
     nominal: (growth - 1) * 100,
-    real: (growth / (1 + inflation / 100) ** years - 1) * 100,
+    real: (growth / prices - 1) * 100,
+    prices: (prices - 1) * 100,
   };
 }

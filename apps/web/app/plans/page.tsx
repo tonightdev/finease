@@ -19,6 +19,7 @@ import { NativeSelect } from "@/components/ui/NativeSelect";
 import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
 import { ListGrid, ListSkeleton } from "@/components/ui/ListCard";
+import { linkedTransfers } from "@/lib/linkedTransfers";
 import { useMoney } from "@/lib/useMoney";
 
 // Icons
@@ -69,7 +70,7 @@ import {
 import {
   fetchStrategy,
   addStrategyEntry,
-  updateStrategyEntry,
+  setStrategyEntries,
   removeStrategyEntry,
 } from "@/store/slices/strategiesSlice";
 
@@ -594,43 +595,18 @@ function PlansDirectoryPageContent() {
     }
   };
 
-  const syncLinkedStrategyTransfers = useCallback(
-    async (accountIds: string[], nextExpenses: YearlyExpense[]) => {
-      const entries = strategyCurrent?.entries || [];
-      const uniqueIds = Array.from(new Set(accountIds.filter(Boolean)));
-      for (const accId of uniqueIds) {
-        const existingEntry = entries.find(
-          (e) =>
-            e.type === "transfer" &&
-            (e.id === `yearly-transfer-${accId}` ||
-              (e.toAccountId === accId &&
-                e.id?.startsWith("yearly-transfer-"))),
-        );
-        if (!existingEntry) continue;
-
-        const monthlyPlan = Math.round(
-          nextExpenses
-            .filter((exp) => exp.accountId === accId)
-            .reduce(
-              (sum, exp) => sum + (Number(exp.yearlyAmount) || 0) / 12,
-              0,
-            ),
-        );
-
-        if (monthlyPlan <= 0) {
-          await dispatch(removeStrategyEntry(existingEntry.id)).unwrap();
-        } else if (String(monthlyPlan) !== existingEntry.amount) {
-          await dispatch(
-            updateStrategyEntry({
-              id: existingEntry.id,
-              data: { ...existingEntry, amount: String(monthlyPlan) },
-            }),
-          ).unwrap();
-        }
-      }
-    },
-    [strategyCurrent?.entries, dispatch],
-  );
+  /**
+   * The server saves the plan transfers that follow the bills together with the
+   * bill. This only shows the same amounts here, without asking again.
+   */
+  const showLinkedTransfers = (
+    accountIds: string[],
+    bills: YearlyExpense[],
+  ) => {
+    const entries = strategyCurrent?.entries ?? [];
+    const next = linkedTransfers(entries, bills, accountIds);
+    if (next !== entries) dispatch(setStrategyEntries(next));
+  };
 
   // Handlers
   const handleCreatePlan = async () => {
@@ -1496,21 +1472,20 @@ function PlansDirectoryPageContent() {
                 const nextExpenses = yearlyExpenses.map((exp) =>
                   exp.id === editingYearly.id ? updated : exp,
                 );
-                // The bill is saved; the server updates the plan by itself too.
-                await syncLinkedStrategyTransfers(
+                showLinkedTransfers(
                   [editingYearly.accountId, data.accountId],
                   nextExpenses,
-                ).catch(() => undefined);
+                );
                 toast.success("Yearly bill saved");
               } else {
                 const created = await dispatch(
                   createYearlyExpense(data),
                 ).unwrap();
                 const nextExpenses = [...yearlyExpenses, created];
-                await syncLinkedStrategyTransfers(
+                showLinkedTransfers(
                   [created.accountId || data.accountId],
                   nextExpenses,
-                ).catch(() => undefined);
+                );
                 toast.success("Yearly bill added");
               }
               setIsYearlyModalOpen(false);
@@ -1536,10 +1511,7 @@ function PlansDirectoryPageContent() {
                   const nextExpenses = yearlyExpenses.filter(
                     (exp) => exp.id !== yearlyToDelete,
                   );
-                  await syncLinkedStrategyTransfers(
-                    [deletedItem.accountId],
-                    nextExpenses,
-                  ).catch(() => undefined);
+                  showLinkedTransfers([deletedItem.accountId], nextExpenses);
                 }
                 toast.success("Yearly bill deleted");
                 setYearlyToDelete(null);

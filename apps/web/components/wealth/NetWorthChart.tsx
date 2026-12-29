@@ -52,6 +52,7 @@ export function NetWorthChart({
     >
       <BalanceChart
         rows={rows}
+        className="h-56 sm:h-64 lg:h-[21.5rem]"
         series={SERIES}
         label={`Net worth from ${formatDate(start.time)} to today`}
       />

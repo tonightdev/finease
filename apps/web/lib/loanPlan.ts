@@ -120,6 +120,27 @@ export function loanPlan(
   return payoff(left, loan.interestRate, loan.emi + (extra.monthly ?? 0));
 }
 
+/**
+ * EMIs of the whole loan and how many are left. Without a start date the total
+ * is an estimate from the original amount, the rate and the EMI of today.
+ */
+export function loanMonths(
+  loan: Loan & Pick<Account, "initialAmount">,
+  now: number,
+): { total: number; left: number; exact: boolean } | null {
+  const left = loanPlan(loan, now)?.months;
+  if (left === undefined) return null;
+  const original = Math.max(loan.initialAmount ?? 0, Math.abs(loan.balance));
+  const total = loan.loan?.fromStart
+    ? dueCount(fullRun(loan.loan, now))
+    : (payoff(original, loan.interestRate ?? 0, loan.emi ?? 0)?.months ?? left);
+  return {
+    total: Math.max(total, left),
+    left,
+    exact: !!loan.loan?.fromStart,
+  };
+}
+
 /** The next EMI that is not counted yet, and how it is divided. */
 export function nextEmi(
   loan: Pick<Account, "loan">,

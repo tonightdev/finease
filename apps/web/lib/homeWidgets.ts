@@ -2,7 +2,9 @@
 export const HOME_WIDGETS = [
   { id: "move", label: "Best move" },
   { id: "invest", label: "Safe to invest" },
-  { id: "milestone", label: "Next milestone" },
+  { id: "extra", label: "Pay a little more" },
+  { id: "future", label: "At this pace" },
+  { id: "wins", label: "Your wins" },
   { id: "progress", label: "Keep going" },
   { id: "split", label: "Wealth split" },
   { id: "month", label: "Monthly overview" },

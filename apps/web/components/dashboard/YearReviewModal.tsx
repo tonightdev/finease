@@ -37,9 +37,9 @@ export function YearReviewModal() {
 function Review({ onClose }: { onClose: () => void }) {
   // It can be opened from any page, also before Home was visited.
   useWealthData();
-  const { live, history, startDay } = useWealth();
+  const { live, steady, startDay } = useWealth();
   const year = reviewYear(live.time);
-  const review = yearReview(history, live, startDay, year);
+  const review = yearReview(steady, live, startDay, year);
   const title = `Your ${year}`;
   if (!review) {
     return (
