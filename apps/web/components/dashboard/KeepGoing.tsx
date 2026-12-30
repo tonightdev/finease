@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import type { LucideIcon } from "lucide-react";
-import { Check, Coffee, Flame, Landmark, PiggyBank } from "lucide-react";
+import { Coffee, Flame, Landmark, PiggyBank } from "lucide-react";
 import { duration, type LoanOutlook, type Streak } from "@/lib/motivation";
 import { useMoney } from "@/lib/useMoney";
 import { cn } from "@/lib/utils";
@@ -18,9 +18,6 @@ interface KeepGoingProps {
   onPulse: () => void;
   onRecap: () => void;
 }
-
-const monthName = (time: number) =>
-  new Date(time).toLocaleDateString("en-IN", { month: "short" });
 
 /** Four small figures that are nice to see move. */
 export function KeepGoing({
@@ -48,29 +45,7 @@ export function KeepGoing({
           value={streak.months === 1 ? "1 month" : `${streak.months} months`}
           onClick={onPulse}
         >
-          {streak.doneThisMonth ? (
-            <span className="flex gap-1">
-              {streak.recent.map(({ start, done }) => (
-                <span
-                  key={start}
-                  role="img"
-                  aria-label={`${monthName(start)}: ${done ? "updated" : "no update"}`}
-                  className={cn(
-                    "flex size-4 items-center justify-center rounded-full",
-                    done
-                      ? "bg-orange-600 text-white"
-                      : "bg-slate-200 dark:bg-white/15",
-                  )}
-                >
-                  {done && <Check aria-hidden className="size-3" />}
-                </span>
-              ))}
-            </span>
-          ) : streak.months > 0 ? (
-            "Update to keep it"
-          ) : (
-            "Update to start"
-          )}
+          {!streak.doneThisMonth && "Update now"}
         </Tile>
         <Tile
           icon={Coffee}
@@ -79,11 +54,7 @@ export function KeepGoing({
           value={perDay === null ? "Not known" : money.fit(perDay)}
           href={plan}
         >
-          {perDay === null
-            ? "Add your income"
-            : perDay > 0
-              ? "To spend on wants"
-              : "Plan is over income"}
+          {perDay === null ? "Add your income" : perDay <= 0 && "Over income"}
         </Tile>
         <Tile
           icon={PiggyBank}
@@ -92,11 +63,7 @@ export function KeepGoing({
           value={kept === null ? "Not known" : `${Math.round(kept)}%`}
           href={plan}
         >
-          {kept === null
-            ? "Add your income"
-            : kept >= 20
-              ? "Great, above 20%"
-              : "Aim for 20%"}
+          {kept === null ? "Add your income" : kept < 20 && "Aim for 20%"}
         </Tile>
         <Tile
           icon={Landmark}
@@ -113,15 +80,9 @@ export function KeepGoing({
           }
           href="/portfolio#loans"
         >
-          {loans.state === "none"
-            ? "Nothing to repay"
-            : loans.state === "falling"
-              ? "At your pace"
-              : loans.state === "planned"
-                ? "With your EMIs"
-                : loans.state === "stuck"
-                  ? "Loans not falling"
-                  : "Needs a month of data"}
+          {loans.state === "stuck"
+            ? "Not falling"
+            : loans.state === "unknown" && "Needs a month"}
         </Tile>
       </div>
     </Panel>
@@ -146,26 +107,30 @@ function Tile({
   children: ReactNode;
 }) {
   const className =
-    "flex min-w-0 cursor-pointer flex-col justify-center rounded-xl bg-slate-50 p-2.5 text-left transition-colors hover:bg-slate-100 dark:bg-white/5 dark:hover:bg-white/10";
+    "flex min-w-0 cursor-pointer items-center gap-2.5 rounded-xl bg-slate-50 px-2.5 py-2 text-left transition-colors hover:bg-slate-100 dark:bg-white/5 dark:hover:bg-white/10";
   const content = (
     <>
-      <span className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-        <span
-          aria-hidden
-          className={cn(
-            "flex size-6 shrink-0 items-center justify-center rounded-md",
-            TONES[tone],
-          )}
-        >
-          <Icon className="size-3.5" />
+      <span
+        aria-hidden
+        className={cn(
+          "flex size-7 shrink-0 items-center justify-center rounded-lg",
+          TONES[tone],
+        )}
+      >
+        <Icon className="size-4" />
+      </span>
+      <span className="min-w-0">
+        <span className="block text-base leading-tight font-bold tracking-tight whitespace-nowrap tabular-nums text-slate-900 dark:text-white">
+          {value}
         </span>
-        {label}
-      </span>
-      <span className="mt-1 text-base font-bold tracking-tight whitespace-nowrap tabular-nums text-slate-900 dark:text-white">
-        {value}
-      </span>
-      <span className="flex min-h-4 items-center text-xs text-slate-500 dark:text-slate-400">
-        {children}
+        <span className="block text-xs text-slate-500 dark:text-slate-400">
+          {label}
+        </span>
+        {children && (
+          <span className="block text-xs font-medium text-amber-700 dark:text-amber-400">
+            {children}
+          </span>
+        )}
       </span>
     </>
   );

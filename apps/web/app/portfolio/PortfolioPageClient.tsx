@@ -180,7 +180,7 @@ export default function PortfolioPageClient() {
             <div className="grid w-full grid-cols-3 gap-2 md:flex md:w-auto">
               <Button
                 size="sm"
-                className="px-3 max-[359px]:px-1 max-[359px]:[&_svg]:hidden"
+                className="px-3 max-[359px]:px-1 max-[359px]:text-xs max-[359px]:[&_svg]:hidden"
                 onClick={() => setIsAddInvestmentOpen(true)}
                 leftIcon={<Plus className="size-4" />}
               >
@@ -189,7 +189,7 @@ export default function PortfolioPageClient() {
               <Button
                 size="sm"
                 variant="secondary"
-                className="px-3 max-[359px]:px-1 max-[359px]:[&_svg]:hidden"
+                className="px-3 max-[359px]:px-1 max-[359px]:text-xs max-[359px]:[&_svg]:hidden"
                 onClick={() => setIsAddAssetOpen(true)}
                 leftIcon={<Plus className="size-4" />}
               >
@@ -198,7 +198,7 @@ export default function PortfolioPageClient() {
               <Button
                 size="sm"
                 variant="secondary"
-                className="px-3 max-[359px]:px-1 max-[359px]:[&_svg]:hidden"
+                className="px-3 max-[359px]:px-1 max-[359px]:text-xs max-[359px]:[&_svg]:hidden"
                 onClick={() => setIsAddLiabilityOpen(true)}
                 leftIcon={<Plus className="size-4" />}
               >
@@ -215,9 +215,9 @@ export default function PortfolioPageClient() {
                 setEditingAssetType(null);
                 setIsAssetTypeModalOpen(true);
               }}
-              className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-slate-100 px-3 text-[13px] font-semibold whitespace-nowrap text-primary transition-colors dark:bg-slate-800 dark:text-blue-400"
+              className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-slate-100 px-3 text-xs font-semibold whitespace-nowrap text-primary transition-colors dark:bg-slate-800 dark:text-blue-400"
             >
-              <Plus className="size-4" />
+              <Plus className="size-3.5" />
               Category
             </button>
             {(showAllAssetClasses ? assetTypes : assetTypes.slice(0, 5)).map(
@@ -226,9 +226,9 @@ export default function PortfolioPageClient() {
                   key={c.id || index}
                   className="relative group/cat shrink-0"
                 >
-                  <div className="flex items-center gap-2 pl-3 pr-10 h-10 whitespace-nowrap bg-white dark:bg-slate-900 rounded-xl border border-slate-100 dark:border-white/5 transition-all">
-                    <div className={`w-1.5 h-1.5 rounded-full ${c.color}`} />
-                    <span className="text-[13px] font-semibold text-slate-600 dark:text-slate-300">
+                  <div className="flex items-center gap-2 pl-3 pr-10 h-9 whitespace-nowrap bg-white dark:bg-slate-900 rounded-xl border border-slate-100 dark:border-white/5 transition-all">
+                    <div className={`size-1.5 rounded-full ${c.color}`} />
+                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                       {c.name}
                     </span>
                   </div>
@@ -238,9 +238,9 @@ export default function PortfolioPageClient() {
                       setIsAssetTypeModalOpen(true);
                     }}
                     aria-label={`Edit ${c.name}`}
-                    className="absolute top-1 right-1 size-8 inline-flex items-center justify-center rounded-lg z-10 hover:bg-primary/10"
+                    className="absolute top-0.5 right-0.5 size-8 inline-flex items-center justify-center rounded-lg z-10 hover:bg-primary/10"
                   >
-                    <Edit2 className="size-3 text-primary" />
+                    <Edit2 className="size-3.5 text-primary" />
                   </button>
                 </div>
               ),
@@ -248,15 +248,15 @@ export default function PortfolioPageClient() {
             {assetTypes.length > 5 && (
               <button
                 onClick={() => setShowAllAssetClasses(!showAllAssetClasses)}
-                className="flex-shrink-0 flex items-center gap-1.5 px-3 h-10 whitespace-nowrap rounded-xl bg-slate-50 dark:bg-slate-800/50 text-xs font-semibold text-slate-500 hover:text-primary transition-all border border-transparent hover:border-primary/20"
+                className="flex-shrink-0 flex items-center gap-1.5 px-3 h-9 whitespace-nowrap rounded-xl bg-slate-50 dark:bg-slate-800/50 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-primary transition-all border border-transparent hover:border-primary/20"
               >
                 {showAllAssetClasses
                   ? "Show fewer"
                   : `+${assetTypes.length - 5} more`}
                 {showAllAssetClasses ? (
-                  <ChevronUp className="w-3 h-3" />
+                  <ChevronUp className="size-3.5" />
                 ) : (
-                  <ChevronDown className="w-3 h-3" />
+                  <ChevronDown className="size-3.5" />
                 )}
               </button>
             )}
@@ -383,7 +383,7 @@ export default function PortfolioPageClient() {
                 title={debt.name}
                 subtitle={
                   next
-                    ? `Next EMI ${formatDate(dayDate(next.date))}`
+                    ? `EMI on ${formatDate(dayDate(next.date))}`
                     : "Left to repay"
                 }
                 badge={notCounted(debt)}

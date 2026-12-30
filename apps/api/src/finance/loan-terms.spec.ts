@@ -3,6 +3,7 @@ import type { ActivityLogService } from '../common/services/activity-log.service
 import type { FirebaseAdminService } from '../common/services/firebase-admin.service';
 import { FakeFirestore } from '../testing/fake-firestore';
 import { AccountsService, type AccountInput } from './accounts.service';
+import { StrategyService } from './strategy.service';
 import { TransactionsService } from './transactions.service';
 
 const setup = () => {
@@ -13,7 +14,12 @@ const setup = () => {
   const logActivity = jest.fn(() => Promise.resolve());
   const log = { logActivity } as unknown as ActivityLogService;
   const transactions = new TransactionsService(firebase, log);
-  const accounts = new AccountsService(firebase, transactions, log);
+  const accounts = new AccountsService(
+    firebase,
+    transactions,
+    log,
+    new StrategyService(firebase, log),
+  );
   const read = async () => (await accounts.findAll('u'))[0] as Account;
   const create = async (extra: AccountInput = {}) =>
     (

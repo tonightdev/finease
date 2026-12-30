@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import {
   Controller,
   Post,
@@ -13,6 +14,14 @@ import { AdminGuard } from '../common/guards/admin.guard';
 import { NotificationsService } from './notifications.service';
 import type { RequestWithUser } from '../common/interfaces/request.interface';
 import type { Request } from 'express';
+
+/** Takes equally long for every wrong value, so none can be guessed. */
+const sameSecret = (given: unknown, secret: string): boolean => {
+  const hash = (text: string) => createHash('sha256').update(text).digest();
+  return (
+    typeof given === 'string' && timingSafeEqual(hash(given), hash(secret))
+  );
+};
 
 @Controller('auth/notifications')
 export class NotificationsController {
@@ -74,7 +83,7 @@ export class NotificationsController {
     // With CRON_SECRET set, only its holder may run this. Without it, a Vercel
     // schedule still works, and the once-a-day limit prevents repeat sends.
     const isAuthorized = cronSecret
-      ? providedSecret === cronSecret
+      ? sameSecret(providedSecret, cronSecret)
       : req.headers['x-vercel-cron'] === '1' ||
         (process.env.NODE_ENV !== 'production' && isLocal);
 

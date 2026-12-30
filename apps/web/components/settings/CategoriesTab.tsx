@@ -237,7 +237,7 @@ export function CategoriesTab() {
               onClick={() => {
                 setFilterType(t);
               }}
-              className={`flex-1 sm:flex-none px-3 min-h-9 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+              className={`flex-1 sm:flex-none px-3 min-h-9 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
                 filterType === t
                   ? "bg-white dark:bg-slate-800 text-primary shadow-xs"
                   : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
@@ -253,7 +253,7 @@ export function CategoriesTab() {
             setEditingCategory(null);
             setIsCategoryModalOpen(true);
           }}
-          className="h-10 px-4 rounded-xl font-bold text-xs gap-2 shadow-xs"
+          className="h-10 px-4 rounded-xl font-semibold text-sm gap-2 shadow-xs"
         >
           <Plus size={14} /> Add category
         </Button>
@@ -285,7 +285,7 @@ export function CategoriesTab() {
                     className="size-2.5 rounded-full shadow-xs"
                     style={{ backgroundColor: group.color }}
                   />
-                  <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                  <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
                     {group.label}
                   </h3>
                   <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-white/5 text-slate-500 dark:text-slate-400">

@@ -13,7 +13,11 @@ export function PanelSelect<T extends string>({
   onChange: (value: T) => void;
 }) {
   return (
-    <span className="relative inline-flex shrink-0">
+    <span className="relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 text-xs font-semibold text-slate-700 focus-within:ring-2 focus-within:ring-primary/30 dark:bg-slate-800 dark:text-slate-200">
+      <span aria-hidden className="whitespace-nowrap">
+        {options.find((o) => o.value === value)?.label}
+      </span>
+      {/* Invisible on top: phones always show the text of a select larger. */}
       <select
         aria-label={label}
         value={value}
@@ -21,7 +25,7 @@ export function PanelSelect<T extends string>({
           const picked = options.find((o) => o.value === e.target.value);
           if (picked) onChange(picked.value);
         }}
-        className="h-8 cursor-pointer appearance-none rounded-lg bg-slate-100 pr-7 pl-2.5 text-[13px] font-semibold text-slate-700 focus-visible:ring-2 focus-visible:ring-primary/30 focus-visible:outline-none dark:bg-slate-800 dark:text-slate-200"
+        className="absolute inset-0 size-full cursor-pointer appearance-none opacity-0"
       >
         {options.map((option) => (
           <option key={option.value} value={option.value}>
@@ -31,7 +35,7 @@ export function PanelSelect<T extends string>({
       </select>
       <ChevronDown
         aria-hidden
-        className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-slate-500 dark:text-slate-400"
+        className="size-3.5 shrink-0 text-slate-500 dark:text-slate-400"
       />
     </span>
   );

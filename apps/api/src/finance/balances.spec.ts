@@ -5,6 +5,7 @@ import { FakeFirestore } from '../testing/fake-firestore';
 import { AccountsService } from './accounts.service';
 import { GoalService } from './goal.service';
 import { nextOccurrence } from './ledger';
+import { StrategyService } from './strategy.service';
 import { TransactionsService } from './transactions.service';
 
 const USER = 'user-1';
@@ -18,7 +19,12 @@ function setup() {
     logActivity: () => Promise.resolve(),
   } as unknown as ActivityLogService;
   const transactions = new TransactionsService(firebase, log);
-  const accounts = new AccountsService(firebase, transactions, log);
+  const accounts = new AccountsService(
+    firebase,
+    transactions,
+    log,
+    new StrategyService(firebase, log),
+  );
   const goals = new GoalService(firebase, log, transactions);
 
   const open = (data: Partial<Account>) =>

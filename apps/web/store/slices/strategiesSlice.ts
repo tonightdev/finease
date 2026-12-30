@@ -81,6 +81,13 @@ export const removeStrategyEntry = createAsyncThunk(
   },
 );
 
+/** Answers can overtake each other; an older plan never replaces a newer. */
+function showSaved(state: StrategyState, saved: BudgetStrategy) {
+  const shown = state.current?.updatedAt ?? "";
+  if ((saved.updatedAt ?? "") >= shown) state.current = saved;
+  state.lastFetched = Date.now();
+}
+
 export const strategiesSlice = createSlice({
   name: "strategies",
   initialState,
@@ -137,19 +144,22 @@ export const strategiesSlice = createSlice({
         state.lastFetched = Date.now();
       })
       .addCase(addStrategyEntry.fulfilled, (state, action) => {
-        state.current = action.payload;
-        state.lastFetched = Date.now();
+        showSaved(state, action.payload);
       })
       .addCase(updateStrategyEntry.fulfilled, (state, action) => {
-        state.current = action.payload;
-        state.lastFetched = Date.now();
+        showSaved(state, action.payload);
       })
       .addCase(removeStrategyEntry.fulfilled, (state, action) => {
-        state.current = action.payload;
-        state.lastFetched = Date.now();
+        showSaved(state, action.payload);
       })
       .addMatcher(
-        (action) => action.type === "accounts/update/fulfilled",
+        // A linked bill follows the EMI of its loan.
+        (action) =>
+          [
+            "accounts/update/fulfilled",
+            "accounts/addLoanChange/fulfilled",
+            "accounts/removeLoanChange/fulfilled",
+          ].includes(action.type),
         (state) => {
           state.lastFetched = null;
         },

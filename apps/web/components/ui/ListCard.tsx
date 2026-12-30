@@ -161,7 +161,7 @@ export function ListCard({
         {/* The figure moves below the name when the row is narrow. */}
         <div className="flex min-w-0 flex-1 flex-col @[15rem]:flex-row @[15rem]:items-center @[15rem]:gap-2.5">
           <div className="min-w-0 flex-1">
-            <h3 className="text-[13px] leading-snug font-semibold [overflow-wrap:anywhere] text-slate-900 dark:text-white">
+            <h3 className="text-sm leading-snug font-semibold [overflow-wrap:anywhere] text-slate-900 dark:text-white">
               {href ? (
                 <Link href={href} className={cover}>
                   <span className="line-clamp-2">{title}</span>
@@ -177,7 +177,7 @@ export function ListCard({
             {(subtitle || badge) && (
               <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
                 {subtitle && (
-                  <span className="max-w-full truncate max-[359px]:line-clamp-2 max-[359px]:whitespace-normal">
+                  <span className="max-w-full truncate max-[374px]:line-clamp-2 max-[374px]:whitespace-normal">
                     {subtitle}
                   </span>
                 )}

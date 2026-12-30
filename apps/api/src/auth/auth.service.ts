@@ -23,6 +23,9 @@ const MIN_PASSWORD_LENGTH = 8;
 /** bcrypt ignores everything after 72 bytes, so longer ones are refused. */
 const MAX_PASSWORD_BYTES = 72;
 
+/** Compared when an email is unknown, so the answer takes equally long. */
+const NO_PASSWORD = bcrypt.hashSync(randomUUID(), 10);
+
 /** Public name for a session, so the token itself never leaves the server. */
 const sessionId = (token: string): string =>
   createHash('sha256').update(token).digest('hex');
@@ -194,6 +197,7 @@ export class AuthService {
     }
     const userDoc = await this.findUserByEmail(email);
     if (!userDoc) {
+      await bcrypt.compare(password, NO_PASSWORD);
       throw new UnauthorizedException('Invalid credentials');
     }
 
@@ -251,6 +255,7 @@ export class AuthService {
 
     const userDoc = await this.findUserByEmail(email);
     if (!userDoc) {
+      await bcrypt.compare(currentPassword, NO_PASSWORD);
       throw new UnauthorizedException('Invalid credentials');
     }
 

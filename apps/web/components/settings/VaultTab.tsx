@@ -947,7 +947,7 @@ export function VaultTab() {
               <button
                 type="button"
                 onClick={() => setShowGenerator(!showGenerator)}
-                className="text-xs font-bold text-primary flex items-center gap-1 hover:underline active:scale-95 transition-transform cursor-pointer"
+                className="text-xs font-semibold text-primary flex items-center gap-1 hover:underline active:scale-95 transition-transform cursor-pointer"
               >
                 <Sparkles className="size-3" />
                 <span>{showGenerator ? "Hide" : "Suggest one"}</span>

@@ -296,6 +296,12 @@ export interface StrategyEntry {
   accountName: string;
   toAccountId?: string;
   toAccountName?: string;
+  /** Makes a monthly outflow a bill: the day of the month it is due. */
+  dueDay?: number | null;
+  /** The last month it was marked as paid, as "2026-12". */
+  paidFor?: string | null;
+  /** The loan this is the EMI of. The amount then follows the loan. */
+  loanId?: string | null;
 }
 
 export interface BudgetStrategy {

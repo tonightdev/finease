@@ -75,6 +75,51 @@ describe('API', () => {
     expect((await call(method, path)).status).toBe(401);
   });
 
+  it('sends safe headers with every answer', async () => {
+    const { headers } = await request(app.getHttpServer()).get(
+      '/finance/accounts',
+    );
+    expect(headers).toMatchObject({
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      'x-frame-options': 'DENY',
+    });
+    expect(headers).not.toHaveProperty('x-powered-by');
+  });
+
+  it('only accepts public addresses for notifications', async () => {
+    const { token } = await newUser();
+    const keys = { p256dh: 'a', auth: 'b' };
+    const add = async (endpoint: unknown) =>
+      (
+        await call('post', '/auth/notifications/subscribe', {
+          token,
+          body: { endpoint, keys },
+        })
+      ).status;
+    for (const wrong of [
+      'http://push.example.com/a',
+      'https://localhost/a',
+      'https://127.0.0.1/a',
+      'https://[::1]/a',
+      'https://2130706433/a',
+      'https://metadata.google.internal/a',
+      'https://push.example.com:8443/a',
+      'nope',
+      5,
+    ]) {
+      expect(await add(wrong)).toBe(400);
+    }
+    for (const right of [
+      'https://fcm.googleapis.com/fcm/send/abc',
+      'https://web.push.apple.com/abc',
+      'https://updates.push.services.mozilla.com/wpush/v2/abc',
+      'https://wns2-by3p.notify.windows.com/w/?token=abc',
+    ]) {
+      expect(await add(right)).toBe(201);
+    }
+  });
+
   it('no longer serves the open analytics route', async () => {
     const { uid } = await newUser();
     expect((await call('get', `/analytics/dashboard/${uid}`)).status).toBe(404);
@@ -528,6 +573,100 @@ describe('API', () => {
       });
       expect(res.body).toMatchObject({ name: 'Policy 2', userId: uid });
     });
+  });
+
+  it('keeps bills in the plan and follows the EMI of a linked loan', async () => {
+    const { token } = await newUser();
+    const other = await newUser();
+    const post = (path: string, body: object, as = token) =>
+      call('post', path, { token: as, body });
+    const put = (id: string, body: object, as = token) =>
+      call('put', `/finance/strategy/entries/${id}`, { token: as, body });
+    const entry = async (id: string) => {
+      const { body } = await call('get', '/finance/strategy', { token });
+      return (body.entries as Record<string, unknown>[]).find(
+        (e) => e.id === id,
+      );
+    };
+    const bill = {
+      id: 'rent',
+      type: 'outflow',
+      amount: '20000',
+      isMonthly: true,
+      description: 'Rent',
+      accountId: 'a',
+      accountName: 'HDFC',
+    };
+    // Entries without a due day are stored exactly as before.
+    await post('/finance/strategy/entries', bill);
+    expect(await entry('rent')).toEqual(bill);
+
+    // Fields that are not known are left out, wrong values are refused.
+    expect((await put('rent', { dueDay: 5, isAdmin: true })).status).toBe(200);
+    expect(await entry('rent')).toEqual({ ...bill, dueDay: 5 });
+    for (const wrong of [
+      { dueDay: 0 },
+      { dueDay: 32 },
+      { dueDay: 1.5 },
+      { paidFor: '2026-13' },
+      { paidFor: 5 },
+      { type: 'other' },
+      { description: { a: 1 } },
+      { amount: -1 },
+      { loanId: 'nothing' },
+    ]) {
+      expect((await put('rent', wrong)).status).toBe(400);
+    }
+    await put('rent', { paidFor: '2026-12' });
+    expect(await entry('rent')).toMatchObject({ paidFor: '2026-12' });
+    await put('rent', { description: 'Home rent' });
+    expect(await entry('rent')).toMatchObject({
+      dueDay: 5,
+      paidFor: '2026-12',
+    });
+    // Only money that goes out each month is a bill.
+    await put('rent', { isMonthly: false });
+    expect(await entry('rent')).toEqual({
+      ...bill,
+      description: 'Home rent',
+      isMonthly: false,
+    });
+
+    const loan = {
+      name: 'Home loan',
+      type: 'debt',
+      balance: -1000000,
+      interestRate: 9,
+      emi: 12000,
+      emiDay: 7,
+    };
+    const mine = (await post('/finance/accounts', loan)).body.id as string;
+    const theirs = (await post('/finance/accounts', loan, other.token)).body
+      .id as string;
+    await post('/finance/strategy/entries', { ...bill, id: 'emi' });
+    expect((await put('emi', { loanId: theirs })).status).toBe(400);
+    expect((await put('emi', { loanId: mine })).status).toBe(200);
+    const linked = { loanId: mine, amount: '12000', dueDay: 7 };
+    expect(await entry('emi')).toMatchObject(linked);
+    // The amount cannot be changed here while the loan decides it.
+    await put('emi', { amount: '1', dueDay: 1, description: 'EMI' });
+    expect(await entry('emi')).toMatchObject({ ...linked, description: 'EMI' });
+    const change = await call('put', `/finance/accounts/${mine}`, {
+      token,
+      body: { emi: 15000, emiDay: 9 },
+    });
+    expect(change.status).toBe(200);
+    expect(await entry('emi')).toMatchObject({ amount: '15000', dueDay: 9 });
+    // A loan is linked once, so its EMI is never counted twice.
+    await post('/finance/strategy/entries', {
+      ...bill,
+      id: 'emi2',
+      loanId: mine,
+    });
+    expect((await entry('emi'))?.loanId).toBeNull();
+    expect(await entry('emi2')).toMatchObject({ amount: '15000', dueDay: 9 });
+    await put('emi2', { loanId: null, amount: '16000' });
+    expect(await entry('emi2')).toMatchObject({ amount: '16000', dueDay: 9 });
   });
 
   it('keeps the plan transfer right when yearly bills change', async () => {

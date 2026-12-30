@@ -145,7 +145,7 @@ export function ProfileTab() {
         <Button
           onClick={handleUpdateProfile}
           disabled={isUpdating || !hasChanges}
-          className="w-full sm:w-auto px-8 h-10 rounded-xl font-bold shadow-lg shadow-primary/20 text-xs disabled:opacity-50 disabled:shadow-none"
+          className="w-full sm:w-auto px-8 h-10 rounded-xl font-semibold shadow-lg shadow-primary/20 text-sm disabled:opacity-50 disabled:shadow-none"
         >
           {isUpdating ? "Saving..." : "Save changes"}
         </Button>

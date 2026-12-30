@@ -21,6 +21,7 @@ import { monthlyPace, recentWins } from "@/lib/insights";
 import { coverChecks } from "@/lib/insurance";
 import { billTotal, safeToInvest } from "@/lib/safeToInvest";
 import { upcomingItems } from "@/lib/upcoming";
+import { billsAhead, monthlyBills } from "@/lib/monthlyBills";
 import { useMoney } from "@/lib/useMoney";
 import { useWealth } from "@/lib/useWealth";
 import { useWealthData } from "@/lib/useWealthData";
@@ -99,6 +100,19 @@ export default function Home() {
   const upcoming = useMemo(
     () => upcomingItems(expiries, yearly, now, 60, lendings),
     [expiries, yearly, now, lendings],
+  );
+  const entries = useSelector(
+    (state: RootState) => state.strategies.current?.entries,
+  );
+  // Only for the list: monthly bills are already part of the monthly needs
+  // that "Safe to invest" and the tips keep aside.
+  const ahead = useMemo(
+    () =>
+      [
+        ...upcoming,
+        ...billsAhead(monthlyBills(entries ?? [], allAccounts, now)),
+      ].sort((a, b) => a.days - b.days),
+    [upcoming, entries, allAccounts, now],
   );
   const urgent = useMemo(
     () => upcomingItems(expiries, [], now, 3).filter((i) => i.days >= 0),
@@ -188,7 +202,7 @@ export default function Home() {
     split: () => <WealthSplit live={live} onOpen={setBreakdown} />,
     month: () => <MonthlyOverview plan={plan} />,
     health: () => <FinancialHealth results={health} />,
-    upcoming: () => <ComingUp items={upcoming} cash={live.totals.cash} />,
+    upcoming: () => <ComingUp items={ahead} cash={live.totals.cash} />,
   };
 
   if (loading && allAccounts.length === 0) {

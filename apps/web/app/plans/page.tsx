@@ -89,12 +89,21 @@ import { monthlyPlan } from "@/lib/plan";
 import { goalMonthly } from "@/lib/goals";
 import { CoverPanel } from "@/components/expiries/CoverPanel";
 import { LendingTab } from "@/components/lendings/LendingTab";
+import { MonthlyTab } from "@/components/planning/MonthlyTab";
+import { fetchCategories } from "@/store/slices/categoriesSlice";
 import { ExpiryCountdown } from "@/components/expiries/ExpiryCountdown";
 
-type TabType = "Expiries" | "Yearly" | "Goals" | "Lent" | "Simulations";
+type TabType =
+  | "Expiries"
+  | "Monthly"
+  | "Yearly"
+  | "Goals"
+  | "Lent"
+  | "Simulations";
 
 const PLAN_TABS: TabType[] = [
   "Expiries",
+  "Monthly",
   "Yearly",
   "Goals",
   "Lent",
@@ -176,6 +185,7 @@ function PlansDirectoryPageContent() {
   const [isGoalModalOpen, setIsGoalModalOpen] = useState(false);
   const [isTopUpModalOpen, setIsTopUpModalOpen] = useState(false);
   const [isAddingLending, setIsAddingLending] = useState(false);
+  const [isAddingMonthly, setIsAddingMonthly] = useState(false);
   const [isExpiryModalOpen, setIsExpiryModalOpen] = useState(false);
   const [isYearlyModalOpen, setIsYearlyModalOpen] = useState(false);
 
@@ -238,6 +248,7 @@ function PlansDirectoryPageContent() {
     void dispatch(fetchTransactions());
     void dispatch(fetchStrategy());
     void dispatch(fetchLendings());
+    void dispatch(fetchCategories());
   }, [dispatch]);
 
   useEffect(() => {
@@ -699,13 +710,15 @@ function PlansDirectoryPageContent() {
               ? totalRequiredMonthly > 0
                 ? `Save ${formatCurrency(Math.round(totalRequiredMonthly))} a month to reach your goals`
                 : "What you are saving for"
-              : activeTab === "Yearly"
-                ? `Set aside ${formatCurrency(Math.round(totalYearlyBurden))} a month for your yearly bills`
-                : activeTab === "Expiries"
-                  ? "Policies and documents to renew"
-                  : activeTab === "Lent"
-                    ? "Money between you and others"
-                    : "Try out a big expense before you spend"
+              : activeTab === "Monthly"
+                ? "Bills you pay every month"
+                : activeTab === "Yearly"
+                  ? `Set aside ${formatCurrency(Math.round(totalYearlyBurden))} a month for your yearly bills`
+                  : activeTab === "Expiries"
+                    ? "Policies and documents to renew"
+                    : activeTab === "Lent"
+                      ? "Money between you and others"
+                      : "Try out a big expense before you spend"
           }
           className="space-y-2"
         >
@@ -721,7 +734,7 @@ function PlansDirectoryPageContent() {
                   type="button"
                   variant="ghost"
                   onClick={() => handleTabChange(tab)}
-                  className={`flex-1 sm:flex-none shrink-0 px-2 sm:px-4 h-full rounded-lg text-[13px] font-semibold tracking-normal transition-all ${
+                  className={`flex-1 sm:flex-none shrink-0 px-2 sm:px-4 h-full rounded-lg text-sm font-semibold tracking-normal transition-all ${
                     activeTab === tab
                       ? "bg-white dark:bg-slate-800 text-primary shadow-sm"
                       : "text-slate-500 hover:text-slate-900 dark:hover:text-white"
@@ -786,6 +799,16 @@ function PlansDirectoryPageContent() {
                   leftIcon={<Plus className="w-3.5 h-3.5" />}
                 >
                   Add entry
+                </Button>
+              )}
+              {activeTab === "Monthly" && (
+                <Button
+                  onClick={() => setIsAddingMonthly(true)}
+                  size="sm"
+                  className="w-full sm:w-auto"
+                  leftIcon={<Plus className="w-3.5 h-3.5" />}
+                >
+                  Add monthly bill
                 </Button>
               )}
               {activeTab === "Yearly" && (
@@ -964,6 +987,14 @@ function PlansDirectoryPageContent() {
               />
             </div>
           )}
+          {activeTab === "Monthly" && (
+            <div key="monthly" className="animate-in fade-in duration-150">
+              <MonthlyTab
+                adding={isAddingMonthly}
+                onAdded={() => setIsAddingMonthly(false)}
+              />
+            </div>
+          )}
           {activeTab === "Yearly" && (
             <div key="yearly" className="animate-in fade-in duration-150">
               <div className="space-y-3">
@@ -977,7 +1008,7 @@ function PlansDirectoryPageContent() {
                         <button
                           type="button"
                           onClick={() => setYearlyAccountFilter("all")}
-                          className={`flex items-center gap-1.5 px-2.5 sm:px-3 min-h-8 whitespace-nowrap rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
+                          className={`flex items-center gap-1.5 px-2.5 sm:px-3 min-h-8 whitespace-nowrap rounded-xl text-xs font-semibold transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
                             effectiveAccountFilter === "all"
                               ? "bg-primary text-white shadow-xs shadow-primary/20"
                               : "bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
@@ -1015,7 +1046,7 @@ function PlansDirectoryPageContent() {
                                   : group.accountId,
                               );
                             }}
-                            className={`flex items-center gap-1.5 px-2.5 sm:px-3 min-h-8 whitespace-nowrap rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
+                            className={`flex items-center gap-1.5 px-2.5 sm:px-3 min-h-8 whitespace-nowrap rounded-xl text-xs font-semibold transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
                               isSelected
                                 ? "bg-primary text-white shadow-xs shadow-primary/20"
                                 : "bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
@@ -1066,7 +1097,7 @@ function PlansDirectoryPageContent() {
                             key={m.value}
                             type="button"
                             onClick={() => handleYearlyMonthClick(m.value)}
-                            className={`flex items-center gap-1 px-2.5 min-h-8 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
+                            className={`flex items-center gap-1 px-2.5 min-h-8 rounded-xl text-xs font-semibold transition-all shrink-0 cursor-pointer select-none active:scale-95 ${
                               isSelected
                                 ? "bg-primary text-white shadow-xs shadow-primary/20"
                                 : "bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
@@ -1090,7 +1121,7 @@ function PlansDirectoryPageContent() {
                     </div>
 
                     {selectedYearlyMonths.length === 0 && (
-                      <p className="text-xs font-medium text-slate-400 px-1">
+                      <p className="text-xs font-medium text-slate-500 dark:text-slate-400 px-1">
                         Tap one month, or two for a range.
                       </p>
                     )}
@@ -1200,7 +1231,7 @@ function PlansDirectoryPageContent() {
                                 <div className="size-7 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0 border border-primary/10">
                                   <Wallet className="size-3.5" />
                                 </div>
-                                <h3 className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                                   {group.name}
                                 </h3>
                                 {selectedYearlyMonths.length > 0 &&
@@ -1211,7 +1242,7 @@ function PlansDirectoryPageContent() {
                                 )}
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
-                                <span className="text-xs tabular-nums font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-lg">
+                                <span className="text-xs tabular-nums font-semibold text-primary bg-primary/10 px-2 py-0.5 rounded-lg">
                                   {formatCurrency(
                                     Math.round(group.monthlyPlan),
                                   )}

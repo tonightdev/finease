@@ -73,8 +73,8 @@ export function GrowthPanel({
       className="lg:col-span-2"
       info="Move the sliders to try different plans. It starts from your investments today. Real growth goes up and down, so this is an example, not a promise."
     >
-      <div className="grid gap-5 lg:grid-cols-2 lg:gap-8">
-        <div className="space-y-3">
+      <div className="grid gap-3 lg:grid-cols-2 lg:gap-8">
+        <div className="space-y-1">
           {sliders.map((s) => (
             <label key={s.label} className="block">
               <span className="flex items-baseline justify-between gap-3 text-[13px] text-slate-600 dark:text-slate-300">
@@ -92,7 +92,7 @@ export function GrowthPanel({
                 value={s.value}
                 onChange={(e) => s.onChange(Number(e.target.value))}
                 style={sliderStyle(((s.value - s.min) / (s.max - s.min)) * 100)}
-                className="slider mt-1"
+                className="slider"
               />
             </label>
           ))}

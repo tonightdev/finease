@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarDays, HandCoins, ShieldAlert } from "lucide-react";
+import { CalendarDays, HandCoins, Repeat, ShieldAlert } from "lucide-react";
 import { useMoney } from "@/lib/useMoney";
 import { billTotal } from "@/lib/safeToInvest";
 import type { UpcomingItem } from "@/lib/upcoming";
@@ -23,7 +23,7 @@ export function ComingUp({
   return (
     <Panel
       title="Coming up"
-      info="Renewals, yearly bills and money between people in the next 60 days, compared with your cash and bank balance."
+      info="Renewals, yearly bills and money between people in the next 60 days, and each monthly bill once, compared with your cash and bank balance."
       action={<PanelLink href="/plans?tab=Expiries">Expiries</PanelLink>}
     >
       {items.length === 0 ? (
@@ -35,6 +35,7 @@ export function ComingUp({
               const urgent =
                 item.days < 0 || (item.days <= 3 && item.when !== "This month");
               const bill = item.href.includes("Yearly");
+              const monthly = item.href.includes("Monthly");
               return (
                 <ListRow
                   key={item.id}
@@ -42,18 +43,22 @@ export function ComingUp({
                   icon={
                     item.href.includes("Lent")
                       ? HandCoins
-                      : bill
-                        ? CalendarDays
-                        : ShieldAlert
+                      : monthly
+                        ? Repeat
+                        : bill
+                          ? CalendarDays
+                          : ShieldAlert
                   }
                   tone={
                     item.incoming
                       ? "green"
                       : urgent
                         ? "rose"
-                        : bill
-                          ? "violet"
-                          : "amber"
+                        : monthly
+                          ? "blue"
+                          : bill
+                            ? "violet"
+                            : "amber"
                   }
                   title={item.title}
                   subtitle={

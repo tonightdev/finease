@@ -17,6 +17,7 @@ import {
   MonthlyDebrief,
 } from '@repo/types';
 import { TransactionsService } from './transactions.service';
+import { StrategyService } from './strategy.service';
 import { ActivityLogService } from '../common/services/activity-log.service';
 import { parseAmount, parseDate, parseText, pick } from '../common/validation';
 import { isLiability, signedBalance } from './ledger';
@@ -78,10 +79,27 @@ export class AccountsService {
     private readonly firebaseAdmin: FirebaseAdminService,
     private readonly transactionsService: TransactionsService,
     private readonly activityLogService: ActivityLogService,
+    private readonly strategyService: StrategyService,
   ) {}
 
   private get collection() {
     return this.firebaseAdmin.getFirestore().collection(this.collectionName);
+  }
+
+  /** Keeps the plan in Strategies right when the EMI or its day changed. */
+  private async planFollows(before: Account, after: Account): Promise<void> {
+    if (
+      after.type !== 'debt' ||
+      (before.emi === after.emi && before.emiDay === after.emiDay)
+    ) {
+      return;
+    }
+    try {
+      await this.strategyService.followLoan(after);
+    } catch (error) {
+      // The loan itself is saved, so its change must not be reported as failed.
+      this.logger.error(`Could not update the plan for ${after.id}`, error);
+    }
   }
 
   async findAll(userId: string): Promise<Account[]> {
@@ -112,6 +130,7 @@ export class AccountsService {
           return { loan, updated: patch && { ...loan, ...patch } };
         });
       if (!updated) return loan;
+      await this.planFollows(loan, updated);
       await this.activityLogService.logActivity({
         userId: loan.userId,
         action: 'update',
@@ -156,6 +175,7 @@ export class AccountsService {
         transaction.update(ref, patch);
         return { before, after: { ...before, ...patch } };
       });
+    await this.planFollows(before, after);
     await this.activityLogService.logActivity({
       userId,
       action: 'update',
@@ -498,11 +518,14 @@ export class AccountsService {
 
     const changes = { ...updateData, lastSyncedAt: new Date().toISOString() };
     await this.collection.doc(id).update(changes);
-    const recalculated =
+    const saved = { ...currentAccount, ...changes };
+    const [recalculated] = await Promise.all([
       type === 'debt' || type === 'investment' || balanceChanged
-        ? await this.transactionsService.recalculateBalances(id)
-        : undefined;
-    const updatedAccount = recalculated ?? { ...currentAccount, ...changes };
+        ? this.transactionsService.recalculateBalances(id)
+        : undefined,
+      this.planFollows(currentAccount, saved),
+    ]);
+    const updatedAccount = recalculated ?? saved;
 
     // Log activity
     await this.activityLogService.logActivity({

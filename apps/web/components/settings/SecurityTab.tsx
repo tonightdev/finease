@@ -360,7 +360,7 @@ export function SecurityTab() {
                 <button
                   type="button"
                   onClick={() => setSetupPin("")}
-                  className="min-h-8 px-3 text-xs font-bold text-slate-400 hover:text-rose-500 transition-colors cursor-pointer"
+                  className="min-h-8 px-3 text-xs font-semibold text-slate-400 hover:text-rose-500 transition-colors cursor-pointer"
                 >
                   Clear
                 </button>

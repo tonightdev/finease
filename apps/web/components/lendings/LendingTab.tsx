@@ -120,7 +120,7 @@ export function LendingTab({
               icon={lent ? ArrowUpRight : ArrowDownLeft}
               tone={lent ? "blue" : "amber"}
               title={l.person}
-              subtitle={`${lent ? "You lent" : "You borrowed"} · ${formatDate(l.date)}`}
+              subtitle={`${lent ? "Lent" : "Borrowed"} · ${formatDate(l.date)}`}
               value={money.fit(left > 0 ? left : l.amount)}
               note={
                 left > 0 && l.returned > 0

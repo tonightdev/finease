@@ -185,7 +185,7 @@ function Targets({
         return (
           <li
             key={key}
-            className="min-w-0 rounded-xl bg-slate-50 p-3 dark:bg-white/5"
+            className="min-w-0 rounded-xl bg-slate-50 px-3 py-2.5 dark:bg-white/5"
           >
             <div className="flex items-center gap-2">
               <span
@@ -211,7 +211,7 @@ function Targets({
             </div>
             <div
               aria-hidden
-              className="mt-2.5 h-2 overflow-hidden rounded-full bg-[var(--chart-grid)]"
+              className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--chart-grid)]"
             >
               <div
                 className="h-full rounded-full transition-[width] duration-300"
@@ -221,24 +221,17 @@ function Targets({
                 }}
               />
             </div>
-            <dl className="mt-2 flex justify-between gap-3">
-              <div>
-                <dt className="text-xs text-slate-500 dark:text-slate-400">
-                  {saving ? "You save" : "You spend"}
-                </dt>
-                <dd className="text-[15px] font-bold whitespace-nowrap tabular-nums text-slate-900 dark:text-white">
+            <p className="mt-1.5 flex flex-wrap justify-between gap-x-3 text-xs whitespace-nowrap tabular-nums text-slate-500 dark:text-slate-400">
+              <span>
+                <b className="text-[13px] text-slate-900 dark:text-white">
                   {money.fit(total)}
-                </dd>
-              </div>
-              <div className="text-right">
-                <dt className="text-xs whitespace-nowrap text-slate-500 dark:text-slate-400">
-                  {saving ? "Aim for" : "Limit"} {target}%
-                </dt>
-                <dd className="text-[15px] font-bold whitespace-nowrap tabular-nums text-slate-900 dark:text-white">
-                  {income > 0 ? money.fit(should) : "Add income"}
-                </dd>
-              </div>
-            </dl>
+                </b>
+                {income > 0 && ` of ${money.fit(should)}`}
+              </span>
+              <span>
+                {saving ? "Aim for" : "Limit"} {target}%
+              </span>
+            </p>
           </li>
         );
       })}

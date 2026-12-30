@@ -10,6 +10,7 @@ import {
   BarChart3,
   Bell,
   CalendarDays,
+  Repeat,
   ChartPie,
   Download,
   Eye,
@@ -169,6 +170,12 @@ export function CommandPalette() {
       ),
       go("Strategies", "Your monthly money plan", Target, "/strategies"),
       go("Expiries", "What needs renewing", Bell, "/plans?tab=Expiries"),
+      go(
+        "Monthly bills",
+        "What is due this month",
+        Repeat,
+        "/plans?tab=Monthly",
+      ),
       go(
         "Yearly bills",
         "What to set aside each month",

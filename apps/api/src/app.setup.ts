@@ -1,6 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import type { NextFunction, Request, Response } from 'express';
 import { BodyPipe } from './common/body.pipe';
 import { DatabaseErrorFilter } from './common/database';
 
@@ -9,6 +10,17 @@ export function configureApp(app: INestApplication): void {
   const { httpAdapter } = app.get(HttpAdapterHost);
   app.useGlobalFilters(new DatabaseErrorFilter(httpAdapter));
   app.useGlobalPipes(new BodyPipe());
+
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.removeHeader('X-Powered-By');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+    // Answers hold personal figures, so no browser or proxy may keep them.
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
 
   const allowedOrigins = process.env.FRONTEND_URL
     ? process.env.FRONTEND_URL.split(',').map((origin) => origin.trim())

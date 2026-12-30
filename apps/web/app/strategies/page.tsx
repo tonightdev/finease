@@ -62,6 +62,7 @@ import {
   SelectValue,
 } from "@/components/ui/Select";
 import { budgetCategories } from "@/lib/budget";
+import { ordinal } from "@/lib/monthlyBills";
 import { cn, formatCurrency } from "@/lib/utils";
 import { PLAN_COLORS, sliderStyle } from "@/lib/colors";
 import { useMoney } from "@/lib/useMoney";
@@ -328,7 +329,6 @@ export default function StrategiesPage() {
       await dispatch(
         saveStrategy({
           protocol,
-          entries,
         }),
       ).unwrap();
 
@@ -942,7 +942,7 @@ export default function StrategiesPage() {
                 onClick={() =>
                   setNewEntry({ ...newEntry, type: "income", categoryId: "" })
                 }
-                className={`flex-1 min-h-10 lg:min-h-9 whitespace-nowrap rounded-xl font-bold text-xs transition-all ${
+                className={`flex-1 min-h-10 lg:min-h-9 whitespace-nowrap rounded-xl font-semibold text-sm transition-all ${
                   newEntry.type === "income"
                     ? "bg-white dark:bg-slate-700 text-primary shadow-sm ring-1 ring-black/5 dark:ring-white/10"
                     : "text-slate-500 dark:text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
@@ -954,7 +954,7 @@ export default function StrategiesPage() {
                 onClick={() =>
                   setNewEntry({ ...newEntry, type: "outflow", categoryId: "" })
                 }
-                className={`flex-1 min-h-10 lg:min-h-9 whitespace-nowrap rounded-xl font-bold text-xs transition-all ${
+                className={`flex-1 min-h-10 lg:min-h-9 whitespace-nowrap rounded-xl font-semibold text-sm transition-all ${
                   newEntry.type === "outflow"
                     ? "bg-white dark:bg-slate-700 text-primary shadow-sm ring-1 ring-black/5 dark:ring-white/10"
                     : "text-slate-500 dark:text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
@@ -966,7 +966,7 @@ export default function StrategiesPage() {
                 onClick={() =>
                   setNewEntry({ ...newEntry, type: "transfer", categoryId: "" })
                 }
-                className={`flex-1 min-h-10 lg:min-h-9 whitespace-nowrap rounded-xl font-bold text-xs transition-all ${
+                className={`flex-1 min-h-10 lg:min-h-9 whitespace-nowrap rounded-xl font-semibold text-sm transition-all ${
                   newEntry.type === "transfer"
                     ? "bg-white dark:bg-slate-700 text-primary shadow-sm ring-1 ring-black/5 dark:ring-white/10"
                     : "text-slate-500 dark:text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
@@ -995,7 +995,7 @@ export default function StrategiesPage() {
                       onClick={() =>
                         setNewEntry({ ...newEntry, isMonthly: true })
                       }
-                      className={`min-h-8 px-2.5 text-xs font-bold rounded-lg transition-all ${newEntry.isMonthly ? "bg-white dark:bg-slate-700 text-primary shadow-sm" : "text-slate-500"}`}
+                      className={`min-h-8 px-2.5 text-xs font-semibold rounded-lg transition-all ${newEntry.isMonthly ? "bg-white dark:bg-slate-700 text-primary shadow-sm" : "text-slate-500"}`}
                     >
                       Monthly
                     </button>
@@ -1003,7 +1003,7 @@ export default function StrategiesPage() {
                       onClick={() =>
                         setNewEntry({ ...newEntry, isMonthly: false })
                       }
-                      className={`min-h-8 px-2.5 text-xs font-bold rounded-lg transition-all ${!newEntry.isMonthly ? "bg-white dark:bg-slate-700 text-primary shadow-sm" : "text-slate-500"}`}
+                      className={`min-h-8 px-2.5 text-xs font-semibold rounded-lg transition-all ${!newEntry.isMonthly ? "bg-white dark:bg-slate-700 text-primary shadow-sm" : "text-slate-500"}`}
                     >
                       Yearly
                     </button>
@@ -1135,7 +1135,7 @@ export default function StrategiesPage() {
               <Button
                 onClick={handleAddEntry}
                 disabled={isSavingEntry}
-                className="w-full h-9 rounded-xl font-bold text-xs mt-0.5 gap-2"
+                className="w-full h-10 rounded-xl font-semibold text-sm mt-0.5 gap-2"
               >
                 {isSavingEntry ? (
                   <>
@@ -1169,7 +1169,7 @@ export default function StrategiesPage() {
                       isMonthly: true,
                     });
                   }}
-                  className="w-full h-8 text-xs font-bold text-slate-500 dark:text-slate-400 mt-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  className="w-full h-9 text-sm font-semibold text-slate-500 dark:text-slate-400 mt-1 hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
                   Cancel
                 </Button>
@@ -1180,7 +1180,7 @@ export default function StrategiesPage() {
               <div className="pt-3 border-t border-slate-100 dark:border-white/5 space-y-2.5">
                 <div className="flex flex-col gap-2 px-0.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                    <span className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
                       <span>Your entries</span>
                       <span className="px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-xs tabular-nums font-bold text-slate-500">
                         {filteredEntries.length}
@@ -1204,7 +1204,7 @@ export default function StrategiesPage() {
                           setSelectedDeductFilter("all");
                           setSelectedCategoryFilter("all");
                         }}
-                        className="min-h-8 px-1 text-xs font-bold whitespace-nowrap text-primary hover:underline transition-all cursor-pointer"
+                        className="min-h-8 px-1 text-xs font-semibold whitespace-nowrap text-primary hover:underline transition-all cursor-pointer"
                       >
                         Clear filters
                       </button>
@@ -1265,7 +1265,7 @@ export default function StrategiesPage() {
                             haptics.tick();
                             setSelectedCategoryFilter(cat.value);
                           }}
-                          className={`px-2 sm:px-2.5 min-h-8 whitespace-nowrap rounded-lg text-xs font-semibold shrink-0 transition-all flex items-center gap-1 cursor-pointer ${
+                          className={`px-2 min-h-8 whitespace-nowrap rounded-lg text-xs font-semibold shrink-0 transition-all flex items-center gap-1 cursor-pointer ${
                             isSelected
                               ? "bg-primary text-white"
                               : "bg-slate-100 dark:bg-white/5 text-slate-500 hover:text-slate-900 dark:hover:text-white border border-slate-200/60 dark:border-white/5"
@@ -1302,14 +1302,17 @@ export default function StrategiesPage() {
                           setSelectedDeductFilter(val);
                         }}
                       >
-                        <SelectTrigger className="h-8 text-xs font-bold bg-slate-50/80 dark:bg-slate-800/60 border-slate-200/80 dark:border-white/10 rounded-xl px-2.5 py-0 shadow-none">
+                        <SelectTrigger className="h-9 text-xs font-semibold bg-slate-50/80 dark:bg-slate-800/60 border-slate-200/80 dark:border-white/10 rounded-xl px-2.5 py-0 shadow-none">
                           <div className="flex items-center gap-1.5 truncate">
                             <Filter className="size-3 text-slate-500 dark:text-slate-400 shrink-0" />
                             <SelectValue placeholder="Filter by account" />
                           </div>
                         </SelectTrigger>
                         <SelectContent className="max-h-56">
-                          <SelectItem value="all" className="text-xs font-bold">
+                          <SelectItem
+                            value="all"
+                            className="text-xs font-semibold"
+                          >
                             All accounts ({entries.length})
                           </SelectItem>
                           {deductAccountOptions.map((acc) => {
@@ -1320,7 +1323,7 @@ export default function StrategiesPage() {
                               <SelectItem
                                 key={acc.id}
                                 value={acc.id}
-                                className="text-xs"
+                                className="text-[13px]"
                               >
                                 {acc.name} ({count})
                               </SelectItem>
@@ -1354,7 +1357,7 @@ export default function StrategiesPage() {
                           setSelectedDeductFilter("all");
                           setSelectedCategoryFilter("all");
                         }}
-                        className="mt-2 text-xs font-bold text-primary cursor-pointer"
+                        className="mt-2 text-xs font-semibold text-primary cursor-pointer"
                       >
                         Clear filters
                       </Button>
@@ -1398,16 +1401,37 @@ export default function StrategiesPage() {
                                     },
                                   ],
                                 }
-                              : {
-                                  onEdit: () => {
-                                    haptics.tap();
-                                    handleEditEntry(entry);
-                                  },
-                                  onDelete: () => {
-                                    haptics.impact();
-                                    setEntryToDelete(entry);
-                                  },
-                                })}
+                              : entry.loanId
+                                ? {
+                                    // Its amount follows the loan.
+                                    badge: (
+                                      <Badge tone="violet" icon={Lock}>
+                                        Loan EMI
+                                      </Badge>
+                                    ),
+                                    href: "/plans?tab=Monthly",
+                                    actions: [
+                                      {
+                                        label: "Change in Monthly bills",
+                                        icon: CalendarDays,
+                                        onClick: () =>
+                                          router.push("/plans?tab=Monthly"),
+                                      },
+                                    ],
+                                  }
+                                : {
+                                    badge: entry.dueDay ? (
+                                      <Badge>Due {ordinal(entry.dueDay)}</Badge>
+                                    ) : undefined,
+                                    onEdit: () => {
+                                      haptics.tap();
+                                      handleEditEntry(entry);
+                                    },
+                                    onDelete: () => {
+                                      haptics.impact();
+                                      setEntryToDelete(entry);
+                                    },
+                                  })}
                           />
                         );
                       })}
@@ -1425,17 +1449,17 @@ export default function StrategiesPage() {
                   <Target className="size-5 text-primary" />
                 </div>
                 <div>
-                  <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                  <h3 className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
                     Your targets
                   </h3>
-                  <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
                     Share of your income
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-2">
                 <div
-                  className={`text-xs font-bold ${isProtocolValid ? "text-emerald-700 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}
+                  className={`text-sm font-bold ${isProtocolValid ? "text-emerald-700 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}
                 >
                   {protocol.needs + protocol.savings + protocol.wants}%
                 </div>
@@ -1469,7 +1493,7 @@ export default function StrategiesPage() {
                           value={target}
                           onChange={(val) => handleProtocolChange(key, val)}
                           aria-label={`${label} in percent`}
-                          className="h-8 w-16 rounded-lg text-center text-xs font-bold"
+                          className="h-8 w-16 rounded-lg text-center text-sm font-bold"
                         />
                         <span className="text-xs text-slate-500 dark:text-slate-400">
                           %
@@ -1511,7 +1535,7 @@ export default function StrategiesPage() {
                 variant="primary"
                 onClick={handleSaveProtocol}
                 isLoading={strategyLoading}
-                className={`w-full h-11 rounded-xl font-semibold text-xs mt-1 gap-2 shadow-2xl transition-all ${isProtocolDirty ? "bg-primary text-white shadow-primary/20 hover:opacity-90" : "bg-slate-100 dark:bg-white/5 text-slate-500 dark:text-slate-400 shadow-none border border-slate-200 dark:border-white/5"} hover:scale-[1.02] active:scale-95 disabled:opacity-50 disabled:scale-100`}
+                className={`w-full h-11 rounded-xl font-semibold text-sm mt-1 gap-2 shadow-2xl transition-all ${isProtocolDirty ? "bg-primary text-white shadow-primary/20 hover:opacity-90" : "bg-slate-100 dark:bg-white/5 text-slate-500 dark:text-slate-400 shadow-none border border-slate-200 dark:border-white/5"} hover:scale-[1.02] active:scale-95 disabled:opacity-50 disabled:scale-100`}
               >
                 <Save className="size-4" /> Save targets
               </Button>
@@ -1633,7 +1657,7 @@ export default function StrategiesPage() {
             <Button
               variant="primary"
               onClick={() => setIsNetFlowModalOpen(false)}
-              className="w-full sm:w-auto px-6 h-9 text-xs font-bold rounded-xl"
+              className="w-full sm:w-auto px-6 h-10 text-sm font-semibold rounded-xl"
             >
               Done
             </Button>
@@ -1918,7 +1942,7 @@ export default function StrategiesPage() {
             <Button
               variant="primary"
               onClick={() => setIsRunwayModalOpen(false)}
-              className="w-full sm:w-auto px-6 h-9 text-xs font-bold rounded-xl"
+              className="w-full sm:w-auto px-6 h-10 text-sm font-semibold rounded-xl"
             >
               Done
             </Button>
@@ -2053,7 +2077,7 @@ export default function StrategiesPage() {
             <Button
               variant="primary"
               onClick={() => setIsSavingsModalOpen(false)}
-              className="w-full sm:w-auto px-6 h-9 text-xs font-bold rounded-xl"
+              className="w-full sm:w-auto px-6 h-10 text-sm font-semibold rounded-xl"
             >
               Done
             </Button>

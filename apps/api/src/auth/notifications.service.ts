@@ -5,12 +5,37 @@ import {
   OnModuleInit,
   OnModuleDestroy,
 } from '@nestjs/common';
-import type { Lending } from '@repo/types';
+import type {
+  Account,
+  BudgetStrategy,
+  Expiry,
+  Lending,
+  YearlyExpense,
+} from '@repo/types';
 import type { QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import * as webpush from 'web-push';
 import { FirebaseAdminService } from '../common/services/firebase-admin.service';
+import { todayInIndia } from '../finance/loan-terms';
+import { billsToAnnounce, dueMessage, type Message } from './due-message';
 interface WebPushError extends Error {
   statusCode?: number;
+}
+
+/** A public https address; never a machine inside the server's own network. */
+function isPushAddress(endpoint: unknown): boolean {
+  if (typeof endpoint !== 'string' || endpoint.length > 2000) return false;
+  try {
+    const { protocol, hostname, port, username } = new URL(endpoint);
+    return (
+      protocol === 'https:' &&
+      !port &&
+      !username &&
+      /\.[a-z]{2,}$/.test(hostname) &&
+      !/\.(local|internal|localhost|lan|home|corp)$/.test(hostname)
+    );
+  } catch {
+    return false;
+  }
 }
 
 @Injectable()
@@ -52,22 +77,27 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
   ) {
     const { endpoint, keys } = subscription;
     if (
-      typeof endpoint !== 'string' ||
-      !endpoint.startsWith('https://') ||
+      !isPushAddress(endpoint) ||
       typeof keys?.p256dh !== 'string' ||
       typeof keys?.auth !== 'string'
     ) {
       throw new BadRequestException('Subscription is not valid');
     }
     const db = this.firebaseAdmin.getFirestore();
-    await db.collection('users').doc(userId).set(
-      {
-        pushSubscription: subscription,
-        notificationsEnabled: true,
-        updatedAt: new Date().toISOString(),
-      },
-      { merge: true },
-    );
+    await db
+      .collection('users')
+      .doc(userId)
+      .set(
+        {
+          pushSubscription: {
+            endpoint,
+            keys: { p256dh: keys.p256dh, auth: keys.auth },
+          },
+          notificationsEnabled: true,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true },
+      );
     this.logger.log(`Push subscription saved for user: ${userId}`);
     return { message: 'Push subscription synchronized' };
   }
@@ -243,6 +273,34 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     return { processed, sent };
   }
 
+  private async dueSoon(userId: string, now: Date): Promise<Message | null> {
+    const db = this.firebaseAdmin.getFirestore();
+    const own = async <T>(collection: string): Promise<T[]> => {
+      const snapshot = await db
+        .collection(collection)
+        .where('userId', '==', userId)
+        .get();
+      return snapshot.docs.map((d) => ({ ...d.data(), id: d.id }) as T);
+    };
+    const today = todayInIndia();
+    const [expiries, lendings, plan, yearly] = await Promise.all([
+      own<Expiry>('expiries'),
+      own<Lending>('lendings'),
+      db.collection('strategies').doc(userId).get(),
+      today.endsWith('-01') ? own<YearlyExpense>('yearly_expenses') : [],
+    ]);
+    const entries = (plan.data() as BudgetStrategy | undefined)?.entries ?? [];
+    // Loans are only read on days when an EMI is announced.
+    const loans = billsToAnnounce(entries, today).some((b) => b.entry.loanId)
+      ? await own<Account>('accounts')
+      : [];
+    return dueMessage(
+      { expiries, lendings, entries, yearly, loans },
+      now,
+      today,
+    );
+  }
+
   /** Sends at most one message: the first that applies. */
   private async notifyUser(userDoc: QueryDocumentSnapshot): Promise<number> {
     const db = this.firebaseAdmin.getFirestore();
@@ -252,7 +310,6 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     const isDue = (lastSent: unknown) =>
       typeof lastSent !== 'string' ||
       now.getTime() - new Date(lastSent).getTime() > 6.5 * 24 * 60 * 60 * 1000;
-    const threeDaysFromNow = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
 
     const userId = userDoc.id;
     const userData = userDoc.data();
@@ -260,80 +317,18 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
 
     let notificationSent = false;
 
-    // 1. Expiries Horizon Check (3 days)
+    // 1. Bills, renewals and money between people, all in one message
     try {
-      const expiriesSnap = await db
-        .collection('expiries')
-        .where('userId', '==', userId)
-        .get();
-
-      const expiringItems = expiriesSnap.docs
-        .map((d) => d.data())
-        .filter((exp: Record<string, unknown>) => {
-          if (exp.deletedAt) return false;
-          const expDate = new Date(exp.expiryDate as string);
-          return expDate > now && expDate <= threeDaysFromNow;
-        });
-
-      if (expiringItems.length > 0) {
-        const count = expiringItems.length;
-        const firstName =
-          (expiringItems[0]?.name as string | undefined) ?? 'Item';
-        const body =
-          count === 1
-            ? `${firstName} runs out in the next 3 days.`
-            : `${firstName} and ${count - 1} more run out in the next 3 days.`;
-
-        const result = await this.sendNotification(userId, {
-          title: 'Renewal due soon',
-          body,
-          url: '/plans?tab=Expiries',
-        });
-
+      const message = await this.dueSoon(userId, now);
+      if (message) {
+        const result = await this.sendNotification(userId, message);
         if (result.success) {
           sent++;
           notificationSent = true;
         }
       }
     } catch (err) {
-      this.logger.warn(`Error checking expiries for user ${userId}:`, err);
-    }
-
-    if (notificationSent) return sent;
-
-    // Money lent or borrowed that is due within 3 days
-    try {
-      const lendingsSnap = await db
-        .collection('lendings')
-        .where('userId', '==', userId)
-        .get();
-      const due = lendingsSnap.docs
-        .map((d) => d.data() as Lending)
-        .filter((l) => {
-          if (l.deletedAt || !l.dueDate || l.returned >= l.amount) {
-            return false;
-          }
-          const date = new Date(l.dueDate);
-          return date > now && date <= threeDaysFromNow;
-        });
-      const first = due[0];
-      if (first) {
-        const more = due.length > 1 ? `, and ${due.length - 1} more` : '';
-        const result = await this.sendNotification(userId, {
-          title: 'Money due soon',
-          body:
-            first.direction === 'lent'
-              ? `${first.person} should pay you back within 3 days${more}.`
-              : `Pay back ${first.person} within 3 days${more}.`,
-          url: '/plans?tab=Lent',
-        });
-        if (result.success) {
-          sent++;
-          notificationSent = true;
-        }
-      }
-    } catch (err) {
-      this.logger.warn(`Error checking lendings for user ${userId}:`, err);
+      this.logger.warn(`Error checking bills for user ${userId}:`, err);
     }
 
     if (notificationSent) return sent;

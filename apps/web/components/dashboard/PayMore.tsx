@@ -75,7 +75,7 @@ export function PayMore({
         }
       >
         {effect
-          ? `${effect.loan.name} ends ${effect.end}`
+          ? `${effect.loan.name} ends ${effect.months} ${effect.months === 1 ? "month" : "months"} sooner`
           : `${money.short(saved.growth)} of it is growth`}
       </Headline>
       <ul className="mt-3 flex flex-1 flex-col justify-around gap-2">
@@ -102,11 +102,6 @@ export function PayMore({
           </li>
         ))}
       </ul>
-      {effect && (
-        <p className="mt-2 text-center text-[13px] font-semibold text-emerald-700 dark:text-emerald-400">
-          {effect.months} {effect.months === 1 ? "month" : "months"} sooner
-        </p>
-      )}
     </Panel>
   );
 }

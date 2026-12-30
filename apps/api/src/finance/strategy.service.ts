@@ -1,12 +1,78 @@
 import type { Transaction } from 'firebase-admin/firestore';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { FirebaseAdminService } from '../common/services/firebase-admin.service';
-import { BudgetStrategy, StrategyEntry } from '@repo/types';
+import { Account, BudgetStrategy, StrategyEntry } from '@repo/types';
 import { ActivityLogService } from '../common/services/activity-log.service';
 import { parseAmount, parseText, pick } from '../common/validation';
 
 const EDITABLE_FIELDS = ['basis', 'protocol', 'entries'] as const;
 const MAX_ENTRIES = 1000;
+
+const TEXT_FIELDS = [
+  'id',
+  'description',
+  'categoryId',
+  'categoryName',
+  'parentType',
+  'type',
+  'accountId',
+  'accountName',
+  'toAccountId',
+  'toAccountName',
+] as const;
+const ENTRY_TYPES = ['income', 'outflow', 'transfer'];
+
+/** Keeps only the known fields of an entry and checks each that is present. */
+function cleanEntry(input: Partial<StrategyEntry>): Partial<StrategyEntry> {
+  const clean: Partial<StrategyEntry> = {};
+  const source = input as Record<string, unknown>;
+  const bad = () => new BadRequestException('Strategy entries are not valid');
+  for (const field of TEXT_FIELDS) {
+    const value = source[field];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== 'string' || value.length > 300) throw bad();
+    Object.assign(clean, { [field]: value });
+  }
+  if (clean.type !== undefined && !ENTRY_TYPES.includes(clean.type)) {
+    throw bad();
+  }
+  if (source.amount !== undefined && source.amount !== null) {
+    if (!['string', 'number'].includes(typeof source.amount)) throw bad();
+    clean.amount = String(source.amount as string | number).slice(0, 40);
+  }
+  if (typeof source.isMonthly === 'boolean') clean.isMonthly = source.isMonthly;
+
+  const { dueDay, paidFor, loanId } = source;
+  if (dueDay === null) clean.dueDay = null;
+  else if (dueDay !== undefined) {
+    const day = Number(dueDay);
+    if (!Number.isInteger(day) || day < 1 || day > 31) {
+      throw new BadRequestException('Due day must be 1 to 31');
+    }
+    clean.dueDay = day;
+  }
+  if (paidFor === null) clean.paidFor = null;
+  else if (paidFor !== undefined) {
+    if (
+      typeof paidFor !== 'string' ||
+      !/^\d{4}-(0[1-9]|1[0-2])$/.test(paidFor)
+    ) {
+      throw new BadRequestException('Paid month is not valid');
+    }
+    clean.paidFor = paidFor;
+  }
+  if (loanId === null) clean.loanId = null;
+  else if (loanId !== undefined) clean.loanId = parseText(loanId, 'Loan', 100);
+  return clean;
+}
+
+/** Only money that goes out every month can be a bill. */
+function asBill(entry: StrategyEntry): StrategyEntry {
+  if (entry.type === 'outflow' && (entry.isMonthly ?? true)) return entry;
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { dueDay, paidFor, loanId, ...rest } = entry;
+  return rest;
+}
 
 @Injectable()
 export class StrategyService {
@@ -51,6 +117,7 @@ export class StrategyService {
 
     const payload = {
       ...pick(data, EDITABLE_FIELDS),
+      ...(data.entries ? { entries: data.entries.map(cleanEntry) } : {}),
       userId,
       updatedAt: new Date().toISOString(),
     };
@@ -69,10 +136,10 @@ export class StrategyService {
   ): Promise<BudgetStrategy> {
     parseText(entry?.id, 'Entry id');
     parseAmount(entry.amount, 'Amount', { min: 0 });
-    return this.changeEntries(userId, (entries) =>
-      entries.some((e) => e.id === entry.id)
-        ? entries.map((e) => (e.id === entry.id ? entry : e))
-        : [...entries, entry],
+    return this.saveEntry(userId, cleanEntry(entry), (entries, saved) =>
+      entries.some((e) => e.id === saved.id)
+        ? entries.map((e) => (e.id === saved.id ? asBill(saved) : e))
+        : [...entries, asBill(saved)],
     );
   }
 
@@ -84,11 +151,76 @@ export class StrategyService {
     if (entryData.amount !== undefined) {
       parseAmount(entryData.amount, 'Amount', { min: 0 });
     }
+    return this.saveEntry(userId, cleanEntry(entryData), (entries, saved) =>
+      entries.map((e) => {
+        if (e.id !== entryId) return e;
+        const next = { ...e, ...saved, id: e.id };
+        // While linked, only the loan decides the amount and the day.
+        if (e.loanId && saved.loanId === undefined) {
+          next.amount = e.amount;
+          next.dueDay = e.dueDay;
+        }
+        return asBill(next);
+      }),
+    );
+  }
+
+  /** An entry linked to a loan takes its amount and day from the loan. */
+  private async saveEntry(
+    userId: string,
+    entry: Partial<StrategyEntry>,
+    change: (entries: StrategyEntry[], saved: StrategyEntry) => StrategyEntry[],
+  ): Promise<BudgetStrategy> {
+    const { loanId } = entry;
+    if (loanId) {
+      const doc = await this.firebaseAdmin
+        .getFirestore()
+        .collection('accounts')
+        .doc(loanId)
+        .get();
+      const loan = doc.data() as Account | undefined;
+      if (loan?.userId !== userId || loan.deletedAt || loan.type !== 'debt') {
+        throw new BadRequestException('This loan was not found');
+      }
+      if (!loan.emi || !loan.emiDay) {
+        throw new BadRequestException('Add the EMI and EMI day of the loan');
+      }
+      entry = { ...entry, amount: String(loan.emi), dueDay: loan.emiDay };
+    }
     return this.changeEntries(userId, (entries) =>
-      entries.map((e) =>
-        e.id === entryId ? { ...e, ...entryData, id: e.id } : e,
+      change(
+        // A loan has one EMI, so it can be linked once.
+        loanId
+          ? entries.map((e) =>
+              e.loanId === loanId ? { ...e, loanId: null } : e,
+            )
+          : entries,
+        entry as StrategyEntry,
       ),
     );
+  }
+
+  /** Called when the EMI of a loan changes, so the plan keeps up. */
+  async followLoan(loan: Account): Promise<void> {
+    const { emi, emiDay } = loan;
+    if (!emi) return;
+    await this.firebaseAdmin
+      .getFirestore()
+      .runTransaction(async (transaction) => {
+        const plan = await this.readIn(transaction, loan.userId);
+        const entries = (plan?.entries ?? []).filter(Boolean);
+        const linked = entries.find((e) => e.loanId === loan.id);
+        if (!linked) return;
+        const amount = String(emi);
+        const dueDay = emiDay ?? linked.dueDay;
+        if (linked.amount === amount && linked.dueDay === dueDay) return;
+        this.writeIn(
+          transaction,
+          loan.userId,
+          plan,
+          entries.map((e) => (e === linked ? { ...e, amount, dueDay } : e)),
+        );
+      });
   }
 
   removeEntry(userId: string, entryId: string): Promise<BudgetStrategy> {

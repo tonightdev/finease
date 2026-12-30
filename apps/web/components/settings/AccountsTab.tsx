@@ -162,7 +162,7 @@ export function AccountsTab() {
             <button
               type="button"
               onClick={() => setAccountSubTab("active")}
-              className={`flex-1 sm:flex-none px-4 min-h-9 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+              className={`flex-1 sm:flex-none px-4 min-h-9 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
                 accountSubTab === "active"
                   ? "bg-white dark:bg-slate-800 text-primary shadow-xs"
                   : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
@@ -173,7 +173,7 @@ export function AccountsTab() {
             <button
               type="button"
               onClick={() => setAccountSubTab("closed")}
-              className={`flex-1 sm:flex-none px-4 min-h-9 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+              className={`flex-1 sm:flex-none px-4 min-h-9 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
                 accountSubTab === "closed"
                   ? "bg-white dark:bg-slate-800 text-rose-500 shadow-xs"
                   : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
@@ -188,7 +188,7 @@ export function AccountsTab() {
               setEditingBankAccount(null);
               setIsAccountModalOpen(true);
             }}
-            className="h-10 px-4 rounded-xl font-bold text-xs gap-2 shadow-xs"
+            className="h-10 px-4 rounded-xl font-semibold text-sm gap-2 shadow-xs"
           >
             <Plus size={14} /> Add account
           </Button>

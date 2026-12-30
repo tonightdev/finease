@@ -61,7 +61,7 @@ function Tile({
     </>
   );
   const style =
-    "flex min-w-0 flex-col rounded-2xl border border-slate-200/70 bg-white p-3.5 text-left shadow-sm sm:p-4 dark:border-white/10 dark:bg-slate-900";
+    "flex min-w-0 flex-col rounded-2xl border border-slate-200/70 bg-white px-3.5 py-2.5 text-left shadow-sm sm:px-4 sm:py-3 dark:border-white/10 dark:bg-slate-900";
   return onClick ? (
     <button
       type="button"
@@ -115,7 +115,7 @@ export function PlanOverview({
           onClick={onLeftOver}
         />
         <Tile
-          label="Saved in a year"
+          label="Saved a year"
           value={money.short(savedInYear)}
           note="With what is left"
           onClick={onSaved}

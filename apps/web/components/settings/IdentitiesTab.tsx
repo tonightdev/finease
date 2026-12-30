@@ -26,14 +26,14 @@ export function IdentitiesTab() {
   return (
     <div className="space-y-4 animate-in fade-in duration-200">
       <div className="flex items-center justify-between px-1">
-        <h4 className="text-xs font-semibold text-slate-400">
+        <h4 className="text-sm font-semibold text-slate-500 dark:text-slate-400">
           Accounts on this device
         </h4>
         <Button
           onClick={handleAddIdentity}
           variant="outline"
           size="sm"
-          className="h-9 px-4 rounded-xl border-dashed border-primary/40 text-primary hover:bg-primary/5 font-bold text-xs gap-2 shadow-none"
+          className="h-9 px-4 rounded-xl border-dashed border-primary/40 text-primary hover:bg-primary/5 font-semibold text-sm gap-2 shadow-none"
         >
           <Plus size={14} /> Add account
         </Button>

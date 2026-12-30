@@ -38,7 +38,7 @@ export function Segmented<T extends string>({
             "rounded-lg font-semibold whitespace-nowrap transition-colors",
             compact
               ? "h-7 min-w-9 shrink-0 grow basis-auto rounded-md px-2.5 text-xs"
-              : "h-9 flex-1 px-3 text-[13px] sm:h-8",
+              : "h-9 flex-1 px-3 text-sm sm:h-8",
             option.value === value
               ? "bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white"
               : "text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white",
