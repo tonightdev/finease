@@ -26,6 +26,7 @@ build/
 !turbo.json
 !postcss.config*.json
 !manifest.json
+!apps/api/vercel.json
 
 # Logs
 npm-debug.log*

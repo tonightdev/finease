@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "crons": [
+    {
+      "path": "/auth/notifications/cron/daily",
+      "schedule": "30 5 * * *"
+    }
+  ]
+}
