@@ -27,7 +27,10 @@ export function DriversPanel({
   onRange: (range: Range) => void;
 }) {
   const money = useMoney();
-  const drivers = DRIVERS.map(({ group, label }) => {
+  // A part you do not have, or keep out of analytics, needs no line.
+  const drivers = DRIVERS.filter(
+    ({ group }) => live.totals[group] !== 0 || start.totals[group] !== 0,
+  ).map(({ group, label }) => {
     const raw = live.totals[group] - start.totals[group];
     // Owing less makes net worth grow.
     return { group, label, value: group === "debt" ? -raw : raw };

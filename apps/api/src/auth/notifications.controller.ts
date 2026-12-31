@@ -53,11 +53,7 @@ export class NotificationsController {
   @Post('test')
   @UseGuards(AuthGuard)
   async sendTestNotification(@Req() req: RequestWithUser) {
-    return this.notificationsService.sendNotification(req.user.uid, {
-      title: 'Notifications work',
-      body: 'You will get reminders on this device.',
-      url: '/dashboard',
-    });
+    return this.notificationsService.sendTest(req.user.uid);
   }
 
   @Post('dispatch-daily')
@@ -93,6 +89,9 @@ export class NotificationsController {
       );
     }
 
-    return this.notificationsService.dispatchDailyNotifications();
+    // Sending a second time on purpose needs the secret.
+    return this.notificationsService.dispatchDailyNotifications(
+      !!cronSecret && req.query.again === '1',
+    );
   }
 }

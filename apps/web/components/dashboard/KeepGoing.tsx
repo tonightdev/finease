@@ -15,6 +15,7 @@ interface KeepGoingProps {
   perDay: number | null;
   kept: number | null;
   loans: LoanOutlook;
+  loansLeftOut: boolean;
   onPulse: () => void;
   onRecap: () => void;
 }
@@ -25,6 +26,7 @@ export function KeepGoing({
   perDay,
   kept,
   loans,
+  loansLeftOut,
   onPulse,
   onRecap,
 }: KeepGoingProps) {
@@ -71,7 +73,9 @@ export function KeepGoing({
           label="Loan-free"
           value={
             loans.state === "none"
-              ? "Yes"
+              ? loansLeftOut
+                ? "Left out"
+                : "Yes"
               : loans.state === "falling" || loans.state === "planned"
                 ? duration(loans.months)
                 : loans.state === "stuck"

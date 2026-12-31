@@ -127,6 +127,7 @@ const YEARLY_MONTHS = [
 
 // Sub-components
 import { SimulationCard } from "@/components/planning/SimulationCard";
+import { BillList } from "@/components/planning/BillList";
 import { YearlyExpenseCard } from "@/components/planning/YearlyExpenseCard";
 import { AddYearlyExpenseModal } from "@/components/planning/AddYearlyExpenseModal";
 
@@ -1203,7 +1204,7 @@ function PlansDirectoryPageContent() {
                     </Button>
                   </div>
                 ) : (
-                  <div className="space-y-6">
+                  <div className="space-y-4">
                     {displayedAccountGroups.map((group, groupIdx) => {
                       const existingTransferEntry = (
                         strategyCurrent?.entries || []
@@ -1216,117 +1217,92 @@ function PlansDirectoryPageContent() {
                       );
 
                       return (
-                        <div
+                        <BillList
                           key={
                             group.accountId
                               ? `account-group-${group.accountId}`
                               : `account-group-${groupIdx}`
                           }
-                          className="space-y-3"
-                        >
-                          {/* Account Dividing Header */}
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 bg-slate-50/80 dark:bg-slate-800/40 rounded-2xl border border-slate-100 dark:border-white/5">
-                            <div className="flex items-center justify-between sm:justify-start gap-2 min-w-0 flex-wrap">
-                              <div className="flex items-center gap-2 min-w-0">
-                                <div className="size-7 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0 border border-primary/10">
-                                  <Wallet className="size-3.5" />
-                                </div>
-                                <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                                  {group.name}
-                                </h3>
-                                {selectedYearlyMonths.length > 0 &&
-                                displayedAccountGroups.length > 1 ? (
-                                  <CoverBadge gap={group.gap} />
-                                ) : (
-                                  <Badge>{group.expenses.length}</Badge>
-                                )}
-                              </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <span className="text-xs tabular-nums font-semibold text-primary bg-primary/10 px-2 py-0.5 rounded-lg">
-                                  {formatCurrency(
-                                    Math.round(group.monthlyPlan),
-                                  )}
-                                  /mo
+                          name={group.name}
+                          count={group.expenses.length}
+                          badge={
+                            selectedYearlyMonths.length > 0 &&
+                            displayedAccountGroups.length > 1 ? (
+                              <CoverBadge gap={group.gap} />
+                            ) : undefined
+                          }
+                          figure={`${formatCurrency(Math.round(group.monthlyPlan))} a month`}
+                          shortFigure={`${money.short(group.monthlyPlan)}/mo`}
+                          note={
+                            selectedYearlyMonths.length > 0 &&
+                            displayedAccountGroups.length > 1
+                              ? `Needs ${money.short(group.neededTotal)}, has ${money.short(group.currentBalance)}, by then ${money.short(group.projectedBalance)}`
+                              : undefined
+                          }
+                          aside={
+                            group.accountId !== "unlinked" && (
+                              <button
+                                type="button"
+                                disabled={isSyncingTransfer}
+                                onClick={() =>
+                                  handleToggleAccountStrategyTransfer(
+                                    group,
+                                    existingTransferEntry,
+                                  )
+                                }
+                                aria-pressed={!!existingTransferEntry}
+                                aria-label={`Monthly transfer to ${group.name}`}
+                                title={
+                                  existingTransferEntry
+                                    ? `Active in Strategies (${existingTransferEntry.accountName} → ${group.name}). Tap to remove.`
+                                    : `Create monthly transfer to ${group.name} in Strategies`
+                                }
+                                className={`inline-flex items-center gap-1.5 px-2 min-h-8 whitespace-nowrap rounded-lg text-xs font-semibold border transition-all cursor-pointer select-none active:scale-95 disabled:opacity-50 ${
+                                  existingTransferEntry
+                                    ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                                    : "bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 border-slate-200/70 dark:border-white/10 hover:border-primary/40 hover:text-primary"
+                                }`}
+                              >
+                                <ArrowRightLeft className="size-2.5 shrink-0" />
+                                <span className="hidden max-w-[120px] truncate sm:inline">
+                                  {existingTransferEntry
+                                    ? `From ${existingTransferEntry.accountName}`
+                                    : "Monthly transfer"}
                                 </span>
-                                {group.accountId !== "unlinked" && (
-                                  <button
-                                    type="button"
-                                    disabled={isSyncingTransfer}
-                                    onClick={() =>
-                                      handleToggleAccountStrategyTransfer(
-                                        group,
-                                        existingTransferEntry,
-                                      )
-                                    }
-                                    title={
+                                <span
+                                  className={`w-5 h-3 rounded-full relative transition-colors shrink-0 ${
+                                    existingTransferEntry
+                                      ? "bg-emerald-500"
+                                      : "bg-slate-300 dark:bg-slate-700"
+                                  }`}
+                                >
+                                  <span
+                                    className={`absolute top-0.5 size-2 rounded-full bg-white transition-transform ${
                                       existingTransferEntry
-                                        ? `Active in Strategies (${existingTransferEntry.accountName} → ${group.name}). Tap to remove.`
-                                        : `Create monthly transfer to ${group.name} in Strategies`
-                                    }
-                                    className={`inline-flex items-center gap-1.5 px-2 min-h-8 whitespace-nowrap rounded-lg text-xs font-semibold border transition-all cursor-pointer select-none active:scale-95 disabled:opacity-50 ${
-                                      existingTransferEntry
-                                        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
-                                        : "bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 border-slate-200/70 dark:border-white/10 hover:border-primary/40 hover:text-primary"
+                                        ? "left-2.5"
+                                        : "left-0.5"
                                     }`}
-                                  >
-                                    <ArrowRightLeft className="size-2.5 shrink-0" />
-                                    <span className="truncate max-w-[120px]">
-                                      {existingTransferEntry
-                                        ? `From ${existingTransferEntry.accountName}`
-                                        : "Monthly transfer"}
-                                    </span>
-                                    <span
-                                      className={`w-5 h-3 rounded-full relative transition-colors shrink-0 ${
-                                        existingTransferEntry
-                                          ? "bg-emerald-500"
-                                          : "bg-slate-300 dark:bg-slate-700"
-                                      }`}
-                                    >
-                                      <span
-                                        className={`absolute top-0.5 size-2 rounded-full bg-white transition-transform ${
-                                          existingTransferEntry
-                                            ? "left-2.5"
-                                            : "left-0.5"
-                                        }`}
-                                      />
-                                    </span>
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-
-                            {selectedYearlyMonths.length > 0 &&
-                              displayedAccountGroups.length > 1 && (
-                                <div className="flex items-center gap-3 border-t border-slate-200/60 pt-2.5 sm:border-t-0 sm:pt-0 dark:border-white/5">
-                                  <CoverFigures
-                                    className="flex-1"
-                                    needed={group.neededTotal}
-                                    balance={group.currentBalance}
-                                    expected={group.projectedBalance}
                                   />
-                                </div>
-                              )}
-                          </div>
-
-                          <ListGrid>
-                            {group.expenses.map(
-                              (exp: YearlyExpense, expIdx) => (
-                                <YearlyExpenseCard
-                                  key={
-                                    exp.id ||
-                                    `yearly-exp-${group.accountId}-${expIdx}`
-                                  }
-                                  expense={exp}
-                                  onEdit={(data) => {
-                                    setEditingYearly(data);
-                                    setIsYearlyModalOpen(true);
-                                  }}
-                                  onDelete={(id) => setYearlyToDelete(id)}
-                                />
-                              ),
-                            )}
-                          </ListGrid>
-                        </div>
+                                </span>
+                              </button>
+                            )
+                          }
+                        >
+                          {group.expenses.map((exp: YearlyExpense, expIdx) => (
+                            <YearlyExpenseCard
+                              key={
+                                exp.id ||
+                                `yearly-exp-${group.accountId}-${expIdx}`
+                              }
+                              expense={exp}
+                              onEdit={(data) => {
+                                setEditingYearly(data);
+                                setIsYearlyModalOpen(true);
+                              }}
+                              onDelete={(id) => setYearlyToDelete(id)}
+                            />
+                          ))}
+                        </BillList>
                       );
                     })}
                   </div>

@@ -32,11 +32,16 @@ export function InflationPanel({
   const [editing, setEditing] = useState(false);
   const own = user?.preferences?.inflation;
   const inflation = own ?? OFFICIAL_INFLATION.rate;
-  const growth = realGrowth(yearAgo(history, live.time), live, inflation);
+  const start = yearAgo(history, live.time);
+  const growth = realGrowth(start, live, inflation);
   if (!growth) {
     return (
       <Panel title="Buying power">
-        <EmptyNote>Shown after a month of updates.</EmptyNote>
+        <EmptyNote>
+          {start && start.totals.netWorth <= 0
+            ? "You owed more than you owned back then, so there is nothing to compare."
+            : "Shown after a month of updates."}
+        </EmptyNote>
       </Panel>
     );
   }

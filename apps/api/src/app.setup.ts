@@ -26,6 +26,11 @@ export function configureApp(app: INestApplication): void {
     ? process.env.FRONTEND_URL.split(',').map((origin) => origin.trim())
     : ['http://localhost:3000', 'https://finease.app'];
 
+  // On a developer's computer the local website always works, whatever
+  // FRONTEND_URL says. This does not apply to the live API.
+  const isLocal = process.env.NODE_ENV !== 'production' && !process.env.VERCEL;
+  const localhost = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+
   app.enableCors({
     origin: (
       origin: string | undefined,
@@ -36,7 +41,12 @@ export function configureApp(app: INestApplication): void {
         origin.startsWith('https://finease') &&
         origin.endsWith('.vercel.app');
 
-      if (!origin || allowedOrigins.includes(origin) || isAllowedVercel) {
+      if (
+        !origin ||
+        allowedOrigins.includes(origin) ||
+        isAllowedVercel ||
+        (isLocal && localhost.test(origin))
+      ) {
         callback(null, true);
       } else {
         callback(new Error('Blocked by CORS policy'));

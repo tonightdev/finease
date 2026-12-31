@@ -2,6 +2,7 @@
 
 import { CalendarDays } from "lucide-react";
 import type { YearlyExpense } from "@/store/slices/yearlySlice";
+import { iconFor } from "@/lib/icons";
 import { useMoney } from "@/lib/useMoney";
 import { ListCard } from "@/components/ui/ListCard";
 
@@ -26,8 +27,8 @@ export function YearlyExpenseCard({
 
   return (
     <ListCard
-      icon={CalendarDays}
-      tone="violet"
+      icon={iconFor(undefined, [expense.title], CalendarDays)}
+      tone="amber"
       title={expense.title}
       subtitle={due ? `Due in ${due}` : "No month set"}
       value={money.fit(expense.yearlyAmount)}

@@ -30,6 +30,34 @@ describe('API', () => {
 
   afterAll(() => app.close());
 
+  it('answers the local website only on a developer computer', async () => {
+    const before = { ...process.env };
+    const status = async (origin: string, env: NodeJS.ProcessEnv) => {
+      process.env = { ...before, FRONTEND_URL: 'https://live.test', ...env };
+      const moduleRef = await Test.createTestingModule({}).compile();
+      const small = moduleRef.createNestApplication<INestApplication<Server>>();
+      try {
+        configureApp(small);
+        await small.init();
+        const res = await request(small.getHttpServer())
+          .options('/')
+          .set('Origin', origin)
+          .set('Access-Control-Request-Method', 'GET');
+        return res.headers['access-control-allow-origin'];
+      } finally {
+        await small.close();
+        process.env = before;
+      }
+    };
+    const local = 'http://localhost:3000';
+    expect(await status(local, {})).toBe(local);
+    expect(await status('http://localhost.evil.test', {})).toBeUndefined();
+    expect(await status(local, { NODE_ENV: 'production' })).toBeUndefined();
+    expect(await status(local, { VERCEL: '1' })).toBeUndefined();
+    const live = 'https://live.test';
+    expect(await status(live, { NODE_ENV: 'production' })).toBe(live);
+  });
+
   type Method = 'get' | 'post' | 'put' | 'delete';
   const call = async (
     method: Method,

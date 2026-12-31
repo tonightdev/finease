@@ -17,7 +17,8 @@ interface NotificationContextType {
   permission: NotificationPermission;
   isSubscribed: boolean;
   requestPermission: () => Promise<void>;
-  subscribeUser: () => Promise<void>;
+  /** Resolves to true once the server knows this device. */
+  subscribeUser: () => Promise<boolean>;
   sendTestNotification: () => Promise<void>;
 }
 
@@ -47,7 +48,6 @@ export function NotificationProvider({
   const [permission, setPermission] =
     useState<NotificationPermission>("default");
   const [isSubscribed, setIsSubscribed] = useState(false);
-  const isSubscribingRef = useRef(false);
   const isTestingRef = useRef(false);
 
   useEffect(() => {
@@ -79,21 +79,17 @@ export function NotificationProvider({
     return "";
   }, []);
 
-  const subscribeUser = useCallback(async () => {
+  const subscribing = useRef<Promise<boolean> | null>(null);
+
+  const subscribe = useCallback(async (): Promise<boolean> => {
     if (
       typeof window === "undefined" ||
       !("serviceWorker" in navigator) ||
-      !("Notification" in window)
+      !("Notification" in window) ||
+      Notification.permission !== "granted"
     ) {
-      return;
+      return false;
     }
-
-    if (Notification.permission !== "granted") {
-      return;
-    }
-
-    if (isSubscribingRef.current) return;
-    isSubscribingRef.current = true;
 
     try {
       // Get service worker registration with timeout
@@ -123,49 +119,53 @@ export function NotificationProvider({
         }
       }
 
-      // Check if already subscribed in browser
       let subscription = await registration.pushManager.getSubscription();
+      const key = await getVapidPublicKey();
+
+      // Made with an older key of the server, which can no longer reach it.
+      const madeWith = subscription?.options.applicationServerKey;
+      if (subscription && key && madeWith) {
+        const wanted = urlBase64ToUint8Array(key);
+        const actual = new Uint8Array(madeWith);
+        if (
+          actual.length !== wanted.length ||
+          actual.some((byte, i) => byte !== wanted[i])
+        ) {
+          await subscription.unsubscribe();
+          subscription = null;
+        }
+      }
 
       if (!subscription) {
-        const vapidPublicKey = await getVapidPublicKey();
-        if (!vapidPublicKey) {
+        if (!key) {
           console.warn(
             "No VAPID public key available. Push subscription skipped.",
           );
-          return;
+          return false;
         }
-        const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);
         subscription = await registration.pushManager.subscribe({
           userVisibleOnly: true,
-          applicationServerKey,
+          applicationServerKey: urlBase64ToUint8Array(key),
         });
       }
 
-      if (subscription) {
-        setIsSubscribed(true);
-        // Synchronize with backend if logged in
-        const token = localStorage.getItem("finease_token");
-        if (token) {
-          try {
-            const subData = subscription.toJSON
-              ? subscription.toJSON()
-              : JSON.parse(JSON.stringify(subscription));
-            await api.post("/auth/notifications/subscribe", subData);
-            console.log("Push subscription synchronized with sovereign node");
-          } catch (syncErr) {
-            console.warn(
-              "Failed to synchronize push subscription with backend:",
-              syncErr,
-            );
-          }
-        }
-      }
+      setIsSubscribed(true);
+      if (!localStorage.getItem("finease_token")) return false;
+      await api.post("/auth/notifications/subscribe", subscription.toJSON());
+      return true;
     } catch (error) {
       console.error("Failed to subscribe to push notifications:", error);
-    } finally {
-      isSubscribingRef.current = false;
+      return false;
     }
   }, [getVapidPublicKey]);
+
+  /** Callers that arrive together share one attempt. */
+  const subscribeUser = useCallback((): Promise<boolean> => {
+    subscribing.current ??= subscribe().finally(() => {
+      subscribing.current = null;
+    });
+    return subscribing.current;
+  }, [subscribe]);
 
   // Auto-subscribe/synchronize if permission is already allowed and user is logged in
   useEffect(() => {
@@ -205,10 +205,11 @@ export function NotificationProvider({
       const result = await Notification.requestPermission();
       setPermission(result);
       if (result === "granted") {
-        await subscribeUser();
-        toast.success(
-          "Notifications enabled. You will get reminders for renewals and goals.",
-        );
+        if (await subscribeUser()) {
+          toast.success("Reminders are on for this device");
+        } else {
+          toast.error("Could not turn them on. Please try again.");
+        }
       } else if (result === "denied") {
         if (isIOS) {
           toast.error(
@@ -247,77 +248,23 @@ export function NotificationProvider({
     isTestingRef.current = true;
 
     try {
-      // The server keeps one device per user. Make sure it is this one.
-      await subscribeUser();
-      const token = localStorage.getItem("finease_token");
-      let backendDispatched = false;
-
-      // 1. Dispatch via backend push roundtrip if authenticated
-      if (token) {
-        try {
-          const res = await api.post<{ success: boolean; reason?: string }>(
-            "/auth/notifications/test",
-          );
-          if (res.data?.success) {
-            backendDispatched = true;
-          }
-        } catch (apiErr) {
-          console.warn(
-            "Backend push notification test ping failed, falling back to local:",
-            apiErr,
-          );
-        }
+      if (!(await subscribeUser())) {
+        toast.error("This device could not be registered. Please try again.");
+        return;
       }
-
-      // 2. Only when the server could not send it: show it from here. Doing both
-      // would show the same message twice.
-      let localDispatched = false;
-
-      // Try Service Worker showNotification with short race timeout so it NEVER hangs
-      if (!backendDispatched && "serviceWorker" in navigator) {
-        try {
-          const reg = await Promise.race([
-            navigator.serviceWorker.ready,
-            new Promise<null>((r) => setTimeout(() => r(null), 1500)),
-          ]);
-          if (reg && "showNotification" in reg) {
-            await reg.showNotification("Notifications work", {
-              body: "You will get reminders on this device.",
-              icon: "/icon-192x192.png",
-              badge: "/icon-192x192.png",
-              data: { url: "/dashboard" },
-              tag: "finease-test",
-            });
-            localDispatched = true;
-          }
-        } catch (swErr) {
-          console.warn("SW showNotification failed:", swErr);
-        }
-      }
-
-      // If SW couldn't show it and backend didn't confirm dispatch, use window Notification
-      if (
-        !localDispatched &&
-        !backendDispatched &&
-        typeof Notification !== "undefined"
-      ) {
-        try {
-          new Notification("Notifications work", {
-            body: "You will get reminders on this device.",
-            icon: "/icon-192x192.png",
-          });
-          localDispatched = true;
-        } catch (notifErr) {
-          console.warn("Window Notification constructor failed:", notifErr);
-        }
-      }
-
-      toast.success("Test sent. Check your notifications.");
-    } catch (error) {
-      console.error("Failed to display test notification:", error);
-      toast.error(
-        "Could not show it. Check the notification settings of your device.",
+      // Sent by the server, the same way as the daily reminder. Showing one
+      // from here instead would hide that reminders do not arrive.
+      const { data } = await api.post<{ success: boolean; reason?: string }>(
+        "/auth/notifications/test",
       );
+      if (data.success) {
+        toast.success("Sent. It arrives in a few seconds.");
+      } else {
+        toast.error("The server could not reach this device");
+      }
+    } catch (error) {
+      console.error("Test notification failed:", error);
+      toast.error("Could not send it. Check your connection.");
     } finally {
       isTestingRef.current = false;
     }

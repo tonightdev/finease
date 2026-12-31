@@ -22,7 +22,9 @@ export function WealthSplit({
 }) {
   const money = useMoney();
   const { totals } = live;
-  const slices = OWNED.map(({ group, color }) => ({
+  // A part you do not have, or keep out of analytics, needs no line.
+  const owned = OWNED.filter(({ group }) => totals[group] !== 0);
+  const slices = owned.map(({ group, color }) => ({
     key: group,
     label: GROUPS[group].label,
     value: totals[group],
@@ -48,7 +50,7 @@ export function WealthSplit({
             </span>
           </Donut>
           <ul className="min-w-0 flex-1">
-            {OWNED.map(({ group, color }) => (
+            {owned.map(({ group, color }) => (
               <li key={group}>
                 <button
                   type="button"

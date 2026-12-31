@@ -6,6 +6,7 @@ import type { LucideIcon } from "lucide-react";
 import { Pencil, Trash2 } from "lucide-react";
 import { ActionMenu, type CardAction } from "@/components/ui/ActionMenu";
 import { TONES, type Tone } from "@/components/ui/Badge";
+import { Checkbox } from "@/components/ui/Checkbox";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { cn } from "@/lib/utils";
 
@@ -20,6 +21,8 @@ const GRIDS = {
   rows: "grid-cols-1 md:grid-cols-[repeat(auto-fit,minmax(300px,1fr))]",
   /** For short content: two in a line on phones. */
   pair: "grid-cols-2 max-[359px]:grid-cols-1 md:grid-cols-[repeat(auto-fill,minmax(220px,1fr))]",
+  /** Cards of one size: one per line on phones, four on large screens. */
+  cards: "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4",
   /** For narrow columns: always one per line. */
   single: "grid-cols-1",
 };
@@ -79,6 +82,13 @@ interface ListCardProps {
   /** A second such line. */
   details?: [ReactNode, ReactNode?];
   children?: ReactNode;
+  /** A box to tick next to the menu. Without `onChange` it only shows. */
+  check?: {
+    label: string;
+    checked: boolean;
+    busy?: boolean;
+    onChange?: () => void;
+  };
   /** What can be done with it, besides editing and deleting. */
   actions?: CardAction[];
   highlight?: "blue" | "rose";
@@ -104,6 +114,7 @@ export function ListCard({
   footer,
   details,
   children,
+  check,
   actions = [],
   highlight,
   href,
@@ -131,7 +142,7 @@ export function ListCard({
       onClick: onDelete,
     });
   }
-  const hasButtons = quick.length > 0 || menu.length > 0;
+  const hasButtons = !!check || quick.length > 0 || menu.length > 0;
 
   return (
     <li
@@ -203,6 +214,7 @@ export function ListCard({
 
         {hasButtons && (
           <div className="relative z-10 -ml-1 flex shrink-0 items-center">
+            {check && <CheckBox title={title} {...check} />}
             {quick.map((action) => (
               <QuickButton key={action.label} title={title} action={action} />
             ))}
@@ -248,6 +260,30 @@ export function ListCard({
         </div>
       )}
     </li>
+  );
+}
+
+/** The box itself is small, so the space around it can be tapped too. */
+function CheckBox({
+  title,
+  label,
+  checked,
+  busy,
+  onChange,
+}: { title: string } & NonNullable<ListCardProps["check"]>) {
+  return (
+    <span
+      title={label}
+      className="flex size-9 items-center justify-center [&>label]:after:absolute [&>label]:after:-inset-2"
+    >
+      <Checkbox
+        checked={checked}
+        disabled={busy || !onChange}
+        onChange={onChange}
+        aria-label={`${label}: ${title}`}
+        className="border-slate-400 peer-checked:border-emerald-600 peer-checked:bg-emerald-600 dark:border-slate-500"
+      />
+    </span>
   );
 }
 

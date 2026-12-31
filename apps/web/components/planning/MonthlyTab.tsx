@@ -6,13 +6,10 @@ import type { Account, StrategyEntry } from "@repo/types";
 import {
   CalendarPlus,
   CalendarX,
-  CheckCircle2,
   ChevronDown,
-  Circle,
   Landmark,
   Link2Off,
   ReceiptText,
-  Wallet,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import type { AppDispatch, RootState } from "@/store";
@@ -46,6 +43,7 @@ import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { ListCard, ListGrid, ListSkeleton } from "@/components/ui/ListCard";
 import { EmptyNote, Panel } from "@/components/wealth/Panel";
 import { Segmented } from "@/components/wealth/Segmented";
+import { BillList } from "@/components/planning/BillList";
 import { MonthlyBillModal } from "@/components/planning/MonthlyBillModal";
 
 const monthName = (time: number) =>
@@ -166,7 +164,6 @@ export function MonthlyTab({
   /** What the pill says: only what is late or close gets a colour. */
   const status = (bill: MonthlyBill): { label: string; tone: Tone } => {
     if (bill.finished) return { label: "Loan finished", tone: "slate" };
-    if (!ahead && bill.paid) return { label: "Paid", tone: "green" };
     // The bills of next month are counted from its first day.
     const days = bill.days + (ahead ? untilNext : 0);
     return {
@@ -189,13 +186,6 @@ export function MonthlyTab({
     }
     return [
       {
-        label: bill.paid ? "Mark as not paid" : "Mark as paid",
-        icon: bill.paid ? CheckCircle2 : Circle,
-        quick: true,
-        busy: entry.id in marks,
-        onClick: () => void togglePaid(bill),
-      },
-      {
         label: "Remove due day",
         icon: CalendarX,
         onClick: () =>
@@ -211,6 +201,8 @@ export function MonthlyTab({
   const card = (bill: MonthlyBill) => {
     const { entry } = bill;
     const { label, tone } = status(bill);
+    // The ticked box says it already.
+    const isPaid = !ahead && !bill.finished && bill.paid;
     return (
       <ListCard
         key={entry.id}
@@ -224,8 +216,27 @@ export function MonthlyTab({
         }
         title={entry.description}
         subtitle={`Due ${ordinal(bill.day)}`}
-        badge={<Badge tone={tone}>{label}</Badge>}
         value={money.fit(bill.amount)}
+        note={
+          isPaid ? undefined : (
+            <Badge tone={tone} className="py-0">
+              {label}
+            </Badge>
+          )
+        }
+        check={
+          ahead || bill.finished || (entry.loanId && !bill.paid)
+            ? undefined
+            : {
+                // The EMI of a loan leaves the account on its own.
+                label: entry.loanId ? "Paid automatically" : "Paid",
+                checked: bill.paid,
+                busy: entry.id in marks,
+                onChange: entry.loanId
+                  ? undefined
+                  : () => void togglePaid(bill),
+              }
+        }
         actions={actions(bill)}
         onEdit={bill.finished ? undefined : () => setEditing(entry)}
         onDelete={() => setToDelete(entry)}
@@ -265,7 +276,7 @@ export function MonthlyTab({
               ? `${progress.count} ${progress.count === 1 ? "bill" : "bills"}`
               : `${money.fit(progress.paid)} of ${money.fit(progress.total)} paid`
           }
-          info="Bills with a due day, for this calendar month. EMIs of linked loans count as paid after their day. A red note under a bank says how much to add for its open bills and those of the next 7 days, with your minimum balance kept aside. Marking a bill as paid does not change your balances."
+          info="Bills with a due day, for this calendar month. EMIs of linked loans count as paid after their day. “Add” says how much a bank is short for its open bills and those of the next 7 days, with your minimum balance kept aside. Marking a bill as paid does not change your balances."
           action={
             <Segmented
               compact
@@ -295,6 +306,19 @@ export function MonthlyTab({
               />
             </div>
           )}
+          {/* On phones the bars of the banks have no room for this. */}
+          {needs
+            .filter((need) => need.short > 0)
+            .map((need) => (
+              <p
+                key={need.id}
+                className="mt-2 flex gap-1 text-xs font-medium whitespace-nowrap text-rose-600 sm:hidden dark:text-rose-400"
+              >
+                <span className="shrink-0">Add {money.fit(need.short)} to</span>
+                <span className="truncate">{need.name}</span>
+                <span className="shrink-0">by {ordinal(need.day ?? 1)}</span>
+              </p>
+            ))}
         </Panel>
       )}
 
@@ -329,46 +353,64 @@ export function MonthlyTab({
       ) : (
         <div className="space-y-4">
           {banks.map((bank) => {
-            const need = needs.find((n) => n.id === bank.id);
+            const short = needs.find((n) => n.id === bank.id && n.short > 0);
+            const open = !ahead && bank.left > 0;
             const account = accounts.find((a) => a.id === bank.id);
             return (
-              <section key={bank.id} className="space-y-2">
-                {/* The same bar as above the yearly bills. */}
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-2xl border border-slate-100 bg-slate-50/80 px-3 py-2 dark:border-white/5 dark:bg-slate-800/40">
-                  <span
-                    aria-hidden
-                    className="flex size-7 shrink-0 items-center justify-center rounded-xl border border-primary/10 bg-primary/10 text-primary"
-                  >
-                    <Wallet className="size-3.5" />
-                  </span>
-                  <h2 className="min-w-0 truncate text-sm font-semibold text-slate-900 dark:text-white">
-                    {account?.name ?? bank.name}
-                  </h2>
-                  <Badge>{bank.bills.length}</Badge>
-                  {/* On phones the figures get a line of their own. */}
-                  <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:flex-1">
+              <BillList
+                key={bank.id}
+                name={account?.name ?? bank.name}
+                count={bank.bills.length}
+                figure={`${money.fit(bank.total)} going out`}
+                columns={[
+                  ...(account
+                    ? [{ label: "Bal", value: money.short(account.balance) }]
+                    : []),
+                  {
+                    label: "Out",
+                    value: money.short(bank.total),
+                    className: "text-primary dark:text-blue-400",
+                  },
+                  ...(ahead
+                    ? []
+                    : [
+                        {
+                          label: "Unpaid",
+                          value: money.short(bank.left),
+                          className: !open
+                            ? "text-emerald-700 dark:text-emerald-400"
+                            : short
+                              ? "text-rose-600 dark:text-rose-400"
+                              : "text-amber-700 dark:text-amber-400",
+                        },
+                      ]),
+                ]}
+                aside={
+                  <div className="flex items-center gap-1.5">
                     {account && (
-                      <span className="rounded-lg bg-primary/10 px-2 py-0.5 text-xs font-semibold whitespace-nowrap tabular-nums text-primary">
+                      <span className="pr-1">
                         Balance {money.fit(account.balance)}
                       </span>
                     )}
-                    {need && need.short > 0 ? (
-                      <Badge tone="rose" className="ml-auto">
-                        Add {money.fit(need.short)} by {ordinal(need.day ?? 1)}
+                    {open && (
+                      <Badge tone={short ? "rose" : "amber"}>
+                        {money.fit(bank.left)} not paid
                       </Badge>
-                    ) : (
-                      <span className="ml-auto text-xs whitespace-nowrap tabular-nums text-slate-500 dark:text-slate-400">
-                        {ahead
-                          ? `${money.fit(bank.total)} due`
-                          : bank.left > 0
-                            ? `${money.fit(bank.left)} left`
-                            : "All paid"}
-                      </span>
+                    )}
+                    {!ahead && !open && bank.total > 0 && (
+                      <Badge tone="green">All paid</Badge>
+                    )}
+                    {short && (
+                      <Badge tone="rose">
+                        Add {money.fit(short.short)} by{" "}
+                        {ordinal(short.day ?? 1)}
+                      </Badge>
                     )}
                   </div>
-                </div>
-                <ListGrid>{bank.bills.map(card)}</ListGrid>
-              </section>
+                }
+              >
+                {bank.bills.map(card)}
+              </BillList>
             );
           })}
         </div>
@@ -428,6 +470,7 @@ export function MonthlyTab({
               : undefined)
           }
           now={now}
+          ahead={ahead}
           onClose={() => {
             setEditing(null);
             setLinking(null);

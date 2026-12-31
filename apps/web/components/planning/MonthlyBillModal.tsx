@@ -28,12 +28,15 @@ export function MonthlyBillModal({
   entry,
   loan,
   now,
+  ahead,
   onClose,
   onSave,
 }: {
   entry: StrategyEntry | null;
   loan?: Account;
   now: number;
+  /** Opened from the list of next month. */
+  ahead: boolean;
   onClose: () => void;
   /** Without `id` it is a new entry. */
   onSave: (data: Partial<StrategyEntry>, id?: string) => Promise<void>;
@@ -75,6 +78,8 @@ export function MonthlyBillModal({
 
   const today = new Date(now).getDate();
   const month = monthKey(now);
+  // The mark is about this month, so it has no place in next month's list.
+  const asksPaid = !loan && !(ahead && entry?.dueDay);
   const [form, setForm] = useState({
     name: entry?.description ?? (loan ? `${loan.name} EMI`.slice(0, 100) : ""),
     amount: entry?.amount ?? "",
@@ -140,7 +145,7 @@ export function MonthlyBillModal({
               : {
                   amount: String(amount),
                   dueDay: day,
-                  paidFor: paid ? month : null,
+                  ...(asksPaid && { paidFor: paid ? month : null }),
                 }),
           },
           entry?.id,
@@ -269,7 +274,7 @@ export function MonthlyBillModal({
                 </NativeSelect>
               </label>
             </div>
-            {!loan && (
+            {asksPaid && (
               <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border border-slate-200 px-3.5 text-sm font-medium text-slate-900 dark:border-white/10 dark:text-white">
                 <input
                   type="checkbox"
@@ -277,7 +282,8 @@ export function MonthlyBillModal({
                   onChange={(e) => setPaidChoice(e.target.checked)}
                   className="size-5 shrink-0 cursor-pointer accent-primary"
                 />
-                Paid for this month
+                Paid for{" "}
+                {new Date(now).toLocaleDateString("en-IN", { month: "long" })}
               </label>
             )}
           </>

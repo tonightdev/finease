@@ -1,10 +1,16 @@
 import type { StrategyEntry } from '@repo/types';
+import * as webpush from 'web-push';
 import { generateVAPIDKeys } from 'web-push';
 import type { FirebaseAdminService } from '../common/services/firebase-admin.service';
 import { todayInIndia } from '../finance/loan-terms';
 import { FakeFirestore } from '../testing/fake-firestore';
 import { NotificationsService } from './notifications.service';
 import { dueMessage, type DueSources } from './due-message';
+
+jest.mock('web-push', () => ({
+  ...jest.requireActual<typeof webpush>('web-push'),
+  sendNotification: jest.fn(),
+}));
 
 const make = (sources: object, today = '2026-12-10') =>
   dueMessage(
@@ -167,4 +173,88 @@ it('sends each person one message a day from their own data', async () => {
     ['b', expect.stringMatching(/^Rent b is due today/)],
   ]);
   expect(sent[1]?.[1]).not.toContain('EMI');
+});
+
+describe('devices', () => {
+  const device = (name: string) => ({
+    endpoint: `https://push.example.com/${name}`,
+    keys: { p256dh: 'a', auth: 'b' },
+  });
+  const setup = () => {
+    const { publicKey, privateKey } = generateVAPIDKeys();
+    process.env.VAPID_PUBLIC_KEY = publicKey;
+    process.env.VAPID_PRIVATE_KEY = privateKey;
+    const db = new FakeFirestore();
+    const service = new NotificationsService({
+      getFirestore: () => db,
+    } as unknown as FirebaseAdminService);
+    return { db, service };
+  };
+  const reach = (failing: Record<string, number> = {}) => {
+    const reached: string[] = [];
+    jest.mocked(webpush.sendNotification).mockImplementation((to, body) => {
+      const name = to.endpoint.split('/').pop() ?? '';
+      const statusCode = failing[name];
+      if (statusCode) {
+        return Promise.reject(Object.assign(new Error('no'), { statusCode }));
+      }
+      reached.push(
+        `${name}: ${(JSON.parse(String(body)) as { title: string }).title}`,
+      );
+      return Promise.resolve({ statusCode: 201, body: '', headers: {} });
+    });
+    return reached;
+  };
+  afterEach(() => jest.restoreAllMocks());
+
+  it('reaches the phone after the laptop was added', async () => {
+    const { db, service } = setup();
+    // An account from before several devices were kept.
+    await db
+      .collection('users')
+      .doc('u')
+      .set({ notificationsEnabled: true, pushSubscription: device('phone') });
+    await service.saveSubscription('u', device('laptop'));
+    await service.saveSubscription('u', device('laptop'));
+    const reached = reach();
+    expect(await service.sendTest('u')).toEqual({ success: true, devices: 2 });
+    expect(reached.sort()).toEqual([
+      'laptop: Notifications work',
+      'phone: Notifications work',
+    ]);
+  });
+
+  it('forgets only the device that is gone, and says when none is left', async () => {
+    const { service } = setup();
+    await service.saveSubscription('u', device('phone'));
+    await service.saveSubscription('u', device('old'));
+    const reached = reach({ old: 410 });
+    expect((await service.sendTest('u')).devices).toBe(1);
+    expect(await service.sendTest('u')).toEqual({ success: true, devices: 1 });
+    expect(reached).toHaveLength(2);
+    jest.restoreAllMocks();
+    reach({ phone: 403 });
+    expect(await service.sendTest('u')).toMatchObject({ success: false });
+    jest.restoreAllMocks();
+    reach();
+    expect((await service.sendTest('u')).success).toBe(true);
+  });
+
+  it('runs once a day unless asked to repeat', async () => {
+    const { db, service } = setup();
+    await service.saveSubscription('u', device('phone'));
+    await db
+      .collection('strategies')
+      .doc('u')
+      .set({ entries: [bill(Number(todayInIndia().slice(8)))] });
+    const reached = reach();
+    expect(await service.dispatchDailyNotifications()).toEqual({
+      processed: 1,
+      sent: 1,
+    });
+    const second = await service.dispatchDailyNotifications();
+    expect(second.skipped).toMatch(/^Already done/);
+    expect((await service.dispatchDailyNotifications(true)).sent).toBe(1);
+    expect(reached).toHaveLength(2);
+  });
 });

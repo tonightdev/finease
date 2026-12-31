@@ -6,6 +6,7 @@ import type { RootState } from "@/store";
 import { investmentMix } from "@/lib/allocation";
 import { pointsIn, type Range } from "@/lib/range";
 import type { useWealth } from "@/lib/useWealth";
+import { hasLeftOutLoans } from "@/lib/wealth";
 import { EmptyNote, Panel } from "@/components/wealth/Panel";
 import { DriversPanel } from "@/components/reports/DriversPanel";
 import { FirePanel } from "@/components/reports/FirePanel";
@@ -60,7 +61,12 @@ export function AnalyticsView({
       )}
       <SpeedPanel months={months} />
       <OwnedPanel live={live} mix={mix} />
-      <LoansPanel accounts={accounts} plan={plan} now={now} />
+      <LoansPanel
+        accounts={accounts}
+        leftOut={hasLeftOutLoans(wealth.allAccounts)}
+        plan={plan}
+        now={now}
+      />
       <InvestmentsPanel accounts={accounts} />
       <GrowthPanel live={live} plan={plan} />
     </div>

@@ -17,10 +17,13 @@ const FIRST = 3;
 /** What the loans take from a month, and how far each one is paid off. */
 export function LoansPanel({
   accounts,
+  leftOut,
   plan,
   now,
 }: {
   accounts: Account[];
+  /** There are loans, but the user keeps them out of the totals. */
+  leftOut: boolean;
   plan: MonthlyPlan | null;
   now: number;
 }) {
@@ -36,7 +39,11 @@ export function LoansPanel({
       info="All your EMIs together against the income in your plan: below 40% is comfortable, above 50% is risky. Green repays the loan and orange is only interest, for the next EMI of each loan."
     >
       {loans.length === 0 ? (
-        <EmptyNote>No loans, so all of your income is yours.</EmptyNote>
+        <EmptyNote>
+          {leftOut
+            ? "Your loans are left out of analytics."
+            : "No loans, so all of your income is yours."}
+        </EmptyNote>
       ) : (
         <>
           <Load accounts={loans} plan={plan} now={now} />

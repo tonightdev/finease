@@ -38,6 +38,33 @@ function isPushAddress(endpoint: unknown): boolean {
   }
 }
 
+const MAX_DEVICES = 10;
+
+/** The devices of a user. Older accounts hold a single one. */
+const devicesOf = (
+  user: Record<string, unknown> | undefined,
+): webpush.PushSubscription[] => {
+  const devices = Array.isArray(user?.pushDevices)
+    ? (user.pushDevices as webpush.PushSubscription[])
+    : [user?.pushSubscription as webpush.PushSubscription | undefined];
+  return devices.filter((d) => !!d?.endpoint) as webpush.PushSubscription[];
+};
+
+export interface SendResult {
+  success: boolean;
+  /** How many devices received it. */
+  devices?: number;
+  reason?: string;
+  error?: string;
+}
+
+export interface DailyRun {
+  processed: number;
+  sent: number;
+  /** Why nothing was done. */
+  skipped?: string;
+}
+
 @Injectable()
 export class NotificationsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(NotificationsService.name);
@@ -84,20 +111,36 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('Subscription is not valid');
     }
     const db = this.firebaseAdmin.getFirestore();
-    await db
-      .collection('users')
-      .doc(userId)
-      .set(
+    const ref = db.collection('users').doc(userId);
+    const device = { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } };
+    await db.runTransaction(async (tx) => {
+      const user = (await tx.get(ref)).data();
+      const devices = devicesOf(user);
+      const known = devices.find((d) => d.endpoint === endpoint);
+      // The app sends this on every start, and mostly nothing changed.
+      if (
+        user?.notificationsEnabled &&
+        Array.isArray(user.pushDevices) &&
+        known?.keys?.p256dh === device.keys.p256dh &&
+        known?.keys?.auth === device.keys.auth
+      ) {
+        return;
+      }
+      tx.set(
+        ref,
         {
-          pushSubscription: {
-            endpoint,
-            keys: { p256dh: keys.p256dh, auth: keys.auth },
-          },
+          // Every device is kept, so a laptop does not replace the phone.
+          pushDevices: [
+            ...devices.filter((d) => d.endpoint !== endpoint),
+            device,
+          ].slice(-MAX_DEVICES),
+          pushSubscription: null,
           notificationsEnabled: true,
           updatedAt: new Date().toISOString(),
         },
         { merge: true },
       );
+    });
     this.logger.log(`Push subscription saved for user: ${userId}`);
     return { message: 'Push subscription synchronized' };
   }
@@ -107,6 +150,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     await db.collection('users').doc(userId).set(
       {
         pushSubscription: null,
+        pushDevices: [],
         notificationsEnabled: false,
         updatedAt: new Date().toISOString(),
       },
@@ -116,6 +160,43 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     return { message: 'Push subscription revoked' };
   }
 
+  /** Forgets devices that no longer exist, and keeps the others. */
+  private async dropDevices(userId: string, gone: string[]) {
+    const db = this.firebaseAdmin.getFirestore();
+    const ref = db.collection('users').doc(userId);
+    await db.runTransaction(async (tx) => {
+      const devices = devicesOf((await tx.get(ref)).data()).filter(
+        (d) => !gone.includes(d.endpoint),
+      );
+      tx.set(
+        ref,
+        {
+          pushDevices: devices,
+          pushSubscription: null,
+          notificationsEnabled: devices.length > 0,
+        },
+        { merge: true },
+      );
+    });
+  }
+
+  /**
+   * What the "Send a test" button sends: the reminder that is due right now,
+   * or a note that nothing is.
+   */
+  async sendTest(userId: string): Promise<SendResult> {
+    const message = await this.dueSoon(userId, new Date());
+    return this.sendNotification(
+      userId,
+      message ?? {
+        title: 'Notifications work',
+        body: 'Nothing is due right now, so there is no reminder today.',
+        url: '/dashboard',
+      },
+    );
+  }
+
+  /** Sends to every device of the user. One that receives it is enough. */
   async sendNotification(
     userId: string,
     payload: {
@@ -124,7 +205,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
       url?: string;
       data?: Record<string, unknown>;
     },
-  ) {
+  ): Promise<SendResult> {
     if (!this.vapidConfigured) {
       this.logger.warn('Cannot send push notification: VAPID not configured');
       return { success: false, reason: 'VAPID not configured' };
@@ -138,56 +219,56 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     }
 
     const userData = doc.data();
-    const subscription = userData?.pushSubscription as
-      | webpush.PushSubscription
-      | undefined;
+    const devices = devicesOf(userData);
 
-    if (
-      !subscription ||
-      !subscription.endpoint ||
-      !userData?.notificationsEnabled
-    ) {
-      this.logger.log(
-        `No active or valid push subscription for user ${userId}`,
-      );
+    if (devices.length === 0 || !userData?.notificationsEnabled) {
+      this.logger.log(`No active push subscription for user ${userId}`);
       return { success: false, reason: 'No active subscription' };
     }
 
-    try {
-      await webpush.sendNotification(
-        subscription,
-        JSON.stringify({
-          title: payload.title || 'FinEase Notification',
-          body: payload.body || 'You have an update from FinEase.',
-          url: payload.url || '/dashboard',
-          ...(payload.data ?? {}),
-        }),
-        {
-          TTL: 86400,
-          urgency: 'high',
-        },
-      );
-      this.logger.log(`Push notification sent successfully to user ${userId}`);
-      return { success: true };
-    } catch (err: unknown) {
-      const pushError = err as WebPushError;
-      const errorMessage = pushError?.message || 'Unknown error';
-      this.logger.error(
-        `Error sending push notification to user ${userId}:`,
-        errorMessage,
-      );
-      if (pushError?.statusCode === 404 || pushError?.statusCode === 410) {
-        this.logger.warn(
-          `Subscription expired for user ${userId}, revoking...`,
-        );
-        await this.removeSubscription(userId);
-      }
-      return { success: false, error: errorMessage };
-    }
+    const body = JSON.stringify({
+      title: payload.title || 'FinEase Notification',
+      body: payload.body || 'You have an update from FinEase.',
+      url: payload.url || '/dashboard',
+      ...(payload.data ?? {}),
+    });
+    const gone: string[] = [];
+    let reached = 0;
+    let error = '';
+    await Promise.all(
+      devices.map(async (device) => {
+        try {
+          await webpush.sendNotification(device, body, {
+            TTL: 86400,
+            urgency: 'high',
+            timeout: 10_000,
+          });
+          reached++;
+        } catch (err: unknown) {
+          const { statusCode, message } = err as WebPushError;
+          error = `${statusCode ?? ''} ${message || 'Unknown error'}`.trim();
+          this.logger.error(`Push to a device of ${userId} failed: ${error}`);
+          if (statusCode === 404 || statusCode === 410) {
+            gone.push(device.endpoint);
+          }
+        }
+      }),
+    );
+    if (gone.length > 0) await this.dropDevices(userId, gone);
+    this.logger.log(
+      `Push sent to ${reached} of ${devices.length} devices of ${userId}`,
+    );
+    return reached > 0
+      ? { success: true, devices: reached }
+      : { success: false, reason: 'Not delivered', error };
   }
 
   onModuleInit() {
-    this.scheduleDailyTimer();
+    // Vercel has its own schedule, and a server in development uses the real
+    // data: its timer would take the daily run away from the live one.
+    if (process.env.NODE_ENV === 'production' && !process.env.VERCEL) {
+      this.scheduleDailyTimer();
+    }
   }
 
   onModuleDestroy() {
@@ -224,30 +305,31 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     scheduleNext();
   }
 
-  async dispatchDailyNotifications(): Promise<{
-    processed: number;
-    sent: number;
-  }> {
+  /** `again` repeats a run that was already done today, for testing. */
+  async dispatchDailyNotifications(again = false): Promise<DailyRun> {
     if (!this.vapidConfigured) {
       this.logger.warn(
         'Daily notification dispatch skipped: VAPID not configured',
       );
-      return { processed: 0, sent: 0 };
+      return { processed: 0, sent: 0, skipped: 'Notification keys missing' };
     }
 
     const db = this.firebaseAdmin.getFirestore();
 
-    // The timer, the cron route and several server instances can all call this.
-    // create() fails if the day is already claimed, so people get one round.
-    const day = new Date().toISOString().slice(0, 10);
-    try {
-      await db
-        .collection('notification_runs')
-        .doc(day)
-        .create({ startedAt: new Date().toISOString() });
-    } catch {
-      this.logger.log(`Daily notifications already handled for ${day}`);
-      return { processed: 0, sent: 0 };
+    // The schedule and several server instances can all call this. create()
+    // fails if the day is already claimed, so people get one round.
+    const day = todayInIndia();
+    const run = db.collection('notification_runs').doc(day);
+    const claim = { startedAt: new Date().toISOString() };
+    if (again) {
+      await run.set(claim);
+    } else {
+      try {
+        await run.create(claim);
+      } catch {
+        this.logger.log(`Daily notifications already handled for ${day}`);
+        return { processed: 0, sent: 0, skipped: `Already done on ${day}` };
+      }
     }
 
     const usersSnapshot = await db
@@ -270,6 +352,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     this.logger.log(
       `Daily notification dispatch completed. Users checked: ${processed}, Sent: ${sent}`,
     );
+    await run.set({ processed, sent }, { merge: true });
     return { processed, sent };
   }
 
@@ -313,7 +396,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
 
     const userId = userDoc.id;
     const userData = userDoc.data();
-    if (!userData?.pushSubscription) return sent;
+    if (devicesOf(userData).length === 0) return sent;
 
     let notificationSent = false;
 

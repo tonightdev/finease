@@ -25,7 +25,7 @@ import { billsAhead, monthlyBills } from "@/lib/monthlyBills";
 import { useMoney } from "@/lib/useMoney";
 import { useWealth } from "@/lib/useWealth";
 import { useWealthData } from "@/lib/useWealthData";
-import type { WealthGroup } from "@/lib/wealth";
+import { hasLeftOutLoans, type WealthGroup } from "@/lib/wealth";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { FeatureTour } from "@/components/ui/FeatureTour";
 import { PageContainer } from "@/components/ui/PageContainer";
@@ -195,6 +195,7 @@ export default function Home() {
         perDay={freePerDay(plan)}
         kept={keptShare(plan)}
         loans={loans}
+        loansLeftOut={hasLeftOutLoans(allAccounts)}
         onPulse={openPulse}
         onRecap={() => dispatch(openModal("isRecapOpen"))}
       />

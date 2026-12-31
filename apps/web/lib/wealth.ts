@@ -101,6 +101,16 @@ function sum(items: WealthItem[]): WealthTotals {
 export const isCounted = (account: Account): boolean =>
   !account.isClosed && !account.excludeFromAnalytics;
 
+/** Loans still being paid that the user keeps out of the totals. */
+export const hasLeftOutLoans = (accounts: Account[]): boolean =>
+  accounts.some(
+    (a) =>
+      a.type === "debt" &&
+      !a.isClosed &&
+      !!a.excludeFromAnalytics &&
+      Math.abs(a.balance) >= 1,
+  );
+
 /** Today's figures, from the live balances. */
 export function currentPoint(accounts: Account[], now: number): WealthPoint {
   const items = accounts
